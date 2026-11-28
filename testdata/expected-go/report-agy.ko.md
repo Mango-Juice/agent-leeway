@@ -1,13 +1,11 @@
-# AI 코딩 에이전트 활용 종합: 보통
+# AI 코딩 에이전트 활용 종합: 아직 판단 어려움
 
 2025-12-21 – 2026-01-20
 
 | | 등급 (좋음 · 보통 · 나쁨) | 내용 |
 |:--|:--|:--|
 | 요청대로 했는지 | 점검 전 | 이 기간의 Antigravity CLI 세션 1개는 아직 정밀 점검하지 않았습니다. 실행하려면: `agent-leeway drift --tool agy --since 30d` (보낼 내용을 먼저 보여 주고 묻습니다) |
-| 습관으로 샌 비용 | **보통** | $0.22 중 $0.02 (9.1%) · $0.01 줄이면 좋음 |
-
-_정밀 점검 전이라 비용만으로 매긴 등급입니다._
+| 습관으로 샌 비용 | 아직 판단하기엔 적음 | $0.22 중 $0.02 (9.1%) · 비용 등급은 사용액 $5, 세션 10개부터 매깁니다. 이 기간 세션은 1개입니다. |
 
 > **!** Antigravity CLI는 실험적으로 읽습니다. 로그 형식이 공개되지 않았고, 캐시 재처리는 새는 비용과 등급에 넣지 않고 직전 응답과의 간격별 참고 표로만 보여 줍니다.
 
@@ -44,10 +42,6 @@ _확실성: 측정값_
 Antigravity 문서는 관련 없는 파일이 고칠 줄과 주의를 다툰다고 합니다. [출처](https://antigravity.google/docs/learn/context-and-tokens/)
 
 _확실성: 측정값_
-
-## 잘 되고 있는 것
-
-- **91%** 사용액에서는 낭비를 찾지 못했습니다
 
 ## 어디서 엇나갔고, 돈은 어디로 샜나
 
@@ -93,3 +87,5 @@ Gemini는 캐시 유지 시간을 공개하지 않아서, 직전 응답과의 �
 - 아직 정밀 점검하지 않음: 이 기간의 Antigravity CLI 세션 1개. 무엇을 점검할지 보려면(아무것도 보내지 않음): agent-leeway drift --dry-run --tool agy --since 30d
 
 [방법과 알려진 한계 전체 보기](https://github.com/Mango-Juice/agent-leeway/blob/main/docs/validation.md)
+
+[진단이 틀렸다고 생각되면 GitHub에 알려 주세요(버전만 미리 채워집니다)](https://github.com/Mango-Juice/agent-leeway/issues/new?template=wrong-diagnosis.yml&version=0.1.0-dev)

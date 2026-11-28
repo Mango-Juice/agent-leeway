@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -134,5 +135,136 @@ func TestAgyJudgeFolderInWAL(t *testing.T) {
 	}
 	if f, _ := ParseAgyWith(p, ""); f.JudgeFolder {
 		t.Error("no judge folder given: caught anyway")
+	}
+}
+
+// A transcript with nothing to tell the workspace by takes the one agy stored in the conversation's database, as
+// Workspace (the project's name only; Cwd stays unset, so no instruction file is looked up from it): a file URI found
+// both as the first field of the metadata's first workspace entry and as field 7, decoded, naming a folder that is
+// there and is not home. Anything else leaves it unknown, as does a database over the size limit; a transcript that
+// tells the folder reads no workspace.
+func TestAgyWorkspaceFromDB(t *testing.T) {
+	base := t.TempDir()
+	home := filepath.Join(base, "home")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	ws := filepath.Join(base, "w", "예시", "trail-planner") // privacy-ok: made-up path
+	_ = os.MkdirAll(ws, 0o755)
+	_ = os.MkdirAll(home, 0o755)
+	_ = os.WriteFile(filepath.Join(ws, "notes.md"), []byte("x"), 0o644)
+	fileURI := func(p string) string { // file:///C:/… on Windows
+		s := filepath.ToSlash(p)
+		if !strings.HasPrefix(s, "/") {
+			s = "/" + s
+		}
+		return "file://" + (&url.URL{Path: s}).EscapedPath()
+	}
+	uri := fileURI(ws) + "/"
+	if !strings.Contains(uri, "%EC%98%88%EC%8B%9C") {
+		t.Fatalf("fixture: %s", uri)
+	}
+	conv := "7a9e0000-0000-4000-8000-00000000d001"
+	d := filepath.Join(base, "brain", conv, ".system_generated", "logs")
+	_ = os.MkdirAll(d, 0o755)
+	_ = os.MkdirAll(filepath.Join(base, "conversations"), 0o755)
+	p := filepath.Join(d, "transcript_full.jsonl")
+	_ = os.WriteFile(p, []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-01-15T00:00:00Z","content":"<USER_REQUEST>\nhi\n</USER_REQUEST>"}`+"\n"), 0o644)
+	str := func(tag byte, s string) []byte {
+		b := []byte{tag}
+		for n := len(s); ; n >>= 7 {
+			if n < 0x80 {
+				b = append(b, byte(n))
+				break
+			}
+			b = append(b, byte(n&0x7f|0x80))
+		}
+		return append(b, s...)
+	}
+	meta := func(ws, seven string) []byte {
+		entry := string(append(str(0x0a, ws), str(0x12, ws)...))
+		b := append([]byte("SQLite format 3\x00…"), str(0x0a, entry)...)
+		b = append(b, str(0x1a, "7a9e0000-0000-4000-8000-0000000000bb")...)
+		return append(append(b, str(0x3a, seven)...), "…"...)
+	}
+	both := func(u string) string { return string(meta(u, u)) }
+	db := filepath.Join(base, "conversations", conv+".db")
+	gone := filepath.Join(base, "w", "gone")
+	for _, c := range []struct {
+		name, db, wal, want string
+		big                 bool
+	}{
+		{"no database", "", "", "", false},
+		{"both fields", both(uri), "", ws, false},
+		{"field 7 differs", string(meta(uri, fileURI(home))), "", "", false},
+		{"only field 7", "SQLite format 3\x00" + string(str(0x3a, uri)), "", "", false},
+		{"another in the wal", both(uri), both(fileURI(gone)), "", false},
+		{"same in the wal", both(uri), both(uri), ws, false},
+		{"a file", both(fileURI(filepath.Join(ws, "notes.md"))), "", "", false},
+		{"a folder no longer there", both(fileURI(gone)), "", "", false},
+		{"a query", both(uri + "?x=1"), "", "", false},
+		{"a fragment", both(fileURI(ws) + "#1"), "", "", false},
+		{"an escaped slash", both(fileURI(filepath.Join(base, "w")) + "/a%2Fb"), "", "", false},
+		{"home", both(fileURI(home)), "", "", false},
+		{"over the size limit", both(uri), "", "", true},
+	} {
+		_ = os.Remove(db)
+		_ = os.Remove(db + "-wal")
+		if c.db != "" {
+			_ = os.WriteFile(db, []byte(c.db), 0o644)
+		}
+		if c.wal != "" {
+			_ = os.WriteFile(db+"-wal", []byte(c.wal), 0o644)
+		}
+		if c.big {
+			_ = os.Truncate(db, agyWorkspaceMaxDB+1) // sparse: the record stays at the start
+		}
+		f, err := ParseAgyWith(p, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f.Thread.Workspace; (c.want != "" && filepath.Clean(got.S) != c.want) || got.OK != (c.want != "") || f.Thread.Cwd.OK {
+			t.Errorf("%s: %+v, want %q", c.name, got, c.want)
+		}
+	}
+	// the judge folder check has no size limit: a large database still names a judge run
+	judge := filepath.Join(base, "judge-agy")
+	_ = os.Remove(db + "-wal")
+	_ = os.WriteFile(db, []byte("SQLite format 3\x00 "+fileURI(judge)+" "), 0o644)
+	_ = os.Truncate(db, agyWorkspaceMaxDB+1)
+	if f, _ := ParseAgyWith(p, judge); !f.JudgeFolder {
+		t.Error("a judge run in a large database is not caught")
+	}
+	// a transcript whose commands tell the folder, with a database next to it, reads no workspace
+	fx, err := os.ReadFile(agyFixture("7a9e0000-0000-4000-8000-00000000a001"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv2 := "7a9e0000-0000-4000-8000-00000000d002"
+	d2 := filepath.Join(base, "brain", conv2, ".system_generated", "logs")
+	_ = os.MkdirAll(d2, 0o755)
+	_ = os.WriteFile(filepath.Join(d2, "transcript_full.jsonl"), fx, 0o644)
+	_ = os.WriteFile(filepath.Join(base, "conversations", conv2+".db"), meta(uri, uri), 0o644)
+	if f, _ := ParseAgyWith(filepath.Join(d2, "transcript_full.jsonl"), ""); f.Thread.Workspace.OK || !f.Thread.Cwd.OK {
+		t.Errorf("transcript with a folder: %+v %+v", f.Thread.Cwd, f.Thread.Workspace)
+	}
+}
+
+// The workspace URI's path: decoded, a Windows drive kept, and nothing for another scheme, a query, a fragment, an
+// opaque URI or an escaped slash.
+func TestAgyURIPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"file:///w/%EC%98%88%EC%8B%9C/p/": "/w/예시/p",          // privacy-ok: made-up path
+		"file:///C:/Users/me/proj":        "C:/Users/me/proj", // privacy-ok: made-up path
+		"file:///":                        "/",
+		"file:///w/p?x":                   "",
+		"file:///w/p?":                    "",
+		"file:///w/p#":                    "",
+		"file:///w/a%2Fb":                 "",
+		"file:w/p":                        "",
+		"http://x/w/p":                    "",
+	} {
+		if got := agyURIPath(in); got != want {
+			t.Errorf("%s: %q, want %q", in, got, want)
+		}
 	}
 }

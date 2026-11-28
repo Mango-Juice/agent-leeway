@@ -252,3 +252,5 @@ _확실성: 확인 필요 · 판정 모델이 가장 덜 찾는 원인이라 실
 - 아직 정밀 점검하지 않음: 이 기간의 Claude Code 세션 2개. 무엇을 점검할지 보려면(아무것도 보내지 않음): agent-leeway drift --dry-run --tool claude --since 30d
 
 [방법과 알려진 한계 전체 보기](https://github.com/Mango-Juice/agent-leeway/blob/main/docs/validation.md)
+
+[진단이 틀렸다고 생각되면 GitHub에 알려 주세요(버전만 미리 채워집니다)](https://github.com/Mango-Juice/agent-leeway/issues/new?template=wrong-diagnosis.yml&version=0.1.0-dev)

@@ -55,12 +55,16 @@ func TriOf(b bool) Tri {
 
 // Thread is one log file: a main conversation or a sub-agent.
 type Thread struct {
-	Tool, File   string
-	ThreadID     string
-	SessionID    NS
-	ParentID     NS
-	Source       NS
-	Cwd          NS
+	Tool, File string
+	ThreadID   string
+	SessionID  NS
+	ParentID   NS
+	Source     NS
+	Cwd        NS
+	// Workspace is the Antigravity CLI workspace stored in a conversation's database, set only when the transcript
+	// gives no folder (Cwd stays unset): it names the project and nothing else (no instruction files are looked up
+	// from it, so the judge's input does not change)
+	Workspace    NS
 	Start, End   int64 // from the earliest and latest timestamp strings (compared as strings, as Python does)
 	Model        NS
 	Version      NS

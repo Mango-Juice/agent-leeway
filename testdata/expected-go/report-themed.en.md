@@ -259,3 +259,5 @@ _How sure: Check this · judges detect this cause least; there are probably more
 - Not checked in depth yet: 2 Claude Code sessions in this period. To see what would be checked (nothing is sent): agent-leeway drift --dry-run --tool claude --since 30d
 
 [Full method and known limits](https://github.com/Mango-Juice/agent-leeway/blob/main/docs/validation.md)
+
+[Think a diagnosis here is wrong? Report it on GitHub (only the version is filled in)](https://github.com/Mango-Juice/agent-leeway/issues/new?template=wrong-diagnosis.yml&version=0.1.0-dev)

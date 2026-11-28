@@ -103,6 +103,9 @@ func leakReport(total float64, habits ...leak.Habit) *leak.Report {
 	}
 	R.Sessions = []leak.SessionLeak{{Key: "claude:s", Tool: "claude", ByCause: map[string]float64{"expiry": 1, "oversize": 1, "reset_known": 1, "repeat": 1, "reread": 1}},
 		{Key: "codex:s", Tool: "codex", ByCause: map[string]float64{"repeat": 3}}}
+	for i := len(R.Sessions); i < CmpMinSessions; i++ { // enough sessions for a cost rating
+		R.Sessions = append(R.Sessions, leak.SessionLeak{Key: "claude:pad" + itoa(i), Tool: "claude"})
+	}
 	return R
 }
 

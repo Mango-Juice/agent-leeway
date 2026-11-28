@@ -139,7 +139,7 @@ func (t *Tables) BuildSessions() {
 		}
 		t.Sessions = append(t.Sessions, Session{Key: key(i), Tool: x.Tool, SessionID: x.SessionID.S, Cwd: x.Cwd, Model: x.Model,
 			RootSource: x.Source, NThreads: a.n, Start: a.start, End: a.end, NSteps: a.steps, WCost: w,
-			Project: ProjectOf(x.Cwd), Exclude: a.steps == 0})
+			Project: ProjectOf(projectDir(x)), Exclude: a.steps == 0})
 	}
 }
 
@@ -208,6 +208,14 @@ func gitTopUncached(cwd string) (string, string) {
 		return "", ""
 	}
 	return top, mainTop
+}
+
+// projectDir is the folder a thread's project is named by: its working folder, else (agy) the stored workspace.
+func projectDir(x logs.Thread) logs.NS {
+	if !x.Cwd.Truthy() && x.Workspace.Truthy() {
+		return x.Workspace
+	}
+	return x.Cwd
 }
 
 // ProjectOf names a session's project: the main git repository folder name, else the folder name (NFC).

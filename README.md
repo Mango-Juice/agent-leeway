@@ -80,16 +80,16 @@ By default it looks at the last 30 days and judges at most the 50 most recent se
 
 `report` writes an HTML file and a Markdown file with the same content to `~/.cache/agent-leeway/reports` (`%LOCALAPPDATA%\agent-leeway\reports` on Windows), and prints a short summary. The report has:
 
-- an overall rating for cost and for drift, compared with the previous period and your last check
+- an overall rating for cost and for drift, compared with the previous period and your last check (cost is rated from $5 of spend and 10 sessions)
 - the three changes that would help most, each labelled with its source, such as official docs or a study
 - what is going well
 - where the agent went off course, and where the money went, grouped by the habit behind it
-- a section to look up each session
+- a section to look up each session, and a link to report a diagnosis you think is wrong
 
 Each time you had to steer the agent back, the in-depth check names one of three causes:
 
 - the agent ignored an instruction it already had, or made its own mistake
-- your instruction was missing or unclear; you get a sentence to add to `CLAUDE.md` or `AGENTS.md`
+- your instruction was missing or unclear; you get a sentence to add to `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
 - the log is not enough to tell
 
 How the checks work: [docs/how-it-works.md](docs/how-it-works.md).
@@ -97,7 +97,7 @@ How the checks work: [docs/how-it-works.md](docs/how-it-works.md).
 ## What leaves your computer, and what it costs
 
 - The cost check and `report` send nothing and cost nothing.
-- The in-depth check sends excerpts of the sessions you approve to Anthropic or OpenAI, through your own `claude` or `codex` CLI and login.
+- The in-depth check sends excerpts of the sessions you approve to Anthropic or OpenAI, through your own `claude` or `codex` CLI and login. Antigravity CLI sessions are judged by your own `agy` (Google), on your agy plan, unless you pick another judge.
 - It makes one call per session, plus one for Claude Code and one for Codex to group the results.
 - On a subscription, this uses your plan. With an API key, it costs about $0.15 to $0.35 per session (about $8 to $18 for the default 50).
 
@@ -114,4 +114,4 @@ How the checks work: [docs/how-it-works.md](docs/how-it-works.md).
 - [docs/development.md](docs/development.md): building and testing
 - [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md)
 
-MIT license ([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)). Leeway is not affiliated with Anthropic or OpenAI.
+MIT license ([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)). Leeway is not affiliated with Anthropic, OpenAI or Google.

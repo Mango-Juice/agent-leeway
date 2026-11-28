@@ -13,6 +13,9 @@ func (s *Story) scale(lv string) string {
 	if lv == "na" {
 		return s.T("rating.na")
 	}
+	if lv == "few" {
+		return s.T("cost_few_word")
+	}
 	var w []string
 	for i, l := range []string{"good", "watch", "attention"} {
 		word := s.T("scale." + itoa(i))
@@ -34,9 +37,17 @@ func (s *Story) axisRows() []axisRow {
 		rows[0] = axisRow{s.T("c_drift"), "none", s.NoneFact(), s.noneCmd(plain, plain)}
 	}
 	if m.HasLeak {
-		rows = append(rows, axisRow{s.T("c_cost"), st.Cost, joinDot(s.T("f_cost", "leak", Money(m.LeakUSD), "total", Money(m.TotalUSD)), s.CmpTerm(false)), st.DCost})
+		rows = append(rows, axisRow{s.T("c_cost"), costLv(st), joinDot(s.T("f_cost", "leak", Money(m.LeakUSD), "total", Money(m.TotalUSD)), s.CmpTerm(false)), st.DCost})
 	}
 	return rows
+}
+
+// costLv is the cost row's level: "few" (a word in place of the scale) when there is too little to rate.
+func costLv(st Status) string {
+	if st.CostFew {
+		return "few"
+	}
+	return st.Cost
 }
 
 func (s *Story) unit(f *Finding) string {
@@ -160,6 +171,9 @@ func Markdown(m *Model) string {
 		if lv == "na" {
 			return s.T("rating.na")
 		}
+		if lv == "few" {
+			return s.T("cost_few_word")
+		}
 		return "**" + s.T("scale."+itoa(map[string]int{"good": 0, "watch": 1, "attention": 2}[lv])) + "**"
 	}
 	md := []string{"# " + s.T("kicker") + ": " + s.T("rating."+st.Overall), "", s.T("period", "a", m.From, "b", m.To), ""}
@@ -176,7 +190,7 @@ func Markdown(m *Model) string {
 		md[n-1] += " " + s.CmpTerm(true) + " |"
 	}
 	if m.HasLeak {
-		md = append(md, "| "+s.T("c_cost")+" | "+scl(st.Cost)+" | "+joinDot(s.T("f_cost", "leak", Money(m.LeakUSD), "total", Money(m.TotalUSD))+" ("+Pct(st.Share)+")", st.DCost)+" |")
+		md = append(md, "| "+s.T("c_cost")+" | "+scl(costLv(st))+" | "+joinDot(s.T("f_cost", "leak", Money(m.LeakUSD), "total", Money(m.TotalUSD))+" ("+Pct(st.Share)+")", st.DCost)+" |")
 		if s.CmpAny() {
 			md[len(md)-1] += " " + s.CmpTerm(false) + " |"
 		}
@@ -370,6 +384,6 @@ func Markdown(m *Model) string {
 	for _, l := range s.idleRules() {
 		md = append(md, "- "+l)
 	}
-	md = append(md, "", "["+s.T("m_more")+"]("+docsURL()+")", "")
+	md = append(md, "", "["+s.T("m_more")+"]("+docsURL()+")", "", "["+s.T("m_wrong")+"]("+wrongURL()+")", "")
 	return strings.Join(md, "\n")
 }

@@ -63,7 +63,7 @@ Homebrew, Scoop, `npx skills`, 직접 내려받기, 체크섬 확인, Windows �
 Leeway 리포트 만들어줘
 ```
 
-비용 점검은 따로 묻지 않고 바로 진행합니다. 정밀 점검은 세션을 판정 모델(내 `claude`나 `codex` CLI)에 보내기 전에 어떤 세션을 보낼지 보여 주고 먼저 묻습니다. Claude Code에서 부르면 Claude Code 세션만, Codex에서 부르면 Codex 세션만, Antigravity CLI에서 부르면 그 세션만 판정합니다. 여러 도구를 함께 보고 싶으면 그렇게 말하면 됩니다.
+비용 점검은 따로 묻지 않고 바로 진행합니다. 정밀 점검은 세션을 판정 모델(내 `claude`, `codex`, `agy` CLI)에 보내기 전에 어떤 세션을 보낼지 보여 주고 먼저 묻습니다. Claude Code에서 부르면 Claude Code 세션만, Codex에서 부르면 Codex 세션만, Antigravity CLI에서 부르면 그 세션만 판정합니다. 여러 도구를 함께 보고 싶으면 그렇게 말하면 됩니다.
 
 터미널에서 직접 실행해도 됩니다. 이때는 로그가 있는 도구의 세션을 모두 봅니다.
 
@@ -80,16 +80,16 @@ agent-leeway report --lang ko            # 리포트: 비용 점검 + 지금까�
 
 `report`는 HTML 파일과 같은 내용의 Markdown 파일을 `~/.cache/agent-leeway/reports`(Windows는 `%LOCALAPPDATA%\agent-leeway\reports`)에 만들고, 터미널에 짧은 요약을 출력합니다. 리포트에는 이런 내용이 들어갑니다.
 
-- 비용 점검과 정밀 점검의 총평, 그리고 직전 기간이나 지난 점검과의 비교
+- 비용 점검과 정밀 점검의 총평, 그리고 직전 기간이나 지난 점검과의 비교(비용 등급은 사용액 $5, 세션 10개부터 매김)
 - 가장 효과가 큰 개선점 3가지와 각각의 근거
 - 잘하고 있는 것
 - 에이전트가 요청에서 벗어난 곳과 비용이 샌 곳(원인이 된 사용 습관별로 묶음)
-- 세션별 상세 내역
+- 세션별 상세 내역과, 진단이 틀렸다고 생각될 때 알릴 수 있는 링크
 
 정밀 점검은 내가 에이전트를 바로잡아야 했던 순간마다 원인을 셋 중 하나로 나눕니다.
 
 - 에이전트가 이미 받은 지시를 어겼거나 스스로 실수했다
-- 내 지시가 없거나 모호했다. 이때는 `CLAUDE.md`나 `AGENTS.md`에 추가할 문장을 제안합니다
+- 내 지시가 없거나 모호했다. 이때는 `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`에 추가할 문장을 제안합니다
 - 로그만으로는 판단할 수 없다
 
 동작 방식은 [docs/how-it-works.md](docs/how-it-works.md)에 있습니다.
@@ -97,7 +97,7 @@ agent-leeway report --lang ko            # 리포트: 비용 점검 + 지금까�
 ## 밖으로 나가는 것과 비용
 
 - 비용 점검과 `report`는 아무것도 보내지 않고, 비용도 들지 않습니다.
-- 정밀 점검은 내가 승인한 세션의 일부 내용을 Anthropic이나 OpenAI로 보냅니다. 내 `claude`나 `codex` CLI와 그 로그인을 그대로 씁니다.
+- 정밀 점검은 내가 승인한 세션의 일부 내용을 Anthropic이나 OpenAI로 보냅니다. 내 `claude`나 `codex` CLI와 그 로그인을 그대로 씁니다. Antigravity CLI 세션은 다른 판정 모델을 고르지 않으면 내 `agy`(Google)가 agy 요금제 사용량으로 판정합니다.
 - 세션마다 한 번 호출하고, 결과를 주제별로 정리할 때 Claude Code와 Codex에 한 번씩 더 호출합니다.
 - 구독 요금제를 쓰면 사용량 한도에서 차감됩니다. API 키를 쓰면 세션당 약 $0.15~$0.35입니다(기본값 50개 세션이면 약 $8~$18).
 
@@ -116,4 +116,4 @@ agent-leeway report --lang ko            # 리포트: 비용 점검 + 지금까�
 - [docs/development.md](docs/development.md): 빌드와 테스트
 - [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md)
 
-MIT 라이선스입니다([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)). Leeway는 Anthropic, OpenAI와 관계없는 비공식 프로젝트입니다.
+MIT 라이선스입니다([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)). Leeway는 Anthropic, OpenAI, Google과 관계없는 비공식 프로젝트입니다.

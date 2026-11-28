@@ -1,13 +1,11 @@
-# Your AI coding agents, overall: Fair
+# Your AI coding agents, overall: Too early
 
 2026-01-30 – 2026-03-01
 
 | | Rating (good · fair · poor) | Details |
 |:--|:--|:--|
 | Did what you asked | not checked yet | The in-depth check has not been run for 1 Claude Code sessions, 1 Codex sessions in this period. To run it: `agent-leeway drift --since 30d` (it shows what it would send and asks first) |
-| Money wasted by habits | **Fair** | $0.22 of $4.11 (5.4%) · $0.01 less to reach Good |
-
-_Rated on cost only: the in-depth check has not been run yet._
+| Money wasted by habits | too little to judge yet | $0.22 of $4.11 (5.4%) · Cost is rated from $5 of spend and 10 sessions; this period has 2 sessions. |
 
 ### Fix first: Once the visual check is done, compact or start a new session
 
@@ -27,10 +25,6 @@ Taking screenshots is fine; each one left in the chat is billed again on every l
 _How sure: Measured_
 
 _estimated from each image's size; counts screenshots and other images_
-
-## What is going well
-
-- **95%** of what you spent had no waste we could find
 
 ## Where it went off, and where the money went
 
@@ -64,3 +58,5 @@ The rest of the report, in full.
 - Not checked in depth yet: 1 Claude Code sessions, 1 Codex sessions in this period. To see what would be checked (nothing is sent): agent-leeway drift --dry-run --since 30d
 
 [Full method and known limits](https://github.com/Mango-Juice/agent-leeway/blob/main/docs/validation.md)
+
+[Think a diagnosis here is wrong? Report it on GitHub (only the version is filled in)](https://github.com/Mango-Juice/agent-leeway/issues/new?template=wrong-diagnosis.yml&version=0.1.0-dev)

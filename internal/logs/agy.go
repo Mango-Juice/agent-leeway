@@ -2,6 +2,7 @@ package logs
 
 import (
 	"bytes"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -180,6 +181,9 @@ func ParseAgyWith(path, judgeDir string) (*File, error) {
 	if !f.Thread.Cwd.OK { // the transcript does not record the workspace: the folder most commands ran in
 		f.Thread.Cwd = agyCwd(f.Calls)
 	}
+	if !f.Thread.Cwd.OK { // nothing to go by in the transcript: the workspace agy stored, for the project name only
+		f.Thread.Workspace = agyWorkspace(path, conv)
+	}
 	f.Stats = st
 	f.Children = children
 	return f, nil
@@ -207,24 +211,148 @@ func agyIsJudgeRequest(content string) bool {
 	return strings.HasPrefix(strings.TrimSpace(req), AgyJudgeMarker)
 }
 
+// agyDB is the conversation's database (<agy folder>/conversations/<id>.db, next to brain/) with its write-ahead log
+// (-wal) appended, nil when there is none. With max > 0, a database or -wal larger than max bytes gives nil too.
+func agyDB(transcript, conv string, max int64) []byte {
+	p := filepath.ToSlash(transcript)
+	i := strings.Index(p, "/brain/")
+	if i < 0 {
+		return nil
+	}
+	db := filepath.FromSlash(p[:i] + "/conversations/" + conv + ".db")
+	if max > 0 {
+		for _, f := range []string{db, db + "-wal"} {
+			if fi, err := os.Stat(f); err == nil && fi.Size() > max {
+				return nil
+			}
+		}
+	}
+	b, err := os.ReadFile(db)
+	if err != nil {
+		return nil
+	}
+	if w, err := os.ReadFile(db + "-wal"); err == nil {
+		b = append(b, w...)
+	}
+	return b
+}
+
+// agyWorkspaceMaxDB is the largest database (or -wal) read for a workspace; a larger one leaves it unknown. The judge
+// folder check has no such limit: skipping it could let a judge run into a report.
+const agyWorkspaceMaxDB = 64 << 20
+
+// agyWorkspace is the workspace agy stored for a conversation, read from its database without a SQLite reader: the
+// conversation's metadata record (undocumented) holds the workspace's file URI twice, as the first field of its
+// first workspace entry and as field 7. Only a URI found both ways, and the only such URI in the file (the -wal
+// included), is taken; anything else leaves the workspace unknown rather than guessed.
+func agyWorkspace(transcript, conv string) NS {
+	b := agyDB(transcript, conv, agyWorkspaceMaxDB)
+	if b == nil {
+		return NS{}
+	}
+	first, seven := map[string]bool{}, map[string]bool{}
+	uvarint := func(at int) (int, int) { // value and end of the varint at b[at:], -1 when there is none
+		v, sh := 0, 0
+		for i := at; i < len(b) && sh <= 14; i++ {
+			v |= int(b[i]&0x7f) << sh
+			if b[i] < 0x80 {
+				return v, i + 1
+			}
+			sh += 7
+		}
+		return -1, -1
+	}
+	for off := 0; ; {
+		j := bytes.Index(b[off:], []byte("file://"))
+		if j < 0 {
+			break
+		}
+		j += off
+		off = j + 1
+		for ln := 1; ln <= 2; ln++ { // the string's length (one or two bytes) just before it, then its field tag
+			if j-ln-1 < 0 {
+				continue
+			}
+			n, end := uvarint(j - ln)
+			if end != j || n < len("file://") || j+n > len(b) || !agyURI(b[j:j+n]) {
+				continue
+			}
+			uri := string(b[j : j+n])
+			switch b[j-ln-1] {
+			case 0x3a: // field 7, length-delimited
+				seven[uri] = true
+			case 0x0a: // field 1 inside a field-1 message that holds it
+				for ol := 1; ol <= 2; ol++ {
+					p := j - ln - 1 - ol - 1
+					if p < 0 || b[p] != 0x0a {
+						continue
+					}
+					if on, oend := uvarint(p + 1); oend == j-ln-1 && on >= n+1+ln {
+						first[uri] = true
+					}
+				}
+			}
+		}
+	}
+	var got []string
+	for u := range first {
+		if seven[u] {
+			got = append(got, u)
+		}
+	}
+	if len(got) != 1 {
+		return NS{}
+	}
+	d := agyURIPath(got[0])
+	if d == "" {
+		return NS{}
+	}
+	if fi, err := os.Stat(d); err != nil || !fi.IsDir() { // a file, or a folder no longer there: not a name to trust
+		return NS{}
+	}
+	if home, err := os.UserHomeDir(); err == nil && filepath.Clean(d) == filepath.Clean(home) { // as agyCwd: home names no project
+		return NS{}
+	}
+	return Some(d)
+}
+
+// agyURIPath is the folder a workspace file URI names, "" for anything else: another scheme, a query, a fragment, an
+// opaque URI, or an escaped slash inside a name.
+func agyURIPath(uri string) string {
+	u, err := url.Parse(uri)
+	if err != nil || u.Scheme != "file" || u.Path == "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || u.ForceQuery ||
+		strings.ContainsAny(uri, "?#") || strings.Contains(strings.ToLower(uri), "%2f") {
+		return ""
+	}
+	d := u.Path
+	if len(d) > 2 && d[0] == '/' && d[2] == ':' { // file:///C:/…
+		d = d[1:]
+	}
+	if d != "/" {
+		d = strings.TrimRight(d, "/")
+	}
+	return d
+}
+
+// agyURI is a file URI as agy writes it: printable ASCII, no spaces (the rest is percent-escaped).
+func agyURI(b []byte) bool {
+	for _, c := range b {
+		if c <= 0x20 || c >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // agyJudgeFolder says the conversation's database names Leeway's judge folder as its workspace.
 // The database's write-ahead log (-wal) is read too: just after a run the workspace may be only there.
 func agyJudgeFolder(transcript, conv, judgeDir string) bool {
 	if judgeDir == "" {
 		return false
 	}
-	p := filepath.ToSlash(transcript)
-	i := strings.Index(p, "/brain/")
-	if i < 0 {
+	b := agyDB(transcript, conv, 0) // no size limit: this check keeps judge runs out of reports
+	if b == nil {
 		return false
-	}
-	db := filepath.FromSlash(p[:i] + "/conversations/" + conv + ".db")
-	b, err := os.ReadFile(db)
-	if err != nil {
-		return false
-	}
-	if w, err := os.ReadFile(db + "-wal"); err == nil {
-		b = append(b, w...)
 	}
 	dirs := []string{judgeDir}
 	if r, err := filepath.EvalSymlinks(judgeDir); err == nil && r != judgeDir {

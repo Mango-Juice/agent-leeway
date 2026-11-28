@@ -438,6 +438,9 @@ func TestScreenshotsFirstScreenBudget(t *testing.T) {
 			R := &leak.Report{TotalUSD: 114.84, LeakUSD: 11.63, WindowStart: seen.AddDate(0, 0, -30), WindowEnd: seen,
 				Habits:   []leak.Habit{{Habit: "screenshots", Causes: []string{"image"}, USD: 11.63, Count: 40}},
 				Sessions: []leak.SessionLeak{{Key: tool + ":a", Tool: tool, ByCause: map[string]float64{"image": 6}}, {Key: tool + ":b", Tool: tool, ByCause: map[string]float64{"image": 5.63}}}}
+			for i := 2; i < CmpMinSessions; i++ { // enough sessions for a cost rating
+				R.Sessions = append(R.Sessions, leak.SessionLeak{Key: tool + ":pad" + itoa(i), Tool: tool})
+			}
 			s := NewStory(setupModel(t, lang, R, judged(t, 21, 2)))
 			if len(s.Top) == 0 || s.Top[0].Habit != "screenshots" {
 				t.Fatalf("fixture: %v", sides(s.Top))

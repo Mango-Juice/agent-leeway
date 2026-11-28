@@ -538,6 +538,14 @@ func (s *Story) noCompare() string {
 // HTML renders the page.
 func HTML(m *Model) (string, error) { return NewStory(m).HTML(), nil }
 
+// costDist is the cost card's last line: the distance to Good, or, with too little to rate, the word and the rule.
+func (s *Story) costDist() string {
+	if s.St.CostFew {
+		return s.T("cost_few_card", "word", s.T("cost_few_word"), "rule", s.St.DCost)
+	}
+	return s.St.DCost
+}
+
 // HTML renders the story as one self-contained page.
 func (s *Story) HTML() string {
 	m, st := s.M, s.St
@@ -599,7 +607,7 @@ func (s *Story) HTML() string {
 	if m.HasLeak {
 		wf := strings.Replace(waffle([][2]any{{kLeak, "f-agent_drift"}}), `role="img"`, `role="img" title="`+E(s.T("sq"))+`"`, 1)
 		c2 := fmt.Sprintf(`<div class="card5"><p class="lab">%s</p><p class="fact">%s (%s)</p>%s%s<p class="dist">%s</p>`, E(s.T("c_cost")),
-			E(s.T("f_cost", "leak", Money(m.LeakUSD), "total", Money(m.TotalUSD))), Pct(st.Share), s.cmpPill(s.cmpOn(false)), wf, E(st.DCost))
+			E(s.T("f_cost", "leak", Money(m.LeakUSD), "total", Money(m.TotalUSD))), Pct(st.Share), s.cmpPill(s.cmpOn(false)), wf, E(s.costDist()))
 		if st.Cost != "na" {
 			c2 += track(st.Share, CostCuts, 0.25, scale, st.Cost)
 		}

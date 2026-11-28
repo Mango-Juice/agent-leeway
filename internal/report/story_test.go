@@ -2,6 +2,7 @@ package report
 
 import (
 	"html"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Mango-Juice/agent-leeway/internal/advice"
 	"github.com/Mango-Juice/agent-leeway/internal/leak"
+	"github.com/Mango-Juice/agent-leeway/internal/meta"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
@@ -410,5 +412,166 @@ func TestLevelTableCutOffs(t *testing.T) {
 	defer func() { CostCuts = old }()
 	if got := row.FindString(s.HTML()); !strings.Contains(got, "<td>7% of spend or less</td>") || !strings.Contains(got, "<td>More than 20%</td></tr>") {
 		t.Errorf("the table does not follow CostCuts: %q", got)
+	}
+}
+
+// Cost gets no rating under $5 of spend or under 10 sessions (the cost comparison's floors): the amount is shown with
+// "too little to judge yet" and the rule, like the not-checked drift state; exactly $5 and 10 sessions are rated.
+func TestCostTooLittle(t *testing.T) {
+	h := leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 0.3, Count: 1}
+	small := leakReport(1.8, h)
+	few := leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 30, Count: 1})
+	few.Sessions = few.Sessions[:CmpMinSessions-1]
+	edge := leakReport(CmpMinSpend, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 1, Count: 1})
+	for _, c := range []struct {
+		name string
+		R    *leak.Report
+		few  bool
+	}{{"small spend", small, true}, {"few sessions", few, true}, {"at the floors", edge, false}} {
+		for _, lang := range []string{"en", "ko"} {
+			m := NewModel(Input{Leak: c.R, Advice: advice.Builtin(), Lang: lang, Now: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC),
+				Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)})
+			s := NewStory(m)
+			if s.St.CostFew != c.few {
+				t.Fatalf("%s %s: %+v", c.name, lang, s.St)
+			}
+			if !c.few {
+				if s.St.Cost != "attention" || s.St.Overall != "attention" {
+					t.Errorf("%s %s: %+v", c.name, lang, s.St)
+				}
+				continue
+			}
+			if s.St.Cost != "na" || s.St.Overall != "na" {
+				t.Errorf("%s %s: rated %+v", c.name, lang, s.St)
+			}
+			word := s.T("cost_few_word")
+			amount := s.T("f_cost", "leak", Money(m.LeakUSD), "total", Money(m.TotalUSD))
+			outs := map[string]string{"html": s.HTML(), "md": Markdown(m), "term": Terminal(m, "", "r.html")}
+			for k, out := range outs {
+				if k == "html" {
+					out = html.UnescapeString(out)
+				}
+				for _, want := range []string{word, amount, s.T("rating.na"), "$5", "10"} {
+					if !strings.Contains(strings.ToLower(out), strings.ToLower(want)) {
+						t.Errorf("%s %s %s lacks %q", c.name, lang, k, want)
+					}
+				}
+				for _, not := range []string{s.T("rating_cost_only"), s.T("d_good_cost", "usd", "$1")} {
+					if strings.Contains(out, not) {
+						t.Errorf("%s %s %s says %q", c.name, lang, k, not)
+					}
+				}
+			}
+			if strings.Contains(outs["html"], `class="track"`) {
+				t.Errorf("%s %s: a rating track on the cost card", c.name, lang)
+			}
+			for _, g := range s.Good {
+				if g.Key == "spend" {
+					t.Errorf("%s %s: going well rates spend", c.name, lang)
+				}
+			}
+		}
+	}
+}
+
+// "How we checked" ends with a link to the Wrong diagnosis issue form: the version is the only value in it (no
+// session text, amount or path), it is a plain link (nothing is fetched or sent until it is clicked), en and ko.
+func TestWrongDiagnosisLink(t *testing.T) {
+	want := "https://github.com/Mango-Juice/agent-leeway/issues/new?template=wrong-diagnosis.yml&version=" + url.QueryEscape(meta.Version)
+	if wrongURL() != want {
+		t.Fatalf("%s", wrongURL())
+	}
+	for _, lang := range []string{"en", "ko"} {
+		R := leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 16, Count: 1})
+		m := NewModel(Input{Leak: R, Advice: advice.Builtin(), Lang: lang, Now: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC),
+			Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)})
+		s := NewStory(m)
+		h, md := s.HTML(), Markdown(m)
+		if !strings.Contains(h, `<a href="`+html.EscapeString(want)+`" rel="noreferrer">`+html.EscapeString(s.T("m_wrong"))+` →</a>`) {
+			t.Errorf("%s html: no link", lang)
+		}
+		if !strings.Contains(md, "["+s.T("m_wrong")+"]("+want+")") {
+			t.Errorf("%s md: no link", lang)
+		}
+		if strings.Count(h, "issues/new") != 1 || strings.Contains(Terminal(m, "", "r.html"), "issues/new") {
+			t.Errorf("%s: the link is not once in the report, or is in the terminal", lang)
+		}
+	}
+}
+
+// A period with too little to rate cost shows no cost comparison either (no better/worse, no rates), only the
+// reason; a rated period keeps its comparison. The model's comparison is the one the caller made (records unchanged).
+func TestCostTooLittleNoComparison(t *testing.T) {
+	side := func() *Compare {
+		return &Compare{Hours: 720, Cost: &CmpSide{State: "better", Now: 0.05, Prev: 0.12, NNow: 10, NPrv: 12, Pill: true, Base: BasePrior,
+			Rows: []CmpRow{{Key: "long_break", Now: 3, Prev: 9, State: "better"}}}}
+	}
+	for _, lang := range []string{"en", "ko"} {
+		for _, c := range []struct {
+			name string
+			R    *leak.Report
+			few  bool
+		}{{"small spend", leakReport(3, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 0.3, Count: 1}), true},
+			{"rated", leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 5, Count: 1}), false}} {
+			m := NewModel(Input{Leak: c.R, Advice: advice.Builtin(), Lang: lang, Compare: side(), Now: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC),
+				Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)})
+			s := NewStory(m)
+			if s.St.CostFew != c.few {
+				t.Fatalf("%s %s: %+v", lang, c.name, s.St)
+			}
+			h, md, term := html.UnescapeString(s.HTML()), Markdown(m), Terminal(m, "", "r.html")
+			word := s.T("cmp_word_better")
+			why := s.T("cmp_why_cost_unrated")
+			if c.few {
+				if s.CmpTerm(false) != "" || s.cmpOn(false) != nil || strings.Contains(h, `<li class="better"`) || strings.Contains(md, word) || strings.Contains(term, word) {
+					t.Errorf("%s %s: a cost comparison is shown", lang, c.name)
+				}
+				if !strings.Contains(h, why) {
+					t.Errorf("%s %s: no reason in the html", lang, c.name)
+				}
+			} else if s.CmpTerm(false) == "" || !strings.Contains(h, `<li class="better"`) || strings.Contains(h, why) {
+				t.Errorf("%s %s: the comparison is gone", lang, c.name)
+			}
+		}
+	}
+}
+
+// A period with too little to rate cost does not promise "the next report compares with this one" (it can never be
+// a baseline): it gives the same reason as when a comparison is hidden.
+func TestCostTooLittleNoFirstPromise(t *testing.T) {
+	for _, lang := range []string{"en", "ko"} {
+		for _, few := range []bool{true, false} {
+			R := leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 5, Count: 1})
+			if few {
+				R = leakReport(3, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 0.3, Count: 1})
+			}
+			m := NewModel(Input{Leak: R, Advice: advice.Builtin(), Lang: lang, Compare: &Compare{Hours: 720, CostWhy: "cmp_first"},
+				Now: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC), Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)})
+			s := NewStory(m)
+			h := html.UnescapeString(s.HTML())
+			first, why := s.cmpWhy("cmp_first", nil), s.T("cmp_why_cost_unrated")
+			if few && (strings.Contains(h, first) || !strings.Contains(h, why)) {
+				t.Errorf("%s few: promises a comparison or gives no reason", lang)
+			}
+			if !few && (!strings.Contains(h, first) || strings.Contains(h, why)) {
+				t.Errorf("%s rated: the first-report line is gone", lang)
+			}
+		}
+	}
+}
+
+// "Going well" does not rate the spend of a period with too little to rate cost, even when little of it leaked.
+func TestCostTooLittleNoGoodSpend(t *testing.T) {
+	for _, total := range []float64{3, 100} {
+		R := leakReport(total, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 0.1, Count: 1})
+		s := NewStory(NewModel(Input{Leak: R, Advice: advice.Builtin(), Lang: "en", Now: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC),
+			Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)}))
+		has := false
+		for _, g := range s.Good {
+			has = has || g.Key == "spend"
+		}
+		if has != (total >= CmpMinSpend) {
+			t.Errorf("total $%.0f: spend in going well %v", total, has)
+		}
 	}
 }

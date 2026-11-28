@@ -260,6 +260,7 @@ type SessionLeak struct {
 	Start         int64
 	StartedBefore bool
 	AutoShare     float64
+	CappedFrom    float64 // the causes' sum before it was scaled down to the session's spend (0: not capped)
 }
 
 // Report is one window's result (leak.compute).
@@ -282,8 +283,12 @@ type Report struct {
 		UncertainUSD float64
 	}
 	Sessions []SessionLeak // sorted by leak, largest first
-	Agy      bool          // the report holds Antigravity CLI responses (experimental)
-	AgyGaps  []AgyGap      // with Agy: cache re-processing by gap, a reference outside the leak
+	// Capped counts the sessions whose causes added up to more than their spend in the window and were scaled down
+	// to it; CappedUSD is the amount taken off (before rounding).
+	Capped    int
+	CappedUSD float64
+	Agy       bool     // the report holds Antigravity CLI responses (experimental)
+	AgyGaps   []AgyGap // with Agy: cache re-processing by gap, a reference outside the leak
 }
 
 // Compute builds the report for responses with since <= ts < until (origin "" | "human" | "auto").
@@ -309,6 +314,11 @@ func Compute(E *Events, since, until time.Time, tool, origin string, loc *time.L
 		}
 	}
 	R := &Report{WindowStart: since, WindowEnd: until, Tool: tool, Origin: origin}
+	var capped map[string]float64 // session -> its causes' sum before the cap
+	if !config.Legacy {
+		capped, R.CappedUSD = capToSpend(ev, sw)
+		R.Capped = len(capped)
+	}
 	gaps := map[string]*AgyGap{}
 	for _, r := range sw {
 		if r.Tool != "agy" {
@@ -500,6 +510,7 @@ func Compute(E *Events, since, until time.Time, tool, origin string, loc *time.L
 			leak += v
 		}
 		s.Leak = leak
+		s.CappedFrom = capped[k]
 		if c := costSum[k]; c != nil {
 			s.Cost = c.sum
 		}
@@ -553,6 +564,50 @@ func Compute(E *Events, since, until time.Time, tool, origin string, loc *time.L
 	R.LeakUSD = py.Round(sumf(len(ev), func(i int) float64 { return ev[i].USD }), 2)
 	return R
 }
+
+// capToSpend keeps a session's money lost within what it spent: when its causes in the window add up to more than its
+// spend there (causes can count the same tokens twice), each of its events is scaled by spend/sum, so every cause
+// keeps its share. It returns each scaled session's sum before the cap and the amount taken off.
+func capToSpend(ev []Event, sw []Resp) (map[string]float64, float64) {
+	leak, cost := map[string]*kahan{}, map[string]*kahan{}
+	for _, e := range ev {
+		if leak[e.Key] == nil {
+			leak[e.Key] = &kahan{}
+		}
+		leak[e.Key].add(e.USD)
+	}
+	for _, r := range sw {
+		if cost[r.Key] == nil {
+			cost[r.Key] = &kahan{}
+		}
+		cost[r.Key].add(r.WCost)
+	}
+	f, from := map[string]float64{}, map[string]float64{}
+	off := 0.0
+	for k, l := range leak {
+		c := 0.0
+		if x := cost[k]; x != nil {
+			c = x.sum
+		}
+		if l.sum > c+capSlack {
+			f[k] = math.Max(c, 0) / l.sum
+			from[k] = l.sum
+			off += l.sum - math.Max(c, 0)
+		}
+	}
+	if len(f) == 0 {
+		return nil, 0
+	}
+	for i := range ev {
+		if x, ok := f[ev[i].Key]; ok {
+			ev[i].USD *= x
+		}
+	}
+	return from, off
+}
+
+// capSlack is how far a session's causes may pass its spend before they are scaled (float noise of the sums).
+const capSlack = 1e-9
 
 // topShare is the group with the largest amount and its share (ties: the alphabetically first group).
 func topShare(d []Event, group func(Event) string, usd float64) Where {

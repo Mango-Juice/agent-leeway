@@ -1,13 +1,11 @@
-# Your AI coding agents, overall: Good
+# Your AI coding agents, overall: Too early
 
 2026-01-30 – 2026-03-01
 
 | | Rating (good · fair · poor) | Details |
 |:--|:--|:--|
 | Did what you asked | not checked yet | The in-depth check has not been run for 22 Claude Code sessions in this period. To run it: `agent-leeway drift --since 30d` (it shows what it would send and asks first) |
-| Money wasted by habits | **Good** | $0.00 of $0.65 (0.0%) · Already Good |
-
-_Rated on cost only: the in-depth check has not been run yet._
+| Money wasted by habits | too little to judge yet | $0.00 of $0.65 (0.0%) · Cost is rated from $5 of spend and 10 sessions; this period has 23 sessions. |
 
 ### Fix first: Take skills you start yourself out of the list
 
@@ -35,10 +33,6 @@ Not used in the last 29 days: 5 of 10 skills, 45% of the list. atlas: none of th
 What we found: 3 of 10 skills, in the list sent 2026-02-27 (trail-planner)
 
 _Another way: Raising the budget with `skillListingBudgetFraction` also brings the descriptions back, but the list then takes more of every request. [Claude Code docs: Extend Claude with skills](https://code.claude.com/docs/en/skills.md)_
-
-## What is going well
-
-- **100%** of what you spent had no waste we could find
 
 ## Where it went off, and where the money went
 
@@ -88,3 +82,5 @@ Not counted: 1 skill listed in fewer than 20 sessions.
 - Unused skills: a tool's skills become a card in Other things worth fixing when half or more of the skills in its list went unused. This cut-off is our rule of thumb.
 
 [Full method and known limits](https://github.com/Mango-Juice/agent-leeway/blob/main/docs/validation.md)
+
+[Think a diagnosis here is wrong? Report it on GitHub (only the version is filled in)](https://github.com/Mango-Juice/agent-leeway/issues/new?template=wrong-diagnosis.yml&version=0.1.0-dev)

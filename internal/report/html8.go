@@ -260,6 +260,6 @@ func (s *Story) methodBlock() string {
 		}
 		fmt.Fprintf(&b, `<div class="m wide"><b>%s</b><ul>%s</ul></div>`, E(s.T("m_notes")), nb.String())
 	}
-	fmt.Fprintf(&b, `</div><p class="cap8">%s</p></div>`, aLink(docsURL(), s.T("m_more")+" →"))
+	fmt.Fprintf(&b, `</div><p class="cap8">%s</p><p class="cap8">%s</p></div>`, aLink(docsURL(), s.T("m_more")+" →"), aLink(wrongURL(), s.T("m_wrong")+" →"))
 	return b.String()
 }

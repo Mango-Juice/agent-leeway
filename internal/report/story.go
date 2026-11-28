@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/Mango-Juice/agent-leeway/internal/advice"
 	"math"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -44,7 +45,14 @@ type Status struct {
 	Drift, Cost, Overall string  // good | watch | attention | na
 	Serious              int     // judged sessions with a serious miss (agent drift or prompt gap)
 	Share                float64 // money lost to habits / spend
-	DDrift, DCost        string  // distance to the next better level ("" when not rated)
+	DDrift, DCost        string  // distance to the next better level ("" when not rated); with CostFew, the rule
+	CostFew              bool    // too little spend or too few sessions to rate cost (Cost stays "na", the amount is shown)
+}
+
+// CostFew is when cost gets no rating: under CmpMinSpend of spend or under CmpMinSessions sessions, the floors the
+// cost comparison uses, so a few cents lost in a first day of logs is not called Poor.
+func costFew(m *Model) bool {
+	return m.TotalUSD < CmpMinSpend || (m.NSessions >= 0 && m.NSessions < CmpMinSessions)
 }
 
 // Thing is the specific thing a fix names (§17.6, §18.2).
@@ -138,6 +146,12 @@ func (s *Story) T(key string, kv ...any) string {
 
 func docsURL() string { return meta.RepoURL() + "/blob/main/docs/validation.md" }
 
+// wrongURL opens the "Wrong diagnosis" issue form with the version filled in: nothing else from the report (no
+// session text, amount or path) goes into the link, and nothing is sent until the reader clicks it and submits.
+func wrongURL() string {
+	return meta.RepoURL() + "/issues/new?template=wrong-diagnosis.yml&version=" + url.QueryEscape(meta.Version)
+}
+
 func storyKind(e *Event) string {
 	if e.Kind == "BROKE_SAID" {
 		if strings.HasPrefix(e.InstrLoc, "I") {
@@ -190,6 +204,13 @@ func NewStory(m *Model) *Story {
 		s.Leak = append(s.Leak, &g)
 	}
 	s.St = s.status()
+	if c := m.Compare; s.St.CostFew && c != nil && (c.Cost != nil || c.CostWhy == "cmp_first") {
+		// no cost rating, so no cost comparison either (the saved records and the baseline rule are unchanged); and
+		// no "the next report compares with this one", since a period this small is never a baseline
+		cc := *c
+		cc.Cost, cc.CostWhy, cc.CostArgs = nil, "cmp_why_cost_unrated", nil
+		m.Compare = &cc
+	}
 	s.Setup = s.setupFindings()
 	s.Idle = s.idleFindings()
 	s.Top = s.firstThree()
@@ -224,7 +245,10 @@ func (s *Story) status() Status {
 			st.DDrift = s.T("d_good_drift", "k", st.Serious-int(math.Floor(DriftCuts[0]*float64(m.J))))
 		}
 	}
-	if m.HasLeak && m.TotalUSD > 0 {
+	if m.HasLeak && m.TotalUSD > 0 && costFew(m) {
+		st.CostFew = true
+		st.DCost = s.T("cost_few_rule", "usd", fmt.Sprintf("$%g", CmpMinSpend), "k", CmpMinSessions, "n", max(m.NSessions, 0))
+	} else if m.HasLeak && m.TotalUSD > 0 {
 		st.Cost = level(st.Share, CostCuts)
 		if st.Cost == "good" {
 			st.DCost = s.T("d_best")
@@ -773,7 +797,7 @@ func (s *Story) goingWell() []GoodStat {
 	if m.J >= MinJudged && float64(ok)/float64(m.J) >= 0.6 {
 		out = append(out, GoodStat{Key: "ok", Value: fmt.Sprintf("%d / %d", ok, m.J), Text: s.T("g_ok"), Caption: s.T("g_ok_cap", "j", m.J, "u", und), On: ok, All: m.J})
 	}
-	if m.HasLeak && m.TotalUSD > 0 && s.St.Share <= CostCuts[1] {
+	if m.HasLeak && m.TotalUSD > 0 && !s.St.CostFew && s.St.Share <= CostCuts[1] {
 		k := 100 - int(math.Round(s.St.Share*100))
 		out = append(out, GoodStat{Key: "spend", Value: Pct(1 - s.St.Share), Text: s.T("g_spend"), Caption: s.T("g_spend_cap"), On: k, All: 100, Waffle: true})
 	}

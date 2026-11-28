@@ -22,15 +22,15 @@ Every command prints its options with `-h`.
 | Option | Meaning |
 |---|---|
 | `--since 30d` | Window: `30d`, `2w`, `12h` and so on |
-| `--tool claude\|codex\|all` | Which tool's sessions. Default `all` from a terminal; the skill passes the calling tool. In `report` it limits only the drift part |
+| `--tool claude\|codex\|agy\|all` | Which tool's sessions (`agy` is the Antigravity CLI). Default `all` from a terminal; the skill passes the calling tool. In `report` it limits only the drift part |
 | `--lang en\|ko` | Language of the summary and report. Default: settings `"language"`, then `LC_ALL` / `LANG`, then English |
-| `--claude-dir`, `--codex-dir` | Read logs from another folder (`idle` and `privacy` take these too) |
+| `--claude-dir`, `--codex-dir`, `--agy-dir` | Read logs from another folder (`idle` and `privacy` take these too). The Antigravity CLI folder can also be set with `LEEWAY_AGY_DIR` or `"agy_dir"` in settings.json |
 | `--no-archived` | Skip Codex `archived_sessions` |
 | `--refresh` | Ignore the cache and read the logs again |
 | `--workers N` | Parallel log readers |
 | `--cache DIR` | Another cache folder |
 
-`leak` also takes `--json`, `--no-prev` (no comparison with the previous window) and `--top 5` (sessions to list).
+`leak` also takes `--json`, `--no-prev` (no comparison with the previous window) and `--top 5` (sessions to list). In `--json`, a session whose causes added up to more than its spend, and were scaled down to it, has `capped_from`, and `info.capped` counts such sessions and the amount taken off.
 
 ## Options of `drift` (and `report`)
 
@@ -45,7 +45,8 @@ Every command prints its options with `-h`.
 | `--budget USD` | Optional limit in API list-price dollars, checked before each call. No default |
 | `--project TEXT` | Only projects whose name contains this text |
 | `--include-auto` | Also judge automated sessions |
-| `--model claude=opus,codex=gpt-6.2-astra` | Judging models, overriding the automatic choice (see [how-it-works.md](how-it-works.md#judging-models)). A session is judged only by its own provider |
+| `--model claude=opus,codex=gpt-6.2-astra` | Judging models, overriding the automatic choice (see [how-it-works.md](how-it-works.md#judging-models)). A session is judged only by its own provider. Antigravity CLI sessions are judged by agy itself (Gemini 4 Neon Medium, at most 30 per check by default); `agy=claude` or `agy=codex` sends them to that provider instead |
+| `--agy-unlock` | After agy judging was refused because a judge run ran a tool or ran in another permission mode, record that it is allowed again (check why first). Judges nothing, and not with `--dry-run` |
 | `--concurrency 3` | Judge calls at the same time |
 | `--timeout 30m` | Time limit per call. The call and everything it started are ended |
 | `--rubric FILE`, `--settings FILE` | Another rubric file, or a JSON file that overrides S1–S10 |
@@ -58,7 +59,7 @@ Every command prints its options with `-h`.
 `report` compares each card with its own baseline and says which: the cost side with the previous period of the same length ("vs prior 30 days"), or, when Claude Code has deleted those logs, with an earlier report ("vs 1 Sep report"); the in-depth side with your last in-depth check made the same way ("vs 1 Sep check"). The line always shows both rates; the word Better or Worse is shown only when the change is bigger than normal swings for this many sessions (twice the standard error, and a Fisher exact test with p < 0.05). Nothing is compared when:
 
 - the window is under a day;
-- cost: the previous period spent under $5, or either period had fewer than 10 sessions, or the logs are gone and no report of the same length from the last 60 days ended before this period;
+- cost: the previous period spent under $5, or either period had fewer than 10 sessions, or this period spent under $5 (too little to rate cost), or the logs are gone and no report of the same length from the last 60 days ended before this period;
 - in-depth: no earlier check with the same selection, scope, window length, judging model family and rubric from the last 60 days shares no session with this one; or this report's `--project`, `--include-auto` or window differs from the check that made its results; or this period's sessions were checked with more than one model family; or either side has fewer than 10 checked sessions (the card line needs 15).
 
 The whole picture then says why in one line. Details: [how-it-works.md](how-it-works.md#compared-with-the-previous-period).
@@ -68,13 +69,15 @@ The whole picture then says why in one line. Details: [how-it-works.md](how-it-w
 Optional: `~/.config/agent-leeway/settings.json`, or `%APPDATA%\agent-leeway\settings.json` on Windows.
 
 ```json
-{"judge": {"claude": "claude:opus", "codex": "codex:gpt-6.2-astra"},
+{"judge": {"claude": "claude:opus", "codex": "codex:gpt-6.2-astra", "agy": "agy:gemini-4-neon-medium"},
  "language": "ko",
  "grouping": {"claude": true, "codex": true},
  "rubric": "/path/to/my-rubric.md",
  "rubric_settings": {"S1": "4"},
  "origin": {"auto_entrypoints": ["sdk-cli"], "interactive_originators": ["codex_cli_rs", "codex-tui"]}}
 ```
+
+`"agy": false` stops reading the Antigravity CLI logs even when their folder exists, and `"agy_dir"` names another folder.
 
 The `"origin"` lists decide what counts as automation ([how-it-works.md](how-it-works.md#direct-conversations-and-automation)). A list you give replaces that list's defaults. A list you leave out keeps them.
 

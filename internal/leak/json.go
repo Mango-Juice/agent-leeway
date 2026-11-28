@@ -109,6 +109,9 @@ func (R *Report) ToValue(withSessions bool) py.Value {
 		}
 		info.set("agy_cache_gaps", arr(gs))
 	}
+	if R.Capped > 0 { // sessions whose causes passed their spend, scaled down to it
+		info.set("capped", newObj().set("sessions", iv(R.Capped)).set("usd", fv(py.Round(R.CappedUSD, 2))).v())
+	}
 	b.set("info", info.v())
 	if withSessions {
 		var ss []py.Value
@@ -122,6 +125,9 @@ func (R *Report) ToValue(withSessions bool) py.Value {
 			o.set("leak", fv(py.RoundNumpy(s.Leak, 4))).set("cost", fv(py.RoundNumpy(s.Cost, 4))).set("first", sv(tsStr(s.First))).set("last", sv(tsStr(s.Last))).
 				set("tool", sv(s.Tool)).set("project", sv(s.Project)).set("start", sv(tsStr(s.Start))).set("started_before", bv(s.StartedBefore)).
 				set("auto_share", fv(py.RoundNumpy(s.AutoShare, 4)))
+			if s.CappedFrom > 0 { // its causes added up to more than its spend and were scaled down to it
+				o.set("capped_from", fv(py.RoundNumpy(s.CappedFrom, 4)))
+			}
 			ss = append(ss, o.v())
 		}
 		b.set("sessions", arr(ss))
