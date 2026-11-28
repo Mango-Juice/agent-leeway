@@ -268,3 +268,39 @@ func TestAgyURIPath(t *testing.T) {
 		}
 	}
 }
+
+// The judge folder as agy may write it on any system, compared as paths whatever the machine running the test:
+// percent escapes, "c%3A", the drive letter's case, "file://C:/" and, on Windows, any case. A sibling folder whose
+// name only starts the same, another folder, and a different case outside Windows are not the judge folder.
+func TestAgyNamesFolder(t *testing.T) {
+	win := []string{`C:\Users\RUNNER~1\AppData\Local\Temp\x\judge-agy`}    // privacy-ok: made-up path
+	sp := []string{`C:\Users\Jo Kim\AppData\Local\agent-leeway\judge-agy`} // privacy-ok: made-up path
+	ko := []string{"/home/예시/.cache/agent-leeway/judge-agy"}               // privacy-ok: made-up path
+	nix := []string{"/tmp/x/judge-agy"}                                    // privacy-ok: made-up path
+	for _, c := range []struct {
+		db   string
+		dirs []string
+		fold bool
+		want bool
+	}{
+		{"file:///C:/Users/RUNNER~1/AppData/Local/Temp/x/judge-agy", win, true, true},    // privacy-ok: made-up path
+		{"file:///c%3A/Users/RUNNER~1/AppData/Local/Temp/x/judge-agy/", win, true, true}, // privacy-ok: made-up path
+		{"file:///c:/users/runner~1/appdata/local/temp/x/JUDGE-AGY", win, true, true},
+		{"file://C:/Users/RUNNER~1/AppData/Local/Temp/x/judge-agy", win, true, true},         // privacy-ok: made-up path
+		{"file:///C:/Users/RUNNER~1/AppData/Local/Temp/x/judge-agy/run1", win, true, true},   // privacy-ok: made-up path
+		{"file:///c%3A/Users/Jo%20Kim/AppData/Local/agent-leeway/judge-agy", sp, true, true}, // privacy-ok: made-up path
+		{"file:///home/%EC%98%88%EC%8B%9C/.cache/agent-leeway/judge-agy", ko, false, true},
+		{"x file:///tmp/x/judge-agy y", nix, false, true},
+		{"file:///C:/Users/RUNNER~1/AppData/Local/Temp/x/judge-agy2", win, true, false}, // privacy-ok: made-up path
+		{"file:///C:/Users/RUNNER~1/AppData/Local/Temp/x", win, true, false},            // privacy-ok: made-up path
+		{"file:///D:/Users/RUNNER~1/AppData/Local/Temp/x/judge-agy", win, true, false},  // privacy-ok: made-up path
+		{"file:///tmp/x/judge-agy2", nix, false, false},
+		{"file:///TMP/X/JUDGE-AGY", nix, false, false},
+		{"file:///tmp/y/judge-agy", nix, false, false},
+		{"no uri here", nix, false, false},
+	} {
+		if got := agyNamesFolder([]byte(c.db), c.dirs, c.fold); got != c.want {
+			t.Errorf("%s in %v (fold %v): %v, want %v", c.db, c.dirs, c.fold, got, c.want)
+		}
+	}
+}

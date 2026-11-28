@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/Mango-Juice/agent-leeway/internal/py"
@@ -367,7 +368,69 @@ func agyJudgeFolder(transcript, conv, judgeDir string) bool {
 			return true
 		}
 	}
-	return false
+	return agyNamesFolder(b, dirs, runtime.GOOS == "windows")
+}
+
+// agyNamesFolder says a file URI in b names one of dirs or a folder inside it, read as a URI: percent escapes
+// decoded (a space, a non-ASCII name, "c%3A"), the drive letter in any case, "file://C:/" as well as
+// "file:///C:/", and, with fold (Windows), any case. A URI that only starts like a folder ("…/judge-agy2") or names
+// another folder does not count.
+func agyNamesFolder(b []byte, dirs []string, fold bool) bool {
+	var want []string
+	for _, d := range dirs {
+		if w := agyFolderKey(d, fold); w != "" {
+			want = append(want, w)
+		}
+	}
+	for off := 0; ; {
+		j := bytes.Index(b[off:], []byte("file://"))
+		if j < 0 {
+			return false
+		}
+		j += off + len("file://")
+		off = j
+		k := j
+		for k < len(b) && b[k] > 0x20 && b[k] < 0x7f {
+			k++
+		}
+		p, err := url.PathUnescape(string(b[j:k]))
+		if err != nil {
+			continue
+		}
+		if i := strings.IndexAny(p, "?#"); i >= 0 {
+			p = p[:i]
+		}
+		got := agyFolderKey(p, fold)
+		for _, w := range want {
+			if got == w || strings.HasPrefix(got, w+"/") {
+				return true
+			}
+		}
+	}
+}
+
+// agyFolderKey is a path in one form for comparing: a leading slash, a drive letter in lower case and no trailing
+// slash; with fold (Windows), backslashes as slashes and all in lower case. "" for an empty path.
+func agyFolderKey(p string, fold bool) string {
+	if p == "" {
+		return ""
+	}
+	if fold {
+		p = strings.ReplaceAll(p, `\`, "/")
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	if len(p) >= 3 && p[2] == ':' && (p[1]|0x20) >= 'a' && (p[1]|0x20) <= 'z' {
+		p = "/" + string(p[1]|0x20) + p[2:]
+	}
+	if len(p) > 1 {
+		p = strings.TrimRight(p, "/")
+	}
+	if fold {
+		p = strings.ToLower(p)
+	}
+	return p
 }
 
 // DropAgyJudge leaves out Leeway's own judge runs (any sign of AgyJudge); it returns the files kept and how many

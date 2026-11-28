@@ -6,6 +6,7 @@ package testfake
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -334,7 +335,12 @@ func agyCLI(in string) int {
 			"model": answered, "input_tokens": 900, "cache_read_tokens": 100, "output_tokens": 50, "content": "ok"})
 		_ = os.WriteFile(filepath.Join(d, "transcript_full.jsonl"), append(append(u, '\n'), append(r, '\n')...), 0o600)
 		_ = os.MkdirAll(filepath.Join(base, "conversations"), 0o700)
-		_ = os.WriteFile(filepath.Join(base, "conversations", conv+".db"), []byte("SQLite format 3\x00 … file://"+filepath.ToSlash(cwd)+" …"), 0o600)
+		ws := filepath.ToSlash(cwd)
+		if !strings.HasPrefix(ws, "/") {
+			ws = "/" + ws // file:///C:/… on Windows
+		}
+		uri := (&url.URL{Scheme: "file", Path: ws}).String() // a file URI, escaped as one
+		_ = os.WriteFile(filepath.Join(base, "conversations", conv+".db"), []byte("SQLite format 3\x00 … "+uri+" …"), 0o600)
 	}
 	fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":2,"state":"DONE","step_type":"agent_response"}}`)
 	fmt.Println(`{"event":"result","result":{"conversation_id":"` + conv + `","status":"SUCCESS","response":` + py.Dumps(py.String(answer)) +
