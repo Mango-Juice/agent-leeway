@@ -20,6 +20,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if strings.HasPrefix(filepath.Base(os.Args[0]), "agy") && os.Getenv("LEEWAY_FAKE_MODE") == "agy-cli" { // a fake agy on PATH
+		os.Exit(testfake.Main("agy-cli"))
+	}
 	for _, a := range os.Args[1:] {
 		if a == "-fake-judge" { // a judge started by a CLI under test
 			os.Exit(testfake.Main(os.Getenv("LEEWAY_FAKE_MODE")))
@@ -31,7 +34,18 @@ func TestMain(m *testing.M) {
 	if mode := os.Getenv("LEEWAY_FAKE_MODE"); mode != "" {
 		os.Exit(testfake.Main(mode))
 	}
-	os.Exit(m.Run())
+	// a home of its own for every test: the Antigravity CLI folder is read whenever it exists, and this computer's
+	// must not be (a test that needs a home sets its own)
+	home, err := os.MkdirTemp("", "leeway-test-home-")
+	if err == nil {
+		os.Setenv("HOME", home)
+		os.Setenv("USERPROFILE", home)
+	}
+	rc := m.Run()
+	if err == nil {
+		os.RemoveAll(home)
+	}
+	os.Exit(rc)
 }
 
 func repo(p ...string) string {
@@ -57,6 +71,11 @@ func fixtureEnv(t *testing.T) string {
 	}
 	exe, _ := os.Executable()
 	t.Setenv("LEEWAY_JUDGE_CMD", exe)
+	// a home of its own: the Antigravity CLI folder is read whenever it exists, and this computer's must not be
+	home := filepath.Join(tmp, "home")
+	_ = os.MkdirAll(home, 0o755)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	return tmp
 }
 

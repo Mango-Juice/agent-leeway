@@ -165,6 +165,18 @@ func agentMessages(tool, path string) []reply {
 	_ = logs.ReadRawLines(path, func(line string) {
 		var o py.Value
 		var err error
+		if tool == "agy" { // a planner step's visible text (content); its thinking is never read
+			if !strings.Contains(line, `"PLANNER_RESPONSE"`) || !strings.Contains(line, `"content"`) {
+				return
+			}
+			if o, err = py.Loads(line); err != nil || o.K != py.Obj || !isStrV(o.Get("type"), "PLANNER_RESPONSE") {
+				return
+			}
+			if txt := py.PyStr(o.Get("content").Or(py.String(""))); py.Strip(txt) != "" {
+				out = append(out, reply{tsOfV(o.Get("created_at")), txt})
+			}
+			return
+		}
 		if tool == "codex" {
 			if !strings.Contains(line, `"role":"assistant"`) && !strings.Contains(line, `"task_complete"`) {
 				return
@@ -348,6 +360,9 @@ func InstructionsFor(tool string, files []string) []Instruction {
 // CurrentFiles are the instruction files read from disk when a log keeps none (Claude Code logs).
 var CurrentFiles = []string{"CLAUDE.md", "CLAUDE.local.md", filepath.Join(".claude", "CLAUDE.md"), "AGENTS.md"}
 
+// AgyCurrentFiles are the Antigravity CLI's always-on rule files in a folder (and in ~/.gemini for the global ones).
+var AgyCurrentFiles = []string{"AGENTS.md", "GEMINI.md"}
+
 const currentWarning = "read from the current file; may differ from what applied when the session ran"
 
 // CurrentInstructionFiles reads instruction files as they exist now for a working folder: the user's global
@@ -382,9 +397,18 @@ func CurrentInstructionFiles(tool, cwd string) []Instruction {
 		}
 		return py.DecodeBytes(b), true
 	}
-	if tool == "claude" {
+	names := CurrentFiles
+	switch tool {
+	case "claude":
 		if t, ok := read(filepath.Join(config.ClaudeConfigDir(), "CLAUDE.md"), home); ok {
 			out = append(out, Instruction{"CLAUDE.md (user global, " + currentWarning + ")", t})
+		}
+	case "agy": // the Antigravity CLI's rule files (antigravity.google/docs/rules): global, then the workspace's
+		names = AgyCurrentFiles
+		for _, n := range AgyCurrentFiles {
+			if t, ok := read(filepath.Join(home, ".gemini", n), home); ok {
+				out = append(out, Instruction{n + " (user global, " + currentWarning + ")", t})
+			}
 		}
 	}
 	if cwd == "" {
@@ -408,7 +432,7 @@ func CurrentInstructionFiles(tool, cwd string) []Instruction {
 		d = p
 	}
 	for i := len(chain) - 1; i >= 0; i-- { // outermost first, closest last
-		for _, name := range CurrentFiles {
+		for _, name := range names {
 			if t, ok := read(filepath.Join(chain[i], name), chain[i]); ok {
 				out = append(out, Instruction{filepath.ToSlash(name) + " (project, " + currentWarning + ")", t})
 			}
@@ -648,11 +672,21 @@ func (R *Renderer) Session(key string, currentInstr bool) Session {
 		}
 		n++
 		text, atts, src := CleanTurn(t.Text)
+		marks := ""
+		if tool == "agy" { // marker lines after the request: the header tag is followed by the user's own words
+			text, marks = agyMarks(text)
+		}
 		u := Clip(text, MaxU)
+		if marks != "" { // right under the request, never after a blank line (that would look like a new block)
+			u = strings.TrimRight(u, " \t\r\n") + "\n" + marks
+		}
 		if len(atts) > 0 {
 			u += "\n(attachments: " + strings.Join(atts[:min(6, len(atts))], ", ") + ")"
 		}
 		setLoc(fmt.Sprintf("U%d", n), u)
+		if tool == "agy" && t.Kind == "slash" { // the Antigravity CLI writes a slash command as typed
+			src = "slash"
+		}
 		tag := map[string]string{"slash": " [slash command]", "answer": " [answer to the agent's question]"}[src]
 		parts = append(parts, fmt.Sprintf("[U%d]%s %s", n, tag, u))
 		inSeg := func(ts int64) bool { return lo != logs.NaT && ts != logs.NaT && ts >= lo && ts < hi }
@@ -693,4 +727,20 @@ func (R *Renderer) Session(key string, currentInstr bool) Session {
 	S.Text = strings.Join(parts, "\n\n")
 	S.NUser, S.NInstr, S.InstrCurrent = n, len(instr), instrCurrent
 	return S
+}
+
+// agyMarks splits an Antigravity CLI turn (logs.AgyTurn) into the request and its marker lines ([setting change],
+// [skill]). In the excerpt the markers follow the request inside the same location: the location's first line,
+// right after the "[U#]" header and its tag, is always what the user typed, and a marker line stands alone (it
+// can be quoted on its own, never run together with the header tag).
+func agyMarks(text string) (string, string) {
+	lines := strings.Split(text, "\n")
+	i := 0
+	for i < len(lines) && (strings.HasPrefix(lines[i], "[setting change] ") || strings.HasPrefix(lines[i], "[skill] ")) {
+		i++
+	}
+	if i == 0 || i == len(lines) {
+		return text, ""
+	}
+	return strings.Join(lines[i:], "\n"), strings.Join(lines[:i], "\n")
 }

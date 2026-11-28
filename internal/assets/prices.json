@@ -3,7 +3,8 @@
  "read": "2026-11-22",
  "fallback": {
   "claude": "claude-opus-5-5",
-  "codex": "gpt-6.2-astra"
+  "codex": "gpt-6.2-astra",
+  "agy": "gemini-4-neon"
  },
  "judge_models": {
   "claude:opus": "claude-opus-5-5",
@@ -26,7 +27,9 @@
   "claude": "Claude Code records each cache write as ephemeral_5m_input_tokens or ephemeral_1h_input_tokens; each is priced at its own rate, and the cache of that thread is treated as expiring after that lifetime. Older logs without the split: 1 hour for the main conversation, 5 minutes for sub-agents (Claude Code's subscription defaults).",
   "claude_source": "https://code.claude.com/docs/en/prompt-caching.md",
   "openai": "GPT-5.6 and later keep the prompt cache at least 30 minutes and bill cache writes at the 30-minute rate; earlier models keep it about 5 to 10 minutes and do not bill writes.",
-  "openai_source": "https://developers.openai.com/api/docs/guides/prompt-caching"
+  "openai_source": "https://developers.openai.com/api/docs/guides/prompt-caching",
+  "google": "Gemini 4 models use implicit caching only (no cache writes billed, no published lifetime). When a turn adds fewer than 2,050 tokens, Gemini re-processes the last 2,050 tokens of the previous request at the input rate, so a smaller miss is not counted. Output includes thinking. Antigravity CLI names a model with its effort (gemini-4-neon-high), priced as the base row.",
+  "google_source": "https://aistudio.google.com/docs/caching"
  },
  "models": [
   {
@@ -579,6 +582,90 @@
    "source": "https://developers.openai.com/api/docs/pricing",
    "read": "2026-11-22",
    "note": "no cache-write charge; in-memory cache lifetime about 5 to 10 minutes"
+  },
+  {
+   "id": "gemini-4-neon",
+   "provider": "google",
+   "input": 3.0,
+   "cache_read": 0.15,
+   "output": 15.0,
+   "source": "https://aistudio.google.com/docs/pricing",
+   "read": "2026-11-29",
+   "note": "the source lists no higher rate above a prompt length (checked 2026-11-29)"
+  },
+  {
+   "id": "gemini-4-carbon",
+   "provider": "google",
+   "input": 2.0,
+   "cache_read": 0.1,
+   "output": 10.0,
+   "source": "https://aistudio.google.com/docs/pricing",
+   "read": "2026-11-29",
+   "note": "the source lists no higher rate above a prompt length (checked 2026-11-29)",
+   "changes": [
+    {
+     "from": "2026-12-01",
+     "input": 4.0,
+     "cache_read": 0.2,
+     "output": 20.0
+    }
+   ]
+  },
+  {
+   "id": "gemini-4-argon",
+   "provider": "google",
+   "input": 2.0,
+   "cache_read": 0.1,
+   "output": 10.0,
+   "source": "https://aistudio.google.com/docs/pricing",
+   "read": "2026-11-29",
+   "note": "the source lists no higher rate above a prompt length (checked 2026-11-29)",
+   "changes": [
+    {
+     "from": "2026-12-01",
+     "input": 4.0,
+     "cache_read": 0.2,
+     "output": 20.0
+    }
+   ]
+  },
+  {
+   "id": "gemini-4-hydrogen",
+   "provider": "google",
+   "input": 1.5,
+   "cache_read": 0.075,
+   "output": 7.5,
+   "source": "https://aistudio.google.com/docs/pricing",
+   "read": "2026-11-29",
+   "note": "the source lists no higher rate above a prompt length (checked 2026-11-29)"
+  },
+  {
+   "id": "gemini-3.8-flash",
+   "provider": "google",
+   "input": 0.75,
+   "cache_read": 0.075,
+   "output": 3.75,
+   "source": "https://aistudio.google.com/docs/pricing",
+   "read": "2026-11-29",
+   "note": "the source lists no higher rate above a prompt length (checked 2026-11-29)",
+   "changes": [
+    {
+     "from": "2027-01-01",
+     "input": 1.5,
+     "cache_read": 0.15,
+     "output": 7.5
+    }
+   ]
+  },
+  {
+   "id": "gemini-3.5-flash-lite",
+   "provider": "google",
+   "input": 0.3,
+   "cache_read": 0.03,
+   "output": 2.5,
+   "source": "https://aistudio.google.com/docs/pricing",
+   "read": "2026-11-29",
+   "note": "the source lists no higher rate above a prompt length (checked 2026-11-29)"
   }
  ]
 }

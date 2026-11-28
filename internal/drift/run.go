@@ -93,7 +93,15 @@ func EstimateLines(items []Item, done map[string]bool, rubricVer string, st Sett
 	if budget > 0 {
 		bud = fmtMsg(messages.Drift["est_budget"], "b", budget)
 	}
-	lines = append(lines, fmtMsg(messages.Drift["est_total"], "usd", total, "budget", bud))
+	tot := "est_total"
+	if allAgy(todo) {
+		tot = "est_total_agy"
+	}
+	if s := split(todo); s.mixed() && total > 0 {
+		lines = append(lines, fmtMsg(messages.Drift["est_total_mixed"], "usd", total, "cli", s.cli(), "a", s.usd, "b", s.agyUSD, "budget", bud))
+	} else {
+		lines = append(lines, fmtMsg(messages.Drift[tot], "usd", total, "budget", bud))
+	}
 	return lines, todo, total
 }
 
@@ -101,6 +109,11 @@ func EstimateLines(items []Item, done map[string]bool, rubricVer string, st Sett
 // otherwise (0 = all). A first check-up stays light, and 50 sessions give enough events to see which causes
 // dominate. There is no default dollar budget: --budget is an optional limit.
 const DefaultMaxSessions = 50
+
+// AgyDefaultMaxSessions is the same for Antigravity CLI sessions: agy judges them on the user's own agy plan, and
+// one 5-hour agy window holds about 47 of them (docs/47 of the research notes), so a default check stays well
+// inside one window. In a run of several tools it caps the agy sessions among the DefaultMaxSessions.
+const AgyDefaultMaxSessions = 30
 
 // BudgetFit is how many of the items, in judging order (the order Select returns: most recent first, ties by
 // session key), fit within the budget by their estimates. The run itself checks the budget again before each
@@ -135,10 +148,16 @@ func PlanLines(total, pending, maxSessions int, todo []Item, budget float64) []s
 		}
 	}
 	key := "plan_line"
-	if !priced { // no price row for the model: plan-usage wording only, no dollar figure
+	switch {
+	case !priced: // no price row for the model: plan-usage wording only, no dollar figure
 		key = "plan_line_unpriced"
+	case allAgy(todo[:m]): // agy runs on the user's agy plan: the dollars are a list-price conversion only
+		key = "plan_line_agy"
 	}
 	lines := []string{fmtMsg(messages.Drift[key], "n", total, "m", m, "usd", usd)}
+	if s := split(todo[:m]); key == "plan_line" && s.mixed() { // agy's part apart: it has no API-key path
+		lines[0] = fmtMsg(messages.Drift["plan_line_mixed"], "n", total, "m", m, "k", s.n, "cli", s.cli(), "usd", s.usd, "a", s.agyN, "ausd", s.agyUSD)
+	}
 	if maxSessions > 0 && pending > maxSessions {
 		lines = append(lines, fmtMsg(messages.Drift["cut_max"], "k", maxSessions, "total", pending))
 	}
@@ -529,3 +548,51 @@ func WriteInputs(dir string, items []Item, rb *Rubric) (int, error) {
 }
 
 var safeName = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
+
+// allAgy says whether every item is judged by agy itself (on the user's agy plan, no API key path).
+func allAgy(items []Item) bool {
+	for _, it := range items {
+		if !strings.HasPrefix(it.Tier, "agy:") {
+			return false
+		}
+	}
+	return len(items) > 0
+}
+
+// judgeSplit is a run's sessions by who pays: the Claude Code and Codex CLIs (plan usage or an API key) and agy
+// itself (the agy plan's usage only).
+type judgeSplit struct {
+	n, agyN       int
+	usd, agyUSD   float64
+	claude, codex bool
+}
+
+func split(items []Item) judgeSplit {
+	var s judgeSplit
+	for _, it := range items {
+		switch {
+		case strings.HasPrefix(it.Tier, "agy:"):
+			s.agyN++
+			s.agyUSD += it.EstUSD
+		default:
+			s.n++
+			s.usd += it.EstUSD
+			s.claude = s.claude || strings.HasPrefix(it.Tier, "claude:")
+			s.codex = s.codex || strings.HasPrefix(it.Tier, "codex:")
+		}
+	}
+	return s
+}
+
+func (s judgeSplit) mixed() bool { return s.n > 0 && s.agyN > 0 }
+
+// cli names the other judges' CLIs: "Claude Code", "Codex" or both.
+func (s judgeSplit) cli() string {
+	switch {
+	case s.claude && s.codex:
+		return messages.Drift["cli_both"]
+	case s.codex:
+		return messages.Tool["codex"]
+	}
+	return messages.Tool["claude"]
+}

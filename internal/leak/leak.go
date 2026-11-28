@@ -33,6 +33,15 @@ var Habits = []struct {
 	{"no_map", []string{"reread"}}, {"big_output", []string{"oversize"}}, {"screenshots", []string{"image"}},
 }
 
+// AgyGap is Antigravity CLI cache re-processing in one gap bucket since the previous response. Gemini publishes
+// no cache lifetime, so the cause is not known: these amounts are a reference table only, outside the leak, the
+// causes, the habits and the rating.
+type AgyGap struct {
+	Gap   string // "short" (< 5 min), "mid" (5 to 60 min), "long"
+	USD   float64
+	Count int
+}
+
 // causeKeys and habits are the ones counted: the parity tests (config.Legacy) keep the reference's set.
 func causeKeys() []string {
 	if config.Legacy {
@@ -273,6 +282,8 @@ type Report struct {
 		UncertainUSD float64
 	}
 	Sessions []SessionLeak // sorted by leak, largest first
+	Agy      bool          // the report holds Antigravity CLI responses (experimental)
+	AgyGaps  []AgyGap      // with Agy: cache re-processing by gap, a reference outside the leak
 }
 
 // Compute builds the report for responses with since <= ts < until (origin "" | "human" | "auto").
@@ -298,6 +309,32 @@ func Compute(E *Events, since, until time.Time, tool, origin string, loc *time.L
 		}
 	}
 	R := &Report{WindowStart: since, WindowEnd: until, Tool: tool, Origin: origin}
+	gaps := map[string]*AgyGap{}
+	for _, r := range sw {
+		if r.Tool != "agy" {
+			continue
+		}
+		R.Agy = true
+		if r.MissCost > 0 && r.Gap != "" {
+			g := gaps[r.Gap]
+			if g == nil {
+				g = &AgyGap{Gap: r.Gap}
+				gaps[r.Gap] = g
+			}
+			g.USD += r.MissCost
+			g.Count++
+		}
+	}
+	if R.Agy {
+		for _, k := range []string{"short", "mid", "long"} {
+			g := AgyGap{Gap: k}
+			if p := gaps[k]; p != nil {
+				g = *p
+			}
+			g.USD = py.Round(g.USD, 2)
+			R.AgyGaps = append(R.AgyGaps, g)
+		}
+	}
 	if R.Tool == "" {
 		R.Tool = "all"
 	}

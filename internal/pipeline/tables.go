@@ -82,24 +82,31 @@ type Tables struct {
 	// OldestClaude is the oldest Claude Code transcript's time (UnixNano; 0 when none was read): Claude Code
 	// deletes transcripts after 30 days by default, so earlier windows can lack its logs.
 	OldestClaude int64
-	Threads      []logs.Thread
-	Steps        []StepRow // steps (normalize order); priced fields filled by Sessions()
-	Calls        []CallRow
-	Turns        []TurnRow
-	Commits      []CommitRow
-	Events       map[string][]logs.Event // per thread id
-	TurnsHuman   []TurnRow
-	Sessions     []Session
-	Waste        []WasteRow
-	Origin       []OriginRow
-	SessOrigin   []SessionOrigin
-	ResetEv      []ResetEvent
-	ResetSteps   []ResetStep
-	Stats        logs.Stats
-	Setups       []SetupRow // files with setup facts, in discovery order
-	Images       []ImageRow // images the model received (size only)
-	Files        int
-	Skipped      int
+	// OldestAgy is the same for the Antigravity CLI logs when they are read (0 when none were read).
+	OldestAgy int64
+	// ReadFrom is the earliest modification time an Antigravity CLI log file had to have to be read (UnixNano; 0 =
+	// every file): files older than it were found but not read, so their spend is not in these tables.
+	ReadFrom   int64
+	Threads    []logs.Thread
+	Steps      []StepRow // steps (normalize order); priced fields filled by Sessions()
+	Calls      []CallRow
+	Turns      []TurnRow
+	Commits    []CommitRow
+	Events     map[string][]logs.Event // per thread id
+	TurnsHuman []TurnRow
+	Sessions   []Session
+	Waste      []WasteRow
+	Origin     []OriginRow
+	SessOrigin []SessionOrigin
+	ResetEv    []ResetEvent
+	ResetSteps []ResetStep
+	Stats      logs.Stats
+	Setups     []SetupRow // files with setup facts, in discovery order
+	Images     []ImageRow // images the model received (size only)
+	Files      int
+	Skipped    int
+	// AgyJudgeSkipped counts Antigravity CLI conversations left out as Leeway's own judge runs (read, then dropped)
+	AgyJudgeSkipped int
 }
 
 func keyOf(tool string, sid logs.NS) logs.NS {
@@ -111,7 +118,9 @@ func keyOf(tool string, sid logs.NS) logs.NS {
 
 // FromFiles concatenates parsed files (in discovery order) into the base tables.
 func FromFiles(files []*logs.File) *Tables {
-	t := &Tables{Events: map[string][]logs.Event{}}
+	files, judged := logs.DropAgyJudge(files) // Leeway's own Antigravity CLI judge runs are no sessions of the user
+	logs.LinkAgy(files)                       // Antigravity CLI sub-agents are conversations of their own: join them to their parent
+	t := &Tables{Events: map[string][]logs.Event{}, AgyJudgeSkipped: judged}
 	for _, f := range files {
 		th := f.Thread
 		t.Threads = append(t.Threads, th)

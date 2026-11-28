@@ -77,8 +77,10 @@ var LegacyCacheTTL = map[string]time.Duration{"codex": 10 * time.Minute, "claude
 // ---------------------------------------------------------------- judges
 
 // JudgeDefault is the judging model per provider ("<provider>:<model alias for that provider's CLI>").
-// A session is judged only by its own provider. Fable-class models are never a default.
-var JudgeDefault = map[string]string{"claude": "claude:opus", "codex": "codex:gpt-6.2-astra"}
+// A session is judged only by its own provider. Fable-class models are never a default. Antigravity CLI sessions
+// are judged by agy itself with Gemini 4 Neon Medium, the model validated for them; --model agy=claude or
+// agy=codex sends them to that provider instead.
+var JudgeDefault = map[string]string{"claude": "claude:opus", "codex": "codex:gpt-6.2-astra", "agy": "agy:gemini-4-neon-medium"}
 
 // JudgeLower are lower tiers that invent citations more often (a warning is shown).
 var JudgeLower = map[string]bool{"claude:haiku": true, "claude:sonnet": true, "codex:gpt-6-luna": true}
@@ -226,6 +228,15 @@ func CodexDir() string {
 	return filepath.Join(CodexHome(), "sessions")
 }
 
+// AgyDir is where Antigravity CLI conversations are read from (experimental): $LEEWAY_AGY_DIR or
+// <home>/.gemini/antigravity-cli/brain.
+func AgyDir() string {
+	if v := env("LEEWAY_AGY_DIR"); v != "" {
+		return v
+	}
+	return filepath.Join(Home(), ".gemini", "antigravity-cli", "brain")
+}
+
 // CodexArchivedDir is Codex's archived_sessions folder (read after sessions; files already seen are skipped).
 func CodexArchivedDir() string { return filepath.Join(CodexHome(), "archived_sessions") }
 
@@ -279,9 +290,13 @@ type Settings struct {
 	RubricSettings map[string]any    `json:"rubric_settings"`
 	ClaudeDir      string            `json:"claude_dir"`
 	CodexDir       string            `json:"codex_dir"`
-	Origin         *OriginRules      `json:"origin"`
-	Language       string            `json:"language"` // report language: "en" or "ko"
-	Grouping       map[string]bool   `json:"grouping"` // grouping step per tool, e.g. {"claude": true}; missing tools keep the default
+	// AgyDir names the Antigravity CLI folder to read. The reader is on when the default folder exists, like the
+	// other tools' logs; Agy false turns it off (true reads the default folder whether or not it was found).
+	AgyDir   string          `json:"agy_dir"`
+	Agy      *bool           `json:"agy"`
+	Origin   *OriginRules    `json:"origin"`
+	Language string          `json:"language"` // report language: "en" or "ko"
+	Grouping map[string]bool `json:"grouping"` // grouping step per tool, e.g. {"claude": true}; missing tools keep the default
 }
 
 // OriginRules tell automation from a person's own conversations (settings.json "origin"; missing lists keep

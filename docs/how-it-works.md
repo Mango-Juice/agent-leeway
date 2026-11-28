@@ -2,7 +2,7 @@
 
 ## The cost check
 
-`agent-leeway leak` is plain code. It calls no model. It reads the local Claude Code and Codex logs, including Codex's compressed `*.jsonl.zst` files and `archived_sessions`, and finds:
+`agent-leeway leak` is plain code. It calls no model. It reads the local Claude Code and Codex logs (and the Antigravity CLI's, below), including Codex's compressed `*.jsonl.zst` files and `archived_sessions`, and finds:
 
 - prompt-cache expiry after a long break
 - cache rewrites after a mid-session change of model or tool
@@ -14,6 +14,18 @@
 Each leak is priced at API list price from a built-in table with sources ([commands.md](commands.md#prices)). The amounts are list-price equivalents, not your bill. Leaks are grouped by the habit that causes them, and the window is compared with the previous window of the same length.
 
 Claude Code deletes transcripts after 30 days by default (`cleanupPeriodDays`). When a window reaches back past the oldest transcript, the output says so.
+
+### Antigravity CLI (experimental)
+
+Read like the other tools' logs whenever its folder exists (`"agy": false` in settings.json turns it off; `--agy-dir`, `LEEWAY_AGY_DIR` or `"agy_dir"` name another folder, and `--tool agy` reads only it), from `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/transcript_full.jsonl`. The format is not documented; an unknown step type is counted and skipped.
+
+- **Tokens:** `input_tokens` is the uncached prompt, `cache_read_tokens` the cached prompt, `output_tokens` the output with thinking. Gemini rows of the price table; an effort suffix (`gemini-4-neon-high`) is priced as the base model, and a dated price change applies from its date.
+- **Calls and results:** a result is paired with the calls of the response before it in order (the transcript has no call id); a command failed when its result says `Command exited with code N.` with N not 0.
+- **Sub-agents:** each runs as a conversation of its own, named in the parent's `invoke_subagent` result; it is joined to the parent's session.
+- **Cache:** Gemini publishes no lifetime for implicit caching, so no miss is called an expiry. Misses are shown by the time since the previous response (under 5 minutes, 5 to 60, over 60) in a reference table, outside the leak, the habits and the rating: without a published lifetime there is no ground to call them a habit. When a turn adds fewer than 2,050 tokens Gemini re-processes the last 2,050 tokens anyway, so a smaller shortfall is not counted; nor is a compaction.
+- **Project:** the transcript does not record the workspace, so the project is the folder most commands ran in (`Cwd`, rarely given), else the deepest folder holding every file the conversation edited, else every file it read (Antigravity's own and temporary folders left out). It can be a subfolder of the project.
+- **In-depth check:** by default agy judges its own sessions with Gemini 4 Neon Medium, on your agy login and plan usage, at most 30 sessions per check (in a check of several tools, at most 30 of the 50); `--max-sessions` sets another number. `--model agy=claude` or `agy=codex` sends them to that provider's judge instead; the plan says so before you agree. The excerpt has the same shape as for the other tools: each request (a slash command tagged; then a setting change such as a switch to planning mode, and an invoked skill, as short `[setting change]` and `[skill]` lines under the request, so the line after the request's header is always what you typed), an activity line (a command failed when its result says a non-zero exit code; `search_web` counts as a lookup) and the agent's last visible reply (its thinking is never read). The rule files (`GEMINI.md`, `AGENTS.md`) are not in the log; the current ones are read as for Claude Code unless `--no-current-instructions`. `privacy` describes the agy judge's lock-down. With `--tool agy`, only the agy logs are read. The report shows agy results like the other tools', with the judging model named; a usage-limit or credit message stops the check at once, and the same command continues it.
+- **Not yet:** grouping the problems found in agy sessions, screenshots (no published image-token rule for Gemini 4), "Your setup", and a saved record for comparison (the Antigravity CLI keeps every conversation, so the previous period comes from the logs).
 
 ## Direct conversations and automation
 

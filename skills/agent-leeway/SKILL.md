@@ -1,6 +1,6 @@
 ---
 name: agent-leeway
-description: Occasional check-up of this computer's Claude Code and Codex logs with the agent-leeway command. Finds mechanical cost leaks (expired prompt cache, repeated or failing commands, re-reads, oversized tool output) and intent drift (where the agent did something other than what was asked). Use when the user asks for a leak check, an in-depth check or drift check, a token or cost waste report, or a Leeway report, or asks to update agent-leeway.
+description: Occasional check-up of this computer's Claude Code, Codex and Antigravity CLI logs with the agent-leeway command. Finds mechanical cost leaks (expired prompt cache, repeated or failing commands, re-reads, oversized tool output) and intent drift (where the agent did something other than what was asked). Use when the user asks for a leak check, an in-depth check or drift check, a token or cost waste report, or a Leeway report, or asks to update agent-leeway.
 ---
 
 # Leeway (agent-leeway)
@@ -15,10 +15,10 @@ Run the commands exactly as written; they work the same in bash, zsh and PowerSh
 - `agent-leeway report --tool claude --lang <en|ko>` - the report: the cost check plus the in-depth check
   results already stored for Claude Code sessions, written as Markdown and HTML files on this computer, with a
   short summary printed. Pass the language the user writes to you in (`ko` for Korean, otherwise `en`). `leak`
-  and `drift` take `--lang` too. The cost side always covers both tools.
+  and `drift` take `--lang` too. The cost side always covers every tool whose logs are found.
 - `agent-leeway drift --dry-run --tool claude` - the in-depth check's plan: how many Claude Code sessions are
-  in the window, which would be checked (the 50 most recent not checked yet by default; one call each), the
-  expected judging model and the estimate. Nothing is sent. If you are Codex, use `--tool codex` instead of `--tool claude` in these commands.
+  in the window, which would be checked (the 50 most recent not checked yet by default, 30 for Antigravity CLI;
+  one call each), the expected judging model and the estimate. Nothing is sent. If you are Codex, use `--tool codex` instead of `--tool claude` in these commands; if you are Antigravity CLI (agy), use `--tool agy`.
 - `agent-leeway drift --yes --tool claude` - runs the in-depth check with the official Claude Code CLI
   (`claude -p`) on the account it is logged in with, then one grouping call that groups the problems found by
   meaning (`--no-grouping` skips it). On a subscription this counts against the plan's usage; with an API key
@@ -30,7 +30,12 @@ Run the commands exactly as written; they work the same in bash, zsh and PowerSh
 - Only Claude Code sessions are checked by default, because checking the other tool's sessions would use the
   other provider's plan. If the user asks for both tools, use `--tool all` (it runs the other provider's CLI too,
   which needs that CLI installed and logged in). The cost check (`leak`) and the report's cost side always read
-  both tools' logs.
+  every tool's logs found on this computer (Claude Code, Codex, and Antigravity CLI when its folder exists).
+- Antigravity CLI (`--tool agy`): agy judges its own sessions by default, on the user's agy login and plan
+  usage, and the report's cost side covers only its logs. With `--model agy=claude` or `--model agy=codex` the
+  excerpts of the user's agy conversations go to Anthropic or OpenAI instead, through that CLI's login: only when
+  the user asks for it, and only after the user has read the dry run's line that says so (step 2) and said yes to
+  it in this conversation.
 - `agent-leeway idle` - recent sessions whose prompt cache has probably expired, and what resuming costs.
 - `agent-leeway privacy` - where data lives and what leaves the computer.
 - `agent-leeway self-update --check --lang <en|ko>` - whether a newer version exists, and the one command that
@@ -42,7 +47,7 @@ Two words are fixed, toward the user: the **basic report** ("기본 리포트": 
 **in-depth check** ("정밀 점검": reads each session to see whether the agent did what was asked). Do not call it
 "drift check", "이탈 점검", "판정", "판정하기" or "판정 대기".
 
-1. Run `agent-leeway report --tool claude --lang <en|ko>`. If you are Codex, use `--tool codex` instead of `--tool claude` in these commands.
+1. Run `agent-leeway report --tool claude --lang <en|ko>`. If you are Codex, use `--tool codex` instead of `--tool claude` in these commands; if you are Antigravity CLI (agy), use `--tool agy`.
 2. If the summary's last line is a question about the in-depth check, some Claude Code sessions are not
    checked in depth. Run the `agent-leeway drift --dry-run ...` command printed just before that question
    (nothing is sent). Then send exactly these five paragraphs, separated by blank lines, and nothing else (no
@@ -60,7 +65,11 @@ Two words are fixed, toward the user: the **basic report** ("기본 리포트": 
    - ④ From the dry run. {count} is the number of sessions its plan line says it will check, {unchecked} the
      number not checked yet (the total of its "By project" line plus any it leaves out with --max-sessions);
      drop the bracket when {count} equals {unchecked}. {model} is the name on its "Expected judging model" /
-     "예상 판정 모델" line. {usd} is its dollar estimate.
+     "예상 판정 모델" line; when it has one such line per tool ("Expected judging model for Claude Code sessions"
+     / "Claude Code 세션 예상 판정 모델"), {model} is each name followed by its tool in brackets, joined with
+     "와" / "and", for example "Claude Opus 5.5(Claude Code)와 Gemini 4 Neon Medium(Antigravity CLI)". {usd} is
+     its dollar estimate. When its plan line gives the amount in two parts (one for the Claude Code and Codex
+     CLIs, one for agy), the third sentence is instead those two sentences of the plan line, word for word.
      "대상은 최근 세션 {count}개입니다(확인하지 않은 세션 {unchecked}개 중). 세션마다 {model} 모델을 한 번씩
      호출합니다. 내 Claude Code 로그인으로 호출하니, 구독이면 요금제 사용량을 쓰고 API 키면 약 ${usd}입니다.
      원하신다면 최근 10개만, 지난 1주일만, 프로젝트 하나만으로 줄일 수도 있습니다." /
@@ -71,6 +80,12 @@ Two words are fixed, toward the user: the **basic report** ("기본 리포트": 
      When the dry run gives no dollar estimate, the third sentence is "내 Claude Code 로그인으로 호출하니,
      구독이면 요금제 사용량을 씁니다." / "The calls run on your own Claude Code login and use your plan's usage
      on a subscription." Say nothing about how long it takes beyond paragraph ⑤.
+     For Antigravity CLI sessions judged by agy itself (`--tool agy`; its plan says "judged by agy itself" /
+     "agy가 직접 판정"), the third sentence is instead "내 agy 로그인으로 agy가 직접 판정하니 agy 요금제 사용량을
+     씁니다(API 정가로 환산하면 약 ${usd})." / "agy judges them itself on your own agy login, so they use your
+     agy plan's usage (about ${usd} converted at API list prices)." When the plan says the Antigravity CLI
+     sessions go to Anthropic or OpenAI (`--model agy=claude` or `agy=codex`), add that plan line word for word
+     as the last sentence of ④.
    - ⑤ The summary's last line, word for word, as the very last line of the message: its question in bold,
      then its second sentence as it is. Nothing after it.
 3. If they answer with a different scope, run the dry run again with it and send ④ and ⑤ again. Run
@@ -83,6 +98,9 @@ Two words are fixed, toward the user: the **basic report** ("기본 리포트": 
    run it prints (with its `--model`), send ④ with the new model, and end with "남은 세션을 {next} 모델로 정밀
    점검할까요?" / "Check the remaining sessions with {next}?". Do not say whether {next} was tested. Run it only
    after a clear yes.
+   If `drift` says agy judging is refused, show that line as it is and stop; use `--agy-unlock` only when the user
+   asks for it. If agy answered with another model and the check stopped, show that line and let the user choose
+   the model.
 5. If any `agent-leeway drift` command (the dry run too) fails with a network, permission or CLI-check error
    and your command tool runs in a sandbox, ask the user to allow it to run outside the sandbox (it calls the
    Claude Code CLI, which needs the network), then run it again.
@@ -96,8 +114,8 @@ whichever reads better in the conversation, then give the report's file path (th
 the same folder). Answer follow-up questions from the
 report files. Keep these rules:
 
-- Name the tool (Claude Code or Codex) whenever a piece of advice is specific to one tool.
-- Never compare the two judges' drift rates; they are calibrated differently.
+- Name the tool (Claude Code, Codex or Antigravity CLI) whenever a piece of advice is specific to one tool.
+- Never compare the judges' drift rates; they are calibrated differently.
 - Never edit instruction files (CLAUDE.md, AGENTS.md) or settings unless the user asks you to.
 - Keep the source labels ("Official docs", "Our rule of thumb", ...) when you repeat advice.
 - The judges' summaries are the judging model's words (in the user's language for results judged since rubric version +t2, in English before); present them as the judge's view, not as facts.
@@ -132,4 +150,4 @@ against the release's checksums, installs the program and adds this skill for Cl
 your command again, with the full path the installer printed if `agent-leeway` is still not found (a new
 terminal picks up the PATH change).
 
-<!-- agent-leeway skill repository copy sha256:d8e5ad448f3f0b305cef2835e9f09cf3cea9619775c7df25624cf3065ade4757 (installed by `agent-leeway install-skills`; `agent-leeway uninstall-skills` removes it) -->
+<!-- agent-leeway skill repository copy sha256:94b265b0bbf85d8bcea471a1ac0cd5e0dcd60e1d6fd8995d05349441c76871b2 (installed by `agent-leeway install-skills`; `agent-leeway uninstall-skills` removes it) -->

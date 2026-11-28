@@ -47,7 +47,7 @@ func (t *Tables) BuildResets() {
 	t.ResetSteps, t.ResetEv = nil, nil
 	var valid []ResetStep
 	for _, w := range t.Waste {
-		if math.IsNaN(w.prevIn) || w.step.AfterCompaction || w.MissExpiry > 0 {
+		if math.IsNaN(w.prevIn) || w.step.AfterCompaction || w.MissExpiry > 0 || w.Tool == "agy" { // agy misses are shown by gap
 			continue
 		}
 		s := w.step

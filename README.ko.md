@@ -4,7 +4,7 @@
 
 **AI 코딩 에이전트를 잘 쓰고 있는지 점검해 주는 도구입니다.**
 
-Leeway(`agent-leeway`)는 내 컴퓨터에 쌓인 Claude Code와 Codex 세션 로그를 읽고 두 가지를 알려 줍니다.
+Leeway(`agent-leeway`)는 내 컴퓨터에 쌓인 Claude Code와 Codex 세션 로그(Antigravity CLI를 쓰면 그 로그도)를 읽고 두 가지를 알려 줍니다.
 
 - **돈이 샌 곳**: 쉬는 동안 캐시가 만료됐거나 같은 명령이 계속 실패한 경우처럼, 습관 때문에 낭비된 비용
 - **에이전트가 엇나간 곳**: 내 요청과 다르게 움직여서 바로잡아야 했던 순간과 그 원인
@@ -63,9 +63,9 @@ Homebrew, Scoop, `npx skills`, 직접 내려받기, 체크섬 확인, Windows �
 Leeway 리포트 만들어줘
 ```
 
-비용 점검은 따로 묻지 않고 바로 진행합니다. 정밀 점검은 세션을 판정 모델(내 `claude`나 `codex` CLI)에 보내기 전에 어떤 세션을 보낼지 보여 주고 먼저 묻습니다. Claude Code에서 부르면 Claude Code 세션만, Codex에서 부르면 Codex 세션만 판정합니다. 둘 다 보고 싶으면 그렇게 말하면 됩니다.
+비용 점검은 따로 묻지 않고 바로 진행합니다. 정밀 점검은 세션을 판정 모델(내 `claude`나 `codex` CLI)에 보내기 전에 어떤 세션을 보낼지 보여 주고 먼저 묻습니다. Claude Code에서 부르면 Claude Code 세션만, Codex에서 부르면 Codex 세션만, Antigravity CLI에서 부르면 그 세션만 판정합니다. 여러 도구를 함께 보고 싶으면 그렇게 말하면 됩니다.
 
-터미널에서 직접 실행해도 됩니다. 이때는 Claude Code와 Codex 세션을 모두 봅니다.
+터미널에서 직접 실행해도 됩니다. 이때는 로그가 있는 도구의 세션을 모두 봅니다.
 
 ```sh
 agent-leeway leak --lang ko              # 비용 점검만

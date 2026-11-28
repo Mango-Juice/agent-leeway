@@ -45,7 +45,7 @@ func compareWithPrevious(o *driftOpts, tb *pipeline.Tables, x leakSet, m *report
 	prevSince := since.Add(-span)
 	c := &report.Compare{Hours: hours, CostArgs: map[string]any{}, DriftArgs: map[string]any{}}
 	until := now.Add(time.Minute)
-	ev := map[string]*leak.Events{"claude": x.E.ForTool("claude"), "codex": x.E.ForTool("codex")}
+	ev := map[string]*leak.Events{"claude": x.E.ForTool("claude"), "codex": x.E.ForTool("codex"), "agy": x.E.ForTool("agy")}
 	agg := func(tool string, s, u time.Time) report.Agg {
 		return report.AggOf(leak.Compute(ev[tool], s, u, tool, "", time.Local))
 	}
@@ -55,7 +55,19 @@ func compareWithPrevious(o *driftOpts, tb *pipeline.Tables, x leakSet, m *report
 	nowAggs := map[string]report.Agg{"claude": agg("claude", since, until), "codex": agg("codex", since, until)}
 	saving := claudeNow && nowAggs["claude"].Total > 0 // this report's Claude Code numbers will be a later baseline
 	// the baseline is chosen before this report's own numbers are saved
-	c.Cost, c.CostWhy = costCompare(cache, src, claudePrev, saving, report.AggOf(x.R), report.AggOf(x.P), since, now, hours, c.CostArgs)
+	// No record is saved for the Antigravity CLI: its part of a baseline comes from its logs, for the baseline's own
+	// window, and only when its logs reach back over that window (agyCovers); otherwise the two sides would cover
+	// different tools, and there is no cost comparison.
+	agyFor := func(s, u time.Time) (report.Agg, bool) {
+		if !agyCovers(tb, s) {
+			return report.Agg{}, false
+		}
+		if len(ev["agy"].SW) == 0 {
+			return report.Agg{}, true
+		}
+		return agg("agy", s, u), true
+	}
+	c.Cost, c.CostWhy = costCompare(cache, src, claudePrev, saving, report.AggOf(x.R), report.AggOf(x.P), agyFor, since, now, hours, c.CostArgs)
 	saveSnapshots(cache, src, since, now, hours, nowAggs, map[string]bool{"claude": claudeNow, "codex": true})
 
 	if o.project != "" {
@@ -67,7 +79,7 @@ func compareWithPrevious(o *driftOpts, tb *pipeline.Tables, x leakSet, m *report
 
 // costCompare is the cost side. saving: this report's numbers are saved, so a first visit can say the next report
 // compares with it.
-func costCompare(cache string, src map[string]string, claudePrev, saving bool, nowAll, prevAll report.Agg, since, now time.Time, hours int, args map[string]any) (*report.CmpSide, string) {
+func costCompare(cache string, src map[string]string, claudePrev, saving bool, nowAll, prevAll report.Agg, agyFor func(s, u time.Time) (report.Agg, bool), since, now time.Time, hours int, args map[string]any) (*report.CmpSide, string) {
 	few := func(prev report.Agg) string {
 		if nowAll.Sessions < report.CmpMinSessions && prev.Total >= report.CmpMinSpend && prev.Sessions >= report.CmpMinSessions {
 			return "cmp_why_cost_few_now"
@@ -75,6 +87,10 @@ func costCompare(cache string, src map[string]string, claudePrev, saving bool, n
 		return "cmp_why_cost_few"
 	}
 	if claudePrev {
+		// the previous window from the logs, which hold the Antigravity CLI's part too when its logs reach back
+		if _, ok := agyFor(since.Add(now.Sub(since)*-1), since); !ok {
+			return nil, "cmp_why_cost_agy"
+		}
 		if c := report.CostSide(nowAll, prevAll); c != nil {
 			c.Base = report.BasePrior
 			return c, ""
@@ -122,6 +138,13 @@ func costCompare(cache string, src map[string]string, claudePrev, saving bool, n
 		if s.Start == best.Start && s.Hours == best.Hours && s.causes() == best.causes() {
 			base = base.Add(s.agg())
 		}
+	}
+	a, ok := agyFor(best.start(), best.end()) // the same window as the record's
+	if !ok {
+		return nil, "cmp_why_cost_agy"
+	}
+	if a.Total > 0 {
+		base = base.Add(a)
 	}
 	c := report.CostSide(nowAll, base)
 	if c == nil {
@@ -617,6 +640,18 @@ func hasTool(rs []*report.Record, tool string) bool {
 		}
 	}
 	return false
+}
+
+// agyCovers says whether the Antigravity CLI logs read reach back to start, as claudeCovers does for Claude Code:
+// none were read (not used, or not read), or the oldest transcript is at most a day after start. agy has no
+// retention setting.
+// The window must also lie inside what was read: a file older than ReadFrom was found but not read, so a window
+// starting before it would get no agy spend at all, not its real spend.
+func agyCovers(tb *pipeline.Tables, start time.Time) bool {
+	if tb.OldestAgy == 0 {
+		return true
+	}
+	return tb.OldestAgy <= start.Add(24*time.Hour).UnixNano() && (tb.ReadFrom == 0 || start.UnixNano() >= tb.ReadFrom)
 }
 
 // claudeCovers says whether the Claude Code logs read reach back to start: there are none (Claude Code is not

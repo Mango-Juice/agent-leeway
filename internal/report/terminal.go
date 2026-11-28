@@ -37,7 +37,10 @@ func judgesTerm(x Text, m *Model) []string {
 	for _, v := range m.Verdicts {
 		out = append(out, x.Judge(v)+": "+x.VerdictLine(v))
 	}
-	if len(m.Verdicts) > 1 {
+	switch {
+	case len(m.Verdicts) > 2:
+		out = append(out, Wrap(x.T["nocompare.many"], TermWidth, "")...)
+	case len(m.Verdicts) > 1:
 		out = append(out, Wrap(x.T["nocompare"], TermWidth, "")...)
 	}
 	return out

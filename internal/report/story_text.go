@@ -31,7 +31,7 @@ func (s *Story) axisRows() []axisRow {
 	m, st := s.M, s.St
 	rows := []axisRow{{s.T("c_drift"), st.Drift, joinDot(s.T("f_drift", "n", st.Serious, "j", m.J), s.CmpTerm(true)), st.DDrift}}
 	if !s.DriftRun() {
-		rows[0] = axisRow{s.T("c_drift"), "none", s.NoneFact(), s.T("drift_none_cmd", "cmd", s.DriftCmd())}
+		rows[0] = axisRow{s.T("c_drift"), "none", s.NoneFact(), s.noneCmd(plain, plain)}
 	}
 	if m.HasLeak {
 		rows = append(rows, axisRow{s.T("c_cost"), st.Cost, joinDot(s.T("f_cost", "leak", Money(m.LeakUSD), "total", Money(m.TotalUSD)), s.CmpTerm(false)), st.DCost})
@@ -167,7 +167,7 @@ func Markdown(m *Model) string {
 		"| | "+s.T("md_rating")+" | "+s.T("md_detail")+" |", "|:--|:--|:--|",
 		"| "+s.T("c_drift")+" | "+scl(st.Drift)+" | "+joinDot(joinDot(s.T("f_drift", "n", st.Serious, "j", m.J), st.DDrift), s.PartialLine())+" |")
 	if !s.DriftRun() {
-		md[len(md)-1] = "| " + s.T("c_drift") + " | " + s.T("drift_none_word") + " | " + s.NoneFact() + " " + strings.Replace(s.T("drift_none_cmd", "cmd", s.DriftCmd()), s.DriftCmd(), code(s.DriftCmd()), 1) + " |"
+		md[len(md)-1] = "| " + s.T("c_drift") + " | " + s.T("drift_none_word") + " | " + s.NoneFact() + " " + s.noneCmd(plain, code) + " |"
 	}
 	if s.CmpAny() { // a column for the comparison, when a card shows one
 		n := len(md)
@@ -311,7 +311,7 @@ func Markdown(m *Model) string {
 		md = append(md, "", "_"+s.T("pic8_cost_cap", "total", Money(m.LeakUSD))+"_", "")
 	}
 	if !s.DriftRun() {
-		md = append(md, "### "+s.T("pic8_drift_h"), "", s.NoneFact()+" "+s.T("drift_what")+" "+strings.Replace(s.T("drift_none_cmd", "cmd", s.DriftCmd()), s.DriftCmd(), code(s.DriftCmd()), 1), "")
+		md = append(md, "### "+s.T("pic8_drift_h"), "", s.NoneFact()+" "+s.T("drift_what")+" "+s.noneCmd(plain, code), "")
 	} else {
 		md = append(md, "### "+map[bool]string{true: s.T("pic_judge"), false: s.T("pic_judge1")}[len(m.Verdicts) > 1], "")
 	}
@@ -342,6 +342,7 @@ func Markdown(m *Model) string {
 		}
 	}
 	md = append(md, s.setupMD()...)
+	md = append(md, s.agyGapMD()...)
 	if len(sessionsWorstFirst(m)) > 0 {
 		md = append(md, "### "+s.T("look_sess"), "", s.T("look8_sess_lead", "n", len(sessionsWorstFirst(m)), "j", m.J), "")
 	}

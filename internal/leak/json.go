@@ -102,6 +102,13 @@ func (R *Report) ToValue(withSessions bool) py.Value {
 		}
 		info.set("assumed_prices", arr(as))
 	}
+	if R.Agy { // Antigravity CLI only: a Claude Code or Codex record is unchanged
+		var gs []py.Value
+		for _, g := range R.AgyGaps {
+			gs = append(gs, newObj().set("gap", sv(g.Gap)).set("usd", fv(g.USD)).set("count", iv(g.Count)).v())
+		}
+		info.set("agy_cache_gaps", arr(gs))
+	}
 	b.set("info", info.v())
 	if withSessions {
 		var ss []py.Value

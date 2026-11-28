@@ -11,7 +11,7 @@ import (
 
 // Source is one log file to read.
 type Source struct {
-	Tool string // "codex" or "claude"
+	Tool string // "codex", "claude" or "agy"
 	Path string
 }
 
@@ -19,7 +19,11 @@ type Source struct {
 type Discovery struct {
 	CodexDirs  []string // sessions first; later folders (archived_sessions) only add files not already seen
 	ClaudeDir  string
+	AgyDir     string  // Antigravity CLI brain folder ("" = not read); experimental
 	SinceEpoch float64 // only files modified at or after this time (seconds); 0 = all
+	// AgySinceEpoch, when set and earlier, is where the Antigravity CLI files are read from instead (a report reads
+	// them back to the oldest window a cost comparison may use); InWindow still counts from SinceEpoch
+	AgySinceEpoch float64
 }
 
 // Folder says what was found in one log folder, so an empty result can be told apart from "nothing leaked".
@@ -97,11 +101,14 @@ func DiscoverReport(d Discovery) ([]Source, []Folder) {
 		if f.Oldest == 0 || mt < f.Oldest {
 			f.Oldest = mt
 		}
-		if d.SinceEpoch != 0 && float64(mt)/1e9 < d.SinceEpoch {
-			return false
+		since := d.SinceEpoch
+		if f.Tool == "agy" && d.AgySinceEpoch != 0 && d.AgySinceEpoch < since {
+			since = d.AgySinceEpoch
 		}
-		f.InWindow++
-		return true
+		if d.SinceEpoch == 0 || float64(mt)/1e9 >= d.SinceEpoch {
+			f.InWindow++
+		}
+		return since == 0 || float64(mt)/1e9 >= since
 	}
 	for _, p := range codex {
 		if keep(p, &folders[codexFolder[p]]) {
@@ -113,7 +120,50 @@ func DiscoverReport(d Discovery) ([]Source, []Folder) {
 			out = append(out, Source{"claude", p})
 		}
 	}
+	if d.AgyDir != "" {
+		files, unread, err := agyTranscripts(d.AgyDir)
+		folders = append(folders, Folder{Tool: "agy", Dir: d.AgyDir, Err: err, Unreadable: unread})
+		ai := len(folders) - 1
+		for _, p := range files {
+			if keep(p, &folders[ai]) {
+				out = append(out, Source{"agy", p})
+			}
+		}
+	}
 	return out, folders
+}
+
+// agyTranscripts lists <brain>/<conversation>/.system_generated/logs/transcript_full.jsonl, sorted (the
+// shortened transcript.jsonl beside it cuts long fields and is not read).
+func agyTranscripts(dir string) ([]string, int, error) {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !fi.IsDir() {
+		return nil, 0, &fs.PathError{Op: "read", Path: dir, Err: errNotDir}
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, 0, err
+	}
+	var out []string
+	unreadable := 0
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".") || AgyJudge.IDs[e.Name()] { // a judge run Leeway recorded: never read
+			continue
+		}
+		p := join(join(join(join(dir, e.Name()), ".system_generated"), "logs"), "transcript_full.jsonl")
+		st, err := os.Stat(p)
+		switch {
+		case err == nil && st.Mode().IsRegular():
+			out = append(out, p)
+		case err != nil && !os.IsNotExist(err):
+			unreadable++
+		}
+	}
+	sort.Strings(out)
+	return out, unreadable, nil
 }
 
 func fold(p string) string {

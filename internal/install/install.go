@@ -1,7 +1,9 @@
-// Package install puts the agent-leeway skill where Claude Code and Codex look for skills, and removes it.
+// Package install puts the agent-leeway skill where Claude Code, Codex and the Antigravity CLI look for skills, and
+// removes it.
 //
 //	Claude Code: <CLAUDE_CONFIG_DIR or ~/.claude>/skills/agent-leeway/SKILL.md
 //	Codex:       ~/.agents/skills/agent-leeway/SKILL.md   (Codex custom prompts were removed in 0.118.0)
+//	agy:         the same ~/.agents/skills copy (read by agy 1.5.16 and later)
 //
 // One SKILL.md serves both. It only tells the agent to run `agent-leeway <command>` from PATH; it contains no
 // shell scripts. A SKILL.md that was not written by agent-leeway is backed up before it is replaced and is never
@@ -43,9 +45,12 @@ const RepoCopy = "repository copy"
 // edited is recognized as theirs (backed up, never deleted).
 func SkillFor(version, agent string) []byte {
 	tool, name, cli, note := agent, map[string]string{"claude": "Claude Code", "codex": "Codex"}[agent], map[string]string{"claude": "`claude -p`", "codex": "`codex exec`"}[agent], ""
-	if agent == "" {
+	switch agent {
+	case "":
 		tool, name, cli = "claude", "Claude Code", "`claude -p`"
-		note = " If you are Codex, use `--tool codex` instead of `--tool claude` in these commands."
+		note = " If you are Codex, use `--tool codex` instead of `--tool claude` in these commands; if you are Antigravity CLI (agy), use `--tool agy`."
+	case "codex": // ~/.agents/skills is read by the Antigravity CLI too (agy 1.5.16 and later)
+		note = " If you are Antigravity CLI (agy), use `--tool agy` instead of `--tool codex` in these commands."
 	}
 	r := strings.NewReplacer("{{INSTALL_SH}}", meta.InstallSh(), "{{INSTALL_PS1}}", meta.InstallPs1(), "{{VERSION}}", version,
 		"{{AGENT}}", tool, "{{AGENT_NAME}}", name, "{{AGENT_CLI}}", cli, "{{AGENT_NOTE}}", note)
@@ -60,6 +65,9 @@ type Target struct {
 	Agent string // "claude" or "codex"
 	Dir   string // .../skills/agent-leeway
 	Root  string // the agent's own folder; its presence means the agent is installed
+	// AlsoRoot is another agent that reads the same location (the Antigravity CLI for ~/.agents/skills); its folder
+	// also selects the target
+	AlsoRoot string
 }
 
 // Targets lists the skill locations.
@@ -67,9 +75,13 @@ func Targets() []Target {
 	home := config.Home()
 	return []Target{
 		{Agent: "claude", Dir: filepath.Join(config.ClaudeConfigDir(), "skills", config.Name), Root: config.ClaudeConfigDir()},
-		{Agent: "codex", Dir: filepath.Join(home, ".agents", "skills", config.Name), Root: config.CodexHome()},
+		{Agent: "codex", Dir: filepath.Join(home, ".agents", "skills", config.Name), Root: config.CodexHome(), AlsoRoot: AgyHome()},
 	}
 }
+
+// AgyHome is the Antigravity CLI's own folder. agy (1.5.16 and later) reads skills from ~/.agents/skills, the
+// Codex location, so the Codex copy serves it too (that copy tells agy to pass --tool agy).
+func AgyHome() string { return filepath.Join(config.Home(), ".gemini", "antigravity-cli") }
 
 // Pick returns the targets for the chosen agents; none chosen = every agent found on this computer.
 func Pick(claude, codex bool) []Target {
@@ -78,12 +90,17 @@ func Pick(claude, codex bool) []Target {
 		if (claude && t.Agent == "claude") || (codex && t.Agent == "codex") {
 			out = append(out, t)
 		} else if !claude && !codex {
-			if fi, err := os.Stat(t.Root); err == nil && fi.IsDir() {
+			if isDir(t.Root) || (t.AlsoRoot != "" && isDir(t.AlsoRoot)) {
 				out = append(out, t)
 			}
 		}
 	}
 	return out
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }
 
 // ours: the file carries our marker line and everything above it is exactly what was written.
@@ -106,6 +123,18 @@ func AgentName(agent string) string {
 	return map[string]string{"claude": "Claude Code", "codex": "Codex"}[agent]
 }
 
+// targetName names a target in the install lines: "Codex", "Codex and Antigravity CLI" when agy is installed too,
+// or "Antigravity CLI" when only agy is.
+func targetName(t Target) string {
+	if t.AlsoRoot == "" || !isDir(t.AlsoRoot) {
+		return AgentName(t.Agent)
+	}
+	if !isDir(t.Root) {
+		return "Antigravity CLI"
+	}
+	return AgentName(t.Agent) + " and Antigravity CLI"
+}
+
 // Install writes SKILL.md for each target. dryRun only reports. Returns one line per action: what was written
 // and where, and how to undo it.
 //
@@ -116,7 +145,7 @@ func AgentName(agent string) string {
 func Install(targets []Target, dryRun bool) ([]string, error) {
 	var log []string
 	for _, t := range targets {
-		name := AgentName(t.Agent)
+		name := targetName(t)
 		undo := fmt.Sprintf("undo: %s uninstall-skills --%s", config.Name, t.Agent)
 		body := SkillForAgent(t.Agent)
 		p := filepath.Join(t.Dir, "SKILL.md")

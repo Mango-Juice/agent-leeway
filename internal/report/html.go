@@ -388,7 +388,14 @@ func (s *Story) MethodRows() [][2]string {
 	}
 	var rows [][2]string
 	for i := 0; i < 4; i++ {
-		rows = append(rows, [2]string{s.T(fmt.Sprintf("m_rows.%d.0", i)), s.T(fmt.Sprintf("m_rows.%d.1", i), "a", m.From, "b", m.To, "n", n, "v", vers, "d", pr)})
+		k := fmt.Sprintf("m_rows.%d.1", i)
+		if i == 1 && agyJudged(m) { // Antigravity CLI sessions may be judged by another tool's model
+			k += ".agy"
+		}
+		if i == 0 && m.LeakR != nil && m.LeakR.Agy { // the Antigravity CLI logs were read too (or only them)
+			k += map[bool]string{true: ".agy_only", false: ".agy"}[m.Tool == "agy"]
+		}
+		rows = append(rows, [2]string{s.T(fmt.Sprintf("m_rows.%d.0", i)), s.T(k, "a", m.From, "b", m.To, "n", n, "v", vers, "d", pr)})
 	}
 	return rows
 }
@@ -427,12 +434,12 @@ func (s *Story) Notes() []string {
 // report asked for one tool, that the other tool's judged results are kept out of it and how to see them.
 func (s *Story) LeftOutLines() []string {
 	var out []string
-	for _, t := range []string{"claude", "codex"} {
+	for _, t := range []string{"claude", "codex", "agy"} {
 		if n := s.M.LeftOut[t]; n > 0 {
 			out = append(out, s.T("unjudged", "n", n, "tool", s.X.Tool(t), "flag", "agent-leeway drift --tool all"))
 		}
 	}
-	for _, t := range []string{"claude", "codex"} {
+	for _, t := range []string{"claude", "codex", "agy"} {
 		if n := s.M.OtherJudged[t]; n > 0 && s.M.Tool != "" {
 			out = append(out, s.T("other_judged", "this", s.X.Tool(s.M.Tool), "n", n, "tool", s.X.Tool(t), "cmd", "agent-leeway report --tool "+t))
 		}
@@ -447,7 +454,7 @@ func (s *Story) LeftOutLines() []string {
 // that shows what would be judged (nothing is sent). It ends the terminal summary so an agent sees it.
 func (s *Story) NotJudgedLine() string {
 	var parts, tools []string
-	for _, t := range []string{"claude", "codex"} {
+	for _, t := range []string{"claude", "codex", "agy"} {
 		if n := s.M.Unjudged[t]; n > 0 {
 			parts = append(parts, s.T("nj_one", "n", n, "tool", s.X.Tool(t)))
 			tools = append(tools, t)
@@ -519,7 +526,10 @@ func (s *Story) firstPanel() string {
 
 // noCompare says the judges are not to be compared; only with two judges.
 func (s *Story) noCompare() string {
-	if len(s.M.Verdicts) > 1 {
+	switch {
+	case len(s.M.Verdicts) > 2:
+		return s.T("judge_note.many")
+	case len(s.M.Verdicts) > 1:
 		return s.T("judge_note")
 	}
 	return ""
@@ -578,7 +588,7 @@ func (s *Story) HTML() string {
 		}
 	} else { // nothing judged in this period: say so, and how to run it
 		c1 = fmt.Sprintf(`<div class="card5"><p class="lab">%s</p><p class="fact">%s</p><p class="dist">%s</p><p class="dist">%s</p>`, E(s.T("c_drift")), E(s.NoneFact()), E(s.T("drift_what")),
-			strings.Replace(E(s.T("drift_none_cmd", "cmd", s.DriftCmd())), E(s.DriftCmd()), "<code>"+E(s.DriftCmd())+"</code>", 1))
+			s.noneCmd(E, func(c string) string { return "<code>" + E(c) + "</code>" }))
 	}
 	c1 += `</div>`
 	if !s.DriftRun() && st.Cost != "na" {

@@ -15,6 +15,7 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/drift"
 	"github.com/Mango-Juice/agent-leeway/internal/leak"
+	"github.com/Mango-Juice/agent-leeway/internal/pipeline"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 	"github.com/Mango-Juice/agent-leeway/internal/report"
 )
@@ -82,7 +83,12 @@ func judgedAll(t *testing.T, o *driftOpts, since time.Time) []py.Value {
 // runCompare is what `report` does for the comparison, on the made-up logs.
 func runCompare(t *testing.T, sinceDays int, all []py.Value) *report.Compare {
 	t.Helper()
-	o := &driftOpts{}
+	return runCompareWith(t, &driftOpts{}, sinceDays, all)
+}
+
+// runCompareWith is runCompare with the options given (the report sets agyFrom).
+func runCompareWith(t *testing.T, o *driftOpts, sinceDays int, all []py.Value) *report.Compare {
+	t.Helper()
 	since := cmpNow.AddDate(0, 0, -sinceDays)
 	x, tb, err := leakReports(&o.logOpts, since, cmpNow, true, io.Discard)
 	if err != nil {
@@ -257,7 +263,7 @@ func TestCostRecordPick(t *testing.T) {
 	}
 	nowAll := a(100, 8, 20)
 	pick := func() (*report.CmpSide, string) {
-		return costCompare(cache, src, false, true, nowAll, report.Agg{}, since, now, 720, map[string]any{})
+		return costCompare(cache, src, false, true, nowAll, report.Agg{}, noAgy, since, now, 720, map[string]any{})
 	}
 	if c, why := pick(); c != nil || why != "cmp_first" {
 		t.Errorf("no report saved yet: %v %q", c, why)
@@ -326,5 +332,62 @@ func TestCostRecordPick(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(cache, "compare", snapName("claude", "aaaa", st, 720)), []byte(`{"start":"`+st.Format(time.RFC3339)+`","hours":720,"total_usd":10,"leak_usd":12,"sessions":15,"cause_set":2}`), 0o600)
 	if c, _ := pick(); c != nil {
 		t.Error("leak above total accepted")
+	}
+}
+
+// noAgy is the Antigravity CLI part of a baseline when agy is not used: nothing, and the logs "cover" any window.
+func noAgy(time.Time, time.Time) (report.Agg, bool) { return report.Agg{}, true }
+
+// A report saved before Antigravity CLI was read (Claude Code and Codex records only) is still a baseline once agy
+// is read: agy's part comes from its logs for the record's own window, never another one, and only when its logs
+// reach back over that window; otherwise there is no cost comparison (the two sides would cover other tools).
+func TestCostRecordWithAgy(t *testing.T) {
+	src := map[string]string{"claude": "aaaa", "codex": "bbbb"}
+	now := time.Date(2026, 10, 16, 20, 0, 0, 0, time.UTC)
+	since := now.AddDate(0, 0, -30)
+	a := func(total, leak float64, n int) report.Agg {
+		return report.Agg{Total: total, Leak: leak, Sessions: n, Habits: map[string]float64{}}
+	}
+	for _, age := range []int{0, 29} { // a record ending where this window starts, and one nearly 60 days old
+		cache := t.TempDir()
+		end := since.AddDate(0, 0, -age)
+		saveSnapshots(cache, src, end.AddDate(0, 0, -30), end, 720, map[string]report.Agg{"claude": a(80, 16, 15), "codex": a(20, 4, 5)}, map[string]bool{"claude": true, "codex": true})
+		var asked [][2]time.Time
+		agy := func(s, u time.Time) (report.Agg, bool) {
+			asked = append(asked, [2]time.Time{s, u})
+			return a(50, 5, 10), true
+		}
+		c, why := costCompare(cache, src, false, false, a(160, 12, 40), report.Agg{}, agy, since, now, 720, map[string]any{})
+		if c == nil || why != "" || c.NPrv != 30 || c.Prev != 25.0/150 || c.NNow != 40 {
+			t.Errorf("age %d: records plus agy: %+v %q", age, c, why)
+		}
+		if len(asked) != 1 || !asked[0][0].Equal(end.AddDate(0, 0, -30)) || !asked[0][1].Equal(end) {
+			t.Errorf("age %d: agy asked for %v, want the record's window %v to %v", age, asked, end.AddDate(0, 0, -30), end)
+		}
+		gone := func(time.Time, time.Time) (report.Agg, bool) { return report.Agg{}, false }
+		if c, why := costCompare(cache, src, false, false, a(160, 12, 40), report.Agg{}, gone, since, now, 720, map[string]any{}); c != nil || why != "cmp_why_cost_agy" {
+			t.Errorf("age %d: agy logs short of the record's window: %+v %q", age, c, why)
+		}
+		if c, _ := costCompare(cache, src, false, false, a(100, 8, 20), report.Agg{}, noAgy, since, now, 720, map[string]any{}); c == nil || c.Prev != 0.2 || c.NPrv != 20 {
+			t.Errorf("age %d: no agy: %+v", age, c)
+		}
+	}
+	// the previous window from the logs: compared only when the agy logs reach back over it too
+	gone := func(time.Time, time.Time) (report.Agg, bool) { return report.Agg{}, false }
+	if c, why := costCompare(t.TempDir(), src, true, false, a(160, 12, 40), a(150, 25, 30), gone, since, now, 720, map[string]any{}); c != nil || why != "cmp_why_cost_agy" {
+		t.Errorf("previous window, agy short: %+v %q", c, why)
+	}
+	if c, _ := costCompare(t.TempDir(), src, true, false, a(160, 12, 40), a(150, 25, 30), noAgy, since, now, 720, map[string]any{}); c == nil || c.Base != report.BasePrior {
+		t.Errorf("previous window, agy covered: %+v", c)
+	}
+}
+
+// agyCovers: no agy logs, or the oldest at most a day after the window's start.
+func TestAgyCovers(t *testing.T) {
+	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	for oldest, want := range map[int64]bool{0: true, start.UnixNano(): true, start.Add(23 * time.Hour).UnixNano(): true, start.Add(49 * time.Hour).UnixNano(): false} {
+		if got := agyCovers(&pipeline.Tables{OldestAgy: oldest}, start); got != want {
+			t.Errorf("oldest %d: %v", oldest, got)
+		}
 	}
 }

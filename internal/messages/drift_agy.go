@@ -1,0 +1,81 @@
+package messages
+
+// Antigravity CLI (agy) judging. By default agy judges its own sessions (Gemini 4 Neon Medium, on the user's agy
+// plan); --model agy=claude or agy=codex sends them to that provider instead. Each choice has its consent text,
+// shown in the plan before the confirmation.
+var driftAgy = map[string]map[string]string{
+	"en": {
+		"agy_no_judge": "{n} Antigravity CLI session(s) not judged: no judge is set for them. Choose one with --model agy=agy, --model agy=claude " +
+			"or --model agy=codex (or \"judge\": {{\"agy\": ...}} in settings.json); the plan then says what each choice sends where.",
+		"agy_untested":     "agy {v} is not the version the judge lock-down was checked on ({tested}); its tool blocking may differ. Every call is still checked, and a tool that runs stops the check.",
+		"by_tool_agy":      "Sessions in the window: Claude Code {claude} · Codex {codex} · Antigravity CLI {agy}",
+		"by_tool_agy_only": "Sessions in the window: Antigravity CLI {agy}",
+		"agy_consent_agy": "The {n} Antigravity CLI session(s) are judged by agy itself, on your own agy login, so they use your agy plan's usage. " +
+			"Leeway asks agy to turn AI credits off for these runs and stops at the first credit or quota message. Tools are set to be blocked; " +
+			"if a run shows that a tool ran, its result is dropped and the check stops. Each judge run stays in your agy conversation list; " +
+			"Leeway leaves it out when it reads your logs.",
+		"agy_consent_ext": "The {n} Antigravity CLI session(s) go to {provider}: to be judged, excerpts of your Gemini conversations (your " +
+			"requests, the agent's last replies, counts of its commands and edited file names) are sent to {provider} through your {cli} " +
+			"login, under that company's terms. Without that choice, agy judges them itself (--model agy=agy).",
+		"plan_line_agy": "{n} sessions in the window; the {m} most recent not checked yet will be checked (one judge call per session). " +
+			"They use your agy plan's usage; at API list prices that is about ${usd:.2f}.",
+		"plan_line_mixed": "{n} sessions in the window; the {m} most recent not checked yet will be checked (one judge call per session). " +
+			"The {k} checked with {cli}: on a subscription this counts against your plan's usage; with an API key it costs about ${usd:.2f} at list prices. " +
+			"The {a} checked by agy use your agy plan's usage; at API list prices that is about ${ausd:.2f}.",
+		"est_total_mixed": "  Estimated total ${usd:.2f}: the {cli} part, ${a:.2f} at API list prices, is billed to whatever account the CLI is logged in with " +
+			"(plan quota on a subscription, money on an API key); the agy part, ${b:.2f} converted at API list prices, is judged on your agy plan's usage (AI credits off, as asked){budget}",
+		"cli_both":                  "Claude Code and Codex",
+		"est_total_agy":             "  Estimated total ${usd:.2f}, converted at API list prices. agy judges on your agy plan's usage (AI credits off, as asked){budget}",
+		"cut_agy":                   "Antigravity CLI sessions: only the {k} most recent of the {total} not checked yet are taken (the default for agy; --max-sessions N sets another number, 0 = all).",
+		"includes_instructions_agy": "Each Antigravity CLI excerpt includes the current GEMINI.md and AGENTS.md of ~/.gemini and of the project folder (--no-current-instructions turns this off).",
+		"agy_blocked_tool":          "agy judging is refused: a tool ran in the agy judge run of {at} (agy {v}). It stays refused on this agy version until you allow it again with --agy-unlock, after checking why.",
+		"agy_blocked_perm":          "agy judging is refused: the agy judge run of {at} ran in permission mode \"{perm}\", not request-review (agy {v}). It stays refused on this agy version until you allow it again with --agy-unlock, after checking why.",
+		"agy_unlocked":              "agy judging is allowed again (recorded in the judge log).",
+		"agy_unlock_dry":            "--agy-unlock only records that agy judging is allowed again and judges nothing, so it is not used with --dry-run. Run it on its own, then the dry run.",
+		"agy_no_effort":             "The agy judge model {model} has no thinking effort in its name; agy logs and bills a model by that full name. Name it with the effort, for example --model agy=agy:{model}-medium.",
+		"agy_model_other":           "agy answered with another model than the one asked for, so the check stopped; the {done} sessions already checked are kept. To go on, choose the model yourself (--model agy=agy:<model>, agy=claude or agy=codex) and run the dry run again.",
+		"agy_no_judge_model":        "{n} Antigravity CLI session(s) not judged: --model agy= names no model, and agy's own default model is not used without being named. Choose one with --model agy=agy (Gemini 4 Neon Medium), agy=agy:<model>, agy=claude or agy=codex.",
+		"grouping_agy":              "Grouping is not available for Antigravity CLI sessions; the agy grouping setting is ignored.",
+	},
+	"ko": {
+		"agy_no_judge": "Antigravity CLI 세션 {n}개는 판정하지 않았습니다: 판정 모델이 정해지지 않았습니다. --model agy=agy, --model agy=claude, " +
+			"--model agy=codex 중 하나(또는 settings.json의 \"judge\": {{\"agy\": ...}})로 고르세요. 고르면 무엇이 어디로 가는지 계획에 나옵니다.",
+		"agy_untested":     "agy {v}는 판정 잠금을 확인한 버전({tested})이 아닙니다. 도구 차단이 다를 수 있습니다. 호출마다 여전히 확인하며, 도구가 실행되면 점검을 멈춥니다.",
+		"by_tool_agy":      "이 기간 세션: Claude Code {claude}개 · Codex {codex}개 · Antigravity CLI {agy}개",
+		"by_tool_agy_only": "이 기간 세션: Antigravity CLI {agy}개",
+		"agy_consent_agy": "Antigravity CLI 세션 {n}개는 agy가 직접 판정합니다. 내 agy 로그인으로 호출하니 agy 요금제 사용량을 씁니다. " +
+			"AI 크레딧은 끄도록 요청하고, 크레딧이나 한도 문구가 나오면 멈춥니다. 도구는 막도록 설정하고, 도구가 실행된 흔적이 있으면 " +
+			"그 결과를 버리고 멈춥니다. 판정 실행은 agy 대화 목록에 남으며, Leeway는 로그를 읽을 때 이를 건너뜁니다.",
+		"agy_consent_ext": "Antigravity CLI 세션 {n}개를 {provider}에 보냅니다: 판정을 위해 Gemini 대화의 발췌(내 요청, 에이전트의 마지막 답, " +
+			"실행한 명령 수와 고친 파일 이름)가 내 {cli} 로그인을 거쳐 {provider}에 가며, 그 회사의 약관을 따릅니다. 이렇게 고르지 않으면 " +
+			"agy가 직접 판정합니다(--model agy=agy).",
+		"plan_line_agy": "이 기간 세션 {n}개 중 아직 점검하지 않은 최근 {m}개를 점검합니다(세션마다 점검 호출 한 번). " +
+			"agy 요금제 사용량을 쓰며, API 정가로 환산하면 약 ${usd:.2f}입니다.",
+		"plan_line_mixed": "이 기간 세션 {n}개 중 아직 점검하지 않은 최근 {m}개를 점검합니다(세션마다 점검 호출 한 번). " +
+			"{cli}로 점검하는 {k}개는 구독이면 요금제 사용량을 쓰고, API 키면 정가로 약 ${usd:.2f}입니다. " +
+			"agy가 점검하는 {a}개는 agy 요금제 사용량을 쓰며, API 정가로 환산하면 약 ${ausd:.2f}입니다.",
+		"est_total_mixed": "  예상 합계 ${usd:.2f}. {cli} 몫 ${a:.2f}(API 정가 기준)는 CLI에 로그인한 계정으로 청구되고(구독이면 요금제 사용량, API 키면 돈), " +
+			"agy 몫 ${b:.2f}(API 정가로 환산)는 내 agy 요금제 사용량으로 합니다(AI 크레딧은 끄도록 요청){budget}",
+		"cli_both":                  "Claude Code와 Codex",
+		"est_total_agy":             "  예상 합계 ${usd:.2f}(API 정가로 환산). agy 판정은 내 agy 요금제 사용량으로 합니다(AI 크레딧은 끄도록 요청){budget}",
+		"cut_agy":                   "Antigravity CLI 세션은 아직 점검하지 않은 {total}개 중 최근 {k}개만 점검합니다(agy의 기본값, 다른 개수는 --max-sessions N, 전부는 0).",
+		"includes_instructions_agy": "Antigravity CLI 발췌마다 ~/.gemini와 프로젝트 폴더의 현재 GEMINI.md, AGENTS.md를 붙입니다(--no-current-instructions로 끌 수 있음).",
+		"agy_blocked_tool":          "agy 판정을 하지 않습니다: {at}의 agy 판정 실행에서 도구가 실행됐습니다(agy {v}). 원인을 확인한 뒤 --agy-unlock으로 다시 허용하기 전까지, 이 agy 버전에서는 계속 막습니다.",
+		"agy_blocked_perm":          "agy 판정을 하지 않습니다: {at}의 agy 판정 실행이 request-review가 아닌 \"{perm}\" 권한 모드로 돌았습니다(agy {v}). 원인을 확인한 뒤 --agy-unlock으로 다시 허용하기 전까지, 이 agy 버전에서는 계속 막습니다.",
+		"agy_unlocked":              "agy 판정을 다시 허용했습니다(판정 기록에 남김).",
+		"agy_unlock_dry":            "--agy-unlock은 agy 판정을 다시 허용했다는 기록만 남기고 아무것도 판정하지 않으므로 --dry-run과 함께 쓰지 않습니다. 따로 실행한 뒤 dry-run을 실행하세요.",
+		"agy_no_effort":             "agy 판정 모델 {model}의 이름에 생각 단계가 없습니다. agy는 그 단계까지 붙은 이름으로 모델을 기록하고 청구합니다. 단계까지 적어 주세요. 예: --model agy=agy:{model}-medium",
+		"agy_model_other":           "agy가 요청한 것과 다른 모델로 답해서 점검을 멈췄습니다. 이미 점검한 세션 {done}개는 그대로 둡니다. 계속하려면 모델을 직접 고르고(--model agy=agy:<모델>, agy=claude 또는 agy=codex) dry-run을 다시 실행하세요.",
+		"agy_no_judge_model":        "Antigravity CLI 세션 {n}개는 판정하지 않았습니다: --model agy=에 모델이 없고, agy의 기본 모델은 이름을 정하지 않으면 쓰지 않습니다. --model agy=agy(Gemini 4 Neon Medium), agy=agy:<모델>, agy=claude, agy=codex 중 하나로 고르세요.",
+		"grouping_agy":              "Antigravity CLI 세션은 뜻으로 묶기를 하지 않습니다. agy 묶기 설정은 무시합니다.",
+	},
+}
+
+func init() {
+	for k, v := range driftAgy["en"] {
+		driftEN[k] = v
+	}
+	for k, v := range driftAgy["ko"] {
+		driftKO[k] = v
+	}
+}

@@ -2,6 +2,12 @@
 
 All notable changes to Leeway (`agent-leeway`) are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `drift` without `--tool` now also judges Antigravity CLI sessions with agy (on the agy plan's usage, at most 30 per check) when its folder exists, also in unattended `drift --yes` runs; `"agy": false` in settings.json, or `--tool claude` / `--tool codex`, keeps the earlier scope.
+- Antigravity CLI (`agy`): its transcripts are read whenever `~/.gemini/antigravity-cli/brain` exists, like the other tools' logs (settings `"agy": false` turns this off; `--tool agy`, `--agy-dir`, `LEEWAY_AGY_DIR` still work); Leeway prices them with Gemini rows (effort suffixes, dated price changes, no cache-write cost) and finds repeated commands, consecutive failures and unchanged re-reads as for the other tools. Cache misses are shown by the time since the previous response, since Gemini publishes no cache lifetime. Without that folder, Claude Code and Codex results are unchanged. Cache re-processing by gap is a reference table, outside the leak and the rating. In-depth check of agy sessions: agy judges them itself by default with Gemini 4 Neon Medium (the model validated for them), on the user's agy plan usage, at most 30 sessions per check unless `--max-sessions` says otherwise; `--model agy=claude|codex` sends them to that provider instead, and the plan says so before the user agrees. The report and the drift summary show agy results as a third tool; an agy judge run is locked down (no-tool agent, deny-all hook, settings deny, its own permission mode `request-review` over a user's `toolPermission` such as `always-proceed`, credits off asked for, stdin) and left out of log reading by id, marker and folder.
+
 ## [0.1.14] - 2026-11-26
 
 ### Changed

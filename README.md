@@ -4,7 +4,7 @@
 
 **A check-up for how you work with AI coding agents.**
 
-Leeway (`agent-leeway`) reads the Claude Code and Codex session logs on your computer and tells you two things:
+Leeway (`agent-leeway`) reads the Claude Code and Codex session logs on your computer (and the Antigravity CLI's, when it is installed) and tells you two things:
 
 - **Where money leaked**: cost wasted by habits, such as resuming a session after its prompt cache expired or letting the same command fail again and again
 - **Where the agent went off**: the moments you had to steer it back, and why
@@ -63,9 +63,9 @@ If it is already installed and the person asks to update it, run `agent-leeway s
 Make a Leeway report.
 ```
 
-The cost part needs no approval. For the drift part, the agent first shows you which sessions it would send to be judged, and asks. Started from Claude Code it judges only Claude Code sessions, and from Codex only Codex sessions. To judge both, say so.
+The cost part needs no approval. For the drift part, the agent first shows you which sessions it would send to be judged, and asks. Started from Claude Code it judges only Claude Code sessions, from Codex only Codex sessions, and from the Antigravity CLI only its own. To judge more than one tool, say so.
 
-Or run it in a terminal, where it covers both Claude Code and Codex:
+Or run it in a terminal, where it covers every tool whose logs it finds:
 
 ```sh
 agent-leeway leak              # the cost check only

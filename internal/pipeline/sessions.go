@@ -257,7 +257,11 @@ func (t *Tables) priceResponses(threadModel map[string]logs.NS) {
 			m = s.ThreadModel
 		}
 		main := user[s.ThreadID] // Claude Code: 1-hour cache for the main conversation, 5 minutes for sub-agents
-		p := prices.Response(s.Tool, m.S, s.Uncached, s.Cached, s.CacheWrite, s.CW5m, s.CW1h, main)
+		var at time.Time
+		if s.TS != NaT {
+			at = time.Unix(0, s.TS).UTC()
+		}
+		p := prices.ResponseAt(s.Tool, m.S, at, s.Uncached, s.Cached, s.CacheWrite, s.CW5m, s.CW1h, main)
 		s.PIn, s.PRead, s.PWrite, s.POut = p.In, p.Read, p.Write, p.Out
 		s.WCost = (float64(s.Uncached)*s.PIn + float64(s.Cached)*s.PRead + float64(s.CacheWrite)*s.PWrite + float64(s.Output)*s.POut) / 1e6
 		if !p.Known {
@@ -266,6 +270,9 @@ func (t *Tables) priceResponses(threadModel map[string]logs.NS) {
 				name = "(no model recorded)"
 			}
 			s.Assumed = name
+		}
+		if s.Tool == "agy" {
+			continue // Gemini publishes no lifetime for implicit caching: no miss is called an expiry
 		}
 		if s.Tool == "codex" {
 			s.TTL = p.TTL

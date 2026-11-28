@@ -139,15 +139,18 @@ type Event struct {
 
 // File is everything read from one log file.
 type File struct {
-	Thread  Thread
-	Steps   []Step
-	Calls   []Call
-	Turns   []Turn
-	Commits []Commit
-	Events  []Event
-	Stats   Stats
-	Setup   *Setup // nil when the file says nothing about the setup
-	Images  []Image
+	Thread   Thread
+	Steps    []Step
+	Calls    []Call
+	Turns    []Turn
+	Commits  []Commit
+	Events   []Event
+	Stats    Stats
+	Setup    *Setup // nil when the file says nothing about the setup
+	Images   []Image
+	Children []string // Antigravity CLI: the conversations this one started as sub-agents (see LinkAgy)
+	// Antigravity CLI: signs that this conversation is one of Leeway's own judge runs (see AgyJudge)
+	JudgeMarker, JudgeFolder bool
 }
 
 // H is the reference's h(): the first 16 hex digits of the SHA-1 of the UTF-8 text

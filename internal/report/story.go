@@ -318,7 +318,7 @@ func Key(f *Finding) string {
 	return f.Kind
 }
 
-var fileOf = map[string]string{"claude": "CLAUDE.md", "codex": "AGENTS.md"}
+var fileOf = map[string]string{"claude": "CLAUDE.md", "codex": "AGENTS.md", "agy": "GEMINI.md"}
 
 var srcs = map[string][2]string{
 	"memory":  {"Claude Code docs", "https://code.claude.com/docs/en/memory.md"},
@@ -394,6 +394,12 @@ func (s *Story) Plain(f *Finding) Plain {
 			x.Why = s.T("pl."+k+".why.codex", kv...)
 		}
 		x.SrcName, x.SrcURL = s.codexSource(f, k)
+	case len(f.Tools) == 1 && f.Tools[0] == "agy":
+		// an Antigravity CLI finding: the same, from its own docs (a card without them is not shown for agy)
+		if _, ok := s.S["pl."+k+".why.agy"]; ok {
+			x.Why = s.T("pl."+k+".why.agy", kv...)
+		}
+		x.SrcName, x.SrcURL = s.toolSource(f, k, "agy", agySrc)
 	case len(f.Tools) > 1 && src != "ours":
 		// both tools contributed: a neutral label ("Official docs" only when both tools' advice rests on official
 		// docs); the detail panel lists each tool's sources
@@ -403,8 +409,19 @@ func (s *Story) Plain(f *Finding) Plain {
 				x.SrcName = s.T("src_mixed")
 			}
 		}
-		cn, cu := s.codexSource(f, k)
-		x.Both = [][2]string{{srcs[src][0], srcs[src][1]}, {cn, cu}}
+		x.Both = nil
+		for _, t := range f.Tools {
+			switch t {
+			case "claude":
+				x.Both = append(x.Both, [2]string{srcs[src][0], srcs[src][1]})
+			case "codex":
+				cn, cu := s.codexSource(f, k)
+				x.Both = append(x.Both, [2]string{cn, cu})
+			case "agy":
+				an, au := s.toolSource(f, k, "agy", agySrc)
+				x.Both = append(x.Both, [2]string{an, au})
+			}
+		}
 	}
 	if f.Side == "leak" {
 		if top := s.leakTop(f); f.USD > 0 && top/f.USD >= 0.999 {
@@ -428,10 +445,18 @@ var codexSrc = map[string]string{
 // codexSource is the short name and link of the Codex source behind a Codex finding's why line: "Codex docs",
 // "OpenAI docs", a study's name, or our own measurement.
 func (s *Story) codexSource(f *Finding, k string) (string, string) {
-	want := codexSrc[k]
+	return s.toolSource(f, k, "codex", codexSrc)
+}
+
+// agySrc names, per card, the Antigravity CLI source behind its why line (as codexSrc).
+var agySrc = map[string]string{"let_repeat": "ours", "no_map": "Context and tokens", "big_output": "Conversations"}
+
+// toolSource is codexSource for any tool: the short name and link of the tool's source named in want.
+func (s *Story) toolSource(f *Finding, k, tool string, wants map[string]string) (string, string) {
+	want := wants[k]
 	var srcs []advice.Source
 	for _, a := range f.Advice {
-		if a.Tool == "codex" {
+		if a.Tool == tool {
 			srcs = a.A.Sources
 		}
 	}
@@ -898,7 +923,7 @@ func (s *Story) DriftRun() bool { return s.M.J > 0 }
 func (s *Story) unjudged() (int, string) {
 	n := 0
 	var parts []string
-	for _, t := range []string{"claude", "codex"} {
+	for _, t := range []string{"claude", "codex", "agy"} {
 		if k := s.M.Unjudged[t]; k > 0 {
 			n += k
 			parts = append(parts, s.T("nj_one", "n", k, "tool", s.X.Tool(t)))
@@ -949,6 +974,12 @@ func (s *Story) PartialLine() string {
 		return s.T("drift_partial", "list", list)
 	}
 	return ""
+}
+
+// noneCmd is the line that says how to run the in-depth check, the command wrapped by wrap (escaped first by esc).
+func (s *Story) noneCmd(esc, wrap func(string) string) string {
+	c := s.DriftCmd()
+	return strings.Replace(esc(s.T("drift_none_cmd", "cmd", c)), esc(c), wrap(c), 1)
 }
 
 // DriftCmd is the command that runs the drift check for this report's period.

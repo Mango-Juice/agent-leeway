@@ -53,9 +53,12 @@ func loadOne(s Source, cache *FileCache) *File {
 	}
 	var f *File
 	var err error
-	if s.Tool == "codex" {
+	switch s.Tool {
+	case "codex":
 		f, err = ParseCodex(s.Path)
-	} else {
+	case "agy":
+		f, err = ParseAgy(s.Path)
+	default:
 		f, err = ParseClaude(s.Path)
 	}
 	if err != nil {

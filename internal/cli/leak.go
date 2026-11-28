@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Mango-Juice/agent-leeway/internal/config"
+	"github.com/Mango-Juice/agent-leeway/internal/drift"
 	"github.com/Mango-Juice/agent-leeway/internal/leak"
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
 	"github.com/Mango-Juice/agent-leeway/internal/messages"
@@ -35,6 +36,8 @@ type logOpts struct {
 	refresh    bool
 	claudeDir  string
 	codexDir   string
+	agyDir     string
+	agyFrom    time.Time // report: read the Antigravity CLI logs from here when earlier than the window (zero = no)
 	noArchived bool
 	workers    int
 	lang       string
@@ -43,11 +46,12 @@ type logOpts struct {
 func addLogDirs(fs *flag.FlagSet, o *logOpts) {
 	fs.StringVar(&o.claudeDir, "claude-dir", "", "Claude Code transcripts folder (default: "+config.ClaudeDir()+")")
 	fs.StringVar(&o.codexDir, "codex-dir", "", "Codex sessions folder (default: "+config.CodexDir()+")")
+	fs.StringVar(&o.agyDir, "agy-dir", "", "Antigravity CLI conversations folder (default: "+config.AgyDir()+", read when it exists; settings \"agy\": false turns it off)")
 }
 
 func addCommon(fs *flag.FlagSet, o *logOpts) {
 	fs.StringVar(&o.since, "since", "30d", "window, e.g. 30d, 2w, 12h")
-	fs.StringVar(&o.tool, "tool", "", "only one tool: claude or codex (all = both, the default)")
+	fs.StringVar(&o.tool, "tool", "", "only one tool: claude, codex or agy (Antigravity CLI); all = every tool whose logs are found, the default")
 	fs.StringVar(&o.cache, "cache", "", "cache folder (default: "+config.CacheDir()+")")
 	fs.BoolVar(&o.refresh, "refresh", false, "ignore the cache and read the logs again")
 	fs.BoolVar(&o.noArchived, "no-archived", false, "do not read Codex archived_sessions")
@@ -79,6 +83,27 @@ func (o *logOpts) dirs() (claude, codex string, codexDirs []string) {
 	return
 }
 
+// agy is the Antigravity CLI folder to read, or "" when it is not read: --agy-dir, settings.json "agy_dir",
+// LEEWAY_AGY_DIR and --tool agy always read it; otherwise it is read when the default folder exists, like the
+// Claude Code and Codex logs, unless settings.json says "agy": false.
+func (o *logOpts) agy() string {
+	st := config.UserSettings()
+	switch {
+	case o.agyDir != "":
+		return o.agyDir
+	case st.AgyDir != "":
+		return st.AgyDir
+	case os.Getenv("LEEWAY_AGY_DIR") != "" || o.tool == "agy" || (st.Agy != nil && *st.Agy):
+		return config.AgyDir()
+	case st.Agy != nil: // "agy": false
+		return ""
+	}
+	if fi, err := os.Stat(config.AgyDir()); err == nil && fi.IsDir() {
+		return config.AgyDir()
+	}
+	return ""
+}
+
 func (o *logOpts) cacheDir() string {
 	if o.cache != "" {
 		return o.cache
@@ -90,8 +115,8 @@ func (o *logOpts) checkTool(errw io.Writer) bool {
 	if o.tool == "all" {
 		o.tool = ""
 	}
-	if o.tool != "" && o.tool != "claude" && o.tool != "codex" {
-		fmt.Fprintln(errw, "--tool must be claude or codex")
+	if o.tool != "" && o.tool != "claude" && o.tool != "codex" && o.tool != "agy" {
+		fmt.Fprintln(errw, "--tool must be claude, codex or agy")
 		return false
 	}
 	if !config.ValidLanguage(o.lang) {
@@ -131,8 +156,18 @@ func (o *logOpts) explicitDirs() (claude, codex bool) {
 // log file exists at all.
 func loadTables(o *logOpts, from time.Time, errw io.Writer) (*pipeline.Tables, error) {
 	claude, _, codexDirs := o.dirs()
-	srcs, folders := logs.DiscoverReport(logs.Discovery{CodexDirs: codexDirs, ClaudeDir: claude, SinceEpoch: float64(from.Add(-24*time.Hour).UnixNano()) / 1e9})
-	oldestClaude, err := reportFolders(o, folders, from, errw)
+	if o.tool == "agy" { // only the Antigravity CLI logs: reading the others would cost minutes and gigabytes for nothing
+		claude, codexDirs = "", nil
+	}
+	drift.AgyCache = o.cacheDir()
+	logs.AgyJudge.Dir, logs.AgyJudge.IDs = drift.AgyJudgeDir(), drift.AgyJudgeIDs(o.cacheDir()) // Leeway's own agy judge runs
+	agyFrom := from.Add(-24 * time.Hour)
+	if !o.agyFrom.IsZero() && o.agyFrom.Add(-24*time.Hour).Before(agyFrom) {
+		agyFrom = o.agyFrom.Add(-24 * time.Hour)
+	}
+	srcs, folders := logs.DiscoverReport(logs.Discovery{CodexDirs: codexDirs, ClaudeDir: claude, AgyDir: o.agy(), SinceEpoch: float64(from.Add(-24*time.Hour).UnixNano()) / 1e9,
+		AgySinceEpoch: float64(agyFrom.UnixNano()) / 1e9})
+	oldestClaude, oldestAgy, err := reportFolders(o, folders, from, errw)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +184,8 @@ func loadTables(o *logOpts, from time.Time, errw io.Writer) (*pipeline.Tables, e
 	files, skipped := logs.LoadReport(srcs, o.workers, fc)
 	tb := pipeline.FromFiles(files)
 	tb.Skipped = len(skipped)
-	tb.OldestClaude = oldestClaude
+	tb.OldestClaude, tb.OldestAgy = oldestClaude, oldestAgy
+	tb.ReadFrom = agyFrom.UnixNano() // where the Antigravity CLI files were read from (agyCovers)
 	tb.Build()
 	warnStats(tb, errw)
 	for i, p := range skipped {
@@ -163,10 +199,10 @@ func loadTables(o *logOpts, from time.Time, errw io.Writer) (*pipeline.Tables, e
 }
 
 // reportFolders prints what each log folder held and turns missing or unreadable folders into errors.
-func reportFolders(o *logOpts, folders []logs.Folder, from time.Time, errw io.Writer) (int64, error) {
+func reportFolders(o *logOpts, folders []logs.Folder, from time.Time, errw io.Writer) (int64, int64, error) {
 	exClaude, exCodex := o.explicitDirs()
 	total, inWindow := 0, 0
-	var newest, oldestClaude int64
+	var newest, oldestClaude, oldestAgy int64
 	var problems []string
 	for i, f := range folders {
 		if o.tool != "" && f.Tool != o.tool {
@@ -178,7 +214,7 @@ func reportFolders(o *logOpts, folders []logs.Folder, from time.Time, errw io.Wr
 			name += " (archived)"
 		}
 		if f.Err != nil {
-			explicit := (f.Tool == "claude" && exClaude) || (f.Tool == "codex" && exCodex && !archived)
+			explicit := (f.Tool == "claude" && exClaude) || (f.Tool == "codex" && exCodex && !archived) || (f.Tool == "agy" && o.agyDir != "")
 			switch {
 			case os.IsNotExist(f.Err) && (archived || !explicit):
 				if !archived {
@@ -206,12 +242,15 @@ func reportFolders(o *logOpts, folders []logs.Folder, from time.Time, errw io.Wr
 		if f.Tool == "claude" && f.Files > 0 {
 			oldestClaude = f.Oldest
 		}
+		if f.Tool == "agy" && f.Files > 0 {
+			oldestAgy = f.Oldest
+		}
 	}
 	if len(problems) > 0 {
-		return 0, fmt.Errorf("%s", strings.Join(problems, "\n"))
+		return 0, 0, fmt.Errorf("%s", strings.Join(problems, "\n"))
 	}
 	if total == 0 {
-		return 0, fmt.Errorf("%s", messages.Cli["no_logs"])
+		return 0, 0, fmt.Errorf("%s", messages.Cli["no_logs"])
 	}
 	if inWindow == 0 {
 		fmt.Fprintln(errw, py.Format(messages.Cli["none_in_window"], map[string]any{"date": time.Unix(0, newest).In(time.Local).Format("2006-01-02")}))
@@ -220,7 +259,7 @@ func reportFolders(o *logOpts, folders []logs.Folder, from time.Time, errw io.Wr
 	if oldestClaude > 0 && from.UnixNano() < oldestClaude {
 		fmt.Fprintln(errw, py.Format(messages.Cli["claude_retention"], map[string]any{"date": time.Unix(0, oldestClaude).In(time.Local).Format("2006-01-02")}))
 	}
-	return oldestClaude, nil
+	return oldestClaude, oldestAgy, nil
 }
 
 // warnStats reports what could not be used instead of dropping it silently.
@@ -306,17 +345,22 @@ func cmdLeak(args []string, out, errw io.Writer) int {
 	// the previous window is compared only when the logs of the tools shown cover it, the rule the report uses: a
 	// window whose older transcripts Claude Code deleted would look like a drop in spend. Codex keeps its logs, so
 	// `--tool codex` keeps its comparison.
-	dropped := false
-	if x.P != nil && !config.Legacy && o.tool != "codex" && !claudeCovers(tb, since.Add(-now.Sub(since)), now) {
+	// The Antigravity CLI logs are held to the same rule.
+	prevStart := since.Add(-now.Sub(since))
+	dropped, droppedAgy := false, false
+	if x.P != nil && !config.Legacy && o.tool != "codex" && o.tool != "agy" && !claudeCovers(tb, prevStart, now) {
 		x.P, x.PH, x.PA, dropped = nil, nil, nil, true
+	}
+	if x.P != nil && !config.Legacy && o.tool != "codex" && o.tool != "claude" && !agyCovers(tb, prevStart) {
+		x.P, x.PH, x.PA, droppedAgy = nil, nil, nil, true
 	}
 	if *asJSON {
 		printOut(out, py.DumpsOpt(leak.JSON(x.R, x.H, x.A, x.P, x.PH, x.PA), py.DumpOpts{Indent: 1}))
 	} else {
 		printOut(out, leak.Render(x.R, *top, x.P, x.H, x.A, x.PH, x.PA, now, time.Local))
-		if dropped { // why there is no comparison
+		if dropped || droppedAgy { // why there is no comparison
 			messages.SetLang(config.Language(o.lang))
-			printOut(out, messages.Cli["leak_prev_gone"])
+			printOut(out, messages.Cli[map[bool]string{true: "leak_prev_gone", false: "leak_prev_gone_agy"}[dropped]])
 			messages.SetLang("en")
 		}
 		if !config.Legacy {
@@ -380,14 +424,21 @@ func cmdPrivacy(args []string, out, errw io.Writer) int {
 		return helpRC(err)
 	}
 	claude, codex, codexDirs := o.dirs()
-	printOut(out, messages.Privacy)
+	agy := o.agy()
+	agyRead := agy != ""
+	if agy == "" {
+		agy = py.Format(messages.Cli["privacy_agy_off"], map[string]any{"dir": config.AgyDir()})
+	}
+	printOut(out, privacyLine(agyRead)) // with the agy logs read, it says where agy sessions are judged
 	src := "built in, read " + config.Prices().Read
 	if config.Prices().Path != "" {
 		src = config.Prices().Path
 	}
 	printOut(out, py.Format(messages.Cli["privacy_details"], map[string]any{"prices": src}))
 	printOut(out, py.Format(messages.Cli["privacy_paths"], map[string]any{"cache": config.CacheDir(), "reports": config.ReportDir(),
-		"settings": filepath.Join(config.ConfigDir(), "settings.json"), "claude": claude, "codex": strings.Join(codexDirs, ", ")}))
+		"settings": filepath.Join(config.ConfigDir(), "settings.json"), "claude": claude, "codex": strings.Join(codexDirs, ", "), "agy": agy,
+		"agyjudge": filepath.Join(config.CacheDir(), "judge-agy"), "agyhook": filepath.Join(config.CacheDir(), "judge-agy", "hook.log"),
+		"agylog": filepath.Join(config.CacheDir(), "drift", "agy-judge.jsonl")}))
 	_ = codex
 	return 0
 }

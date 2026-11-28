@@ -102,7 +102,7 @@ func (s *Story) pictureSection() string {
 	}
 	if !s.DriftRun() {
 		fmt.Fprintf(&b, `<div class="blk8 judges8"><h3>%s</h3><p class="lead8">%s</p><p class="jnote8">%s</p></div>`, E(s.T("pic8_drift_h")), E(s.NoneFact()+" "+s.T("drift_what")),
-			strings.Replace(E(s.T("drift_none_cmd", "cmd", s.DriftCmd())), E(s.DriftCmd()), "<code>"+E(s.DriftCmd())+"</code>", 1))
+			s.noneCmd(E, func(c string) string { return "<code>" + E(c) + "</code>" }))
 		return b.String()
 	}
 	fmt.Fprintf(&b, `<div class="blk8 judges8"><h3>%s</h3>`, E(head))
@@ -168,6 +168,7 @@ func (s *Story) lookSection() string {
 		b.WriteString(`</div></div>`)
 	}
 	b.WriteString(s.setupBlock())
+	b.WriteString(s.agyGapBlock())
 	rs := sessionsWorstFirst(m)
 	if len(rs) > 0 {
 		fmt.Fprintf(&b, `<div><h3>%s<span class="n">%d</span></h3><p class="lsub">%s</p><ul class="sl8">`, E(s.T("look_sess")), len(rs),

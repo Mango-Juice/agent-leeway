@@ -32,7 +32,7 @@ type LongRates struct {
 // ModelPrice is one row of the price table.
 type ModelPrice struct {
 	ID       string `json:"id"`
-	Provider string `json:"provider"` // anthropic | openai
+	Provider string `json:"provider"` // anthropic | openai | google
 	Rates
 	Long       *LongRates `json:"long,omitempty"`
 	TTLMinutes float64    `json:"cache_ttl_minutes,omitempty"` // OpenAI: minimum cache lifetime
@@ -40,6 +40,14 @@ type ModelPrice struct {
 	Read       string     `json:"read"`
 	PromoUntil string     `json:"promo_until,omitempty"`
 	Note       string     `json:"note,omitempty"`
+	// Changes are rates announced to apply from a date on (a response on or after From is priced at them).
+	Changes []PriceChange `json:"changes,omitempty"`
+}
+
+// PriceChange is a dated rate change of one row.
+type PriceChange struct {
+	From string `json:"from"` // YYYY-MM-DD, UTC
+	Rates
 }
 
 // Measured is the average cost of judging one session in a validation run.
@@ -105,13 +113,24 @@ func PricesError() error { Prices(); return priceErr }
 
 var suffix = regexp.MustCompile(`^(-\d{8}|\[.*\]|@.*)$`)
 
+// effortSuffix is how Antigravity names a Gemini model with its thinking effort (gemini-4-neon-high,
+// gemini-4-hydrogen-tiered-xhigh); it matches Google rows only.
+var effortSuffix = regexp.MustCompile(`^(-tiered)?-(minimal|low|medium|high|xhigh|max)$`)
+
+// AgyEffortNamed says whether an agy model name ends with its thinking effort (gemini-4-neon-medium): agy logs
+// and bills a model by that full name, so a judge model is named with it.
+func AgyEffortNamed(model string) bool {
+	return regexp.MustCompile(`(?i)-(minimal|low|medium|high|xhigh|max)$`).MatchString(model)
+}
+
 // Lookup finds the row for a model name: the id itself, or the id followed by a date ("-20251001"), a
 // bracketed suffix ("[1m]") or "@...". known is false when the fallback row of the tool was used.
 func (t *PriceTable) Lookup(tool, model string) (*ModelPrice, bool) {
 	best := -1
 	for i := range t.Models {
 		id := t.Models[i].ID
-		if model == id || (strings.HasPrefix(model, id) && suffix.MatchString(model[len(id):])) {
+		rest := strings.TrimPrefix(model, id)
+		if model == id || (strings.HasPrefix(model, id) && (suffix.MatchString(rest) || (t.Models[i].Provider == "google" && effortSuffix.MatchString(rest)))) {
 			if best < 0 || len(id) > len(t.Models[best].ID) {
 				best = i
 			}
@@ -140,8 +159,18 @@ type Priced struct {
 // Response prices one response. cw5m/cw1h are Claude's per-lifetime write counts (both 0 when the log has no
 // split); defaultLong tells which lifetime to assume for unsplit writes (true = 1 hour).
 func (t *PriceTable) Response(tool, model string, uncached, cached, cw, cw5m, cw1h int64, defaultLong bool) Priced {
+	return t.ResponseAt(tool, model, time.Time{}, uncached, cached, cw, cw5m, cw1h, defaultLong)
+}
+
+// ResponseAt is Response for a response made at ts: a dated change of the row applies from its day on.
+func (t *PriceTable) ResponseAt(tool, model string, ts time.Time, uncached, cached, cw, cw5m, cw1h int64, defaultLong bool) Priced {
 	row, known := t.Lookup(tool, model)
 	r := row.Rates
+	for _, c := range row.Changes {
+		if from, err := time.Parse("2006-01-02", c.From); err == nil && !ts.IsZero() && !ts.Before(from) {
+			r = c.Rates
+		}
+	}
 	if row.Long != nil && uncached+cached+cw > row.Long.Above {
 		r = row.Long.Rates
 	}

@@ -145,7 +145,7 @@ func Prepare(R *Renderer, sel []Selected, rb *Rubric, tiers map[string]string, c
 	var items []Item
 	for _, s := range sel {
 		tier := tiers[s.Tool]
-		r := R.Session(s.Key, currentInstr && s.Tool == "claude")
+		r := R.Session(s.Key, currentInstr && (s.Tool == "claude" || s.Tool == "agy")) // Codex logs keep AGENTS.md; the others do not
 		body := r.Text
 		total := py.Len(body)
 		omitted := 0

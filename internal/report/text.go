@@ -168,7 +168,12 @@ func (x Text) Judge(v JudgeVerdicts) string {
 		j = m
 	}
 	j = drift.ModelName(v.Tier)
-	if !drift.Checked(v.Tier) {
+	switch {
+	case v.Tool == "agy": // the model, not the agy CLI version: that one has its own warning in the plan
+		if !drift.AgyValidated(v.Tier) {
+			j += x.T["not_validated_agy"]
+		}
+	case !drift.Checked(v.Tier):
 		j += x.T["not_validated"]
 	}
 	return x.Tr("judged_by", "tool", x.Tool(v.Tool), "judge", j)
@@ -197,7 +202,7 @@ func (x Text) JudgedFact(m *Model) string {
 		by[v.Tool] += v.Total
 	}
 	var parts []string
-	for _, t := range []string{"claude", "codex"} {
+	for _, t := range []string{"claude", "codex", "agy"} {
 		if by[t] > 0 {
 			parts = append(parts, x.Tr("h_judges", "n", by[t], "j", x.Tool(t)))
 		}
@@ -225,6 +230,9 @@ func (x Text) Warnings(m *Model) []string {
 	w := x.Stale(m)
 	if len(m.Custom) > 0 {
 		w = append(w, x.Tr("w_custom", "v", strings.Join(m.Custom, ", "), "b", m.Bundled))
+	}
+	if m.LeakR != nil && m.LeakR.Agy {
+		w = append(w, x.T["w_agy"])
 	}
 	return w
 }

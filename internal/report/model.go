@@ -398,7 +398,7 @@ func newDrift(kind string, evs []*Event, rep *Repeated, judged int) *Finding {
 		f.Partial = f.Partial || e.Rec.Partial
 	}
 	f.Sessions, f.NEvents = len(ss), len(evs)
-	for _, t := range []string{"claude", "codex"} {
+	for _, t := range []string{"claude", "codex", "agy"} {
 		if tools[t] {
 			f.Tools = append(f.Tools, t)
 		}
@@ -597,13 +597,13 @@ func habitTools(R *leak.Report, causes []string, automation bool) []string {
 		tot += v
 	}
 	var out []string
-	for _, t := range []string{"claude", "codex"} {
+	for _, t := range []string{"claude", "codex", "agy"} {
 		if tot > 0 && by[t]/tot >= 0.1 {
 			out = append(out, t)
 		}
 	}
 	if len(out) == 0 {
-		for _, t := range []string{"claude", "codex"} {
+		for _, t := range []string{"claude", "codex", "agy"} {
 			if _, ok := by[t]; ok {
 				out = append(out, t)
 			}
@@ -728,6 +728,30 @@ func AdviceID(f *Finding) string {
 		return "drift.BROKE_SAID.chat"
 	}
 	return "drift." + f.Kind
+}
+
+// advisedForAgy keeps the Antigravity CLI on a card only where the catalogue has its own text (backed by its own
+// docs): agy leaves the card's tools otherwise, and a card left with no tool is not shown.
+func advisedForAgy(fs []*Finding, cat *advice.Catalogue) []*Finding {
+	var out []*Finding
+	for _, f := range fs {
+		if contains(f.Tools, "agy") {
+			if e := cat.Get(f.AdviceID); e == nil || e.Tools["agy"].Action == nil {
+				var ts []string
+				for _, t := range f.Tools {
+					if t != "agy" {
+						ts = append(ts, t)
+					}
+				}
+				if len(ts) == 0 {
+					continue
+				}
+				f.Tools = ts
+			}
+		}
+		out = append(out, f)
+	}
+	return out
 }
 
 // Advise sets the per-tool advice (claude, then codex) and the evidence against it.
@@ -888,14 +912,21 @@ func NewModel(in Input) *Model {
 		if r.Origin == "uncertain" {
 			recUncertain++
 		}
-		if r.JudgeCLI != "" {
-			clis[r.JudgeCLI] = true
+		if c := r.JudgeCLI; c != "" {
+			if strings.HasPrefix(r.Tier, "agy:") && !strings.HasPrefix(c, "agy") { // agy prints a bare version
+				c = "agy " + c
+			}
+			clis[c] = true
 		}
 	}
 	if !m.HasLeak {
 		m.OriginUncertain = recUncertain
 	}
-	for _, k := range sortedKeys(byJudge) {
+	jk := sortedKeys(byJudge)
+	sort.SliceStable(jk, func(a, b int) bool { // Claude Code, Codex, then Antigravity CLI
+		return byJudge[jk[a]].Tool != "agy" && byJudge[jk[b]].Tool == "agy"
+	})
+	for _, k := range jk {
 		m.Verdicts = append(m.Verdicts, *byJudge[k])
 	}
 	for _, t := range sortedKeys(tiers) {
@@ -906,7 +937,7 @@ func NewModel(in Input) *Model {
 	m.LeftOut, m.Tool, m.Unjudged, m.OtherJudged = in.LeftOut, in.Tool, in.Unjudged, in.OtherJudged
 	m.Compare = in.Compare
 	m.Findings, m.Leftovers = Findings(m.Records)
-	m.Leak = LeakFindings(in.Leak)
+	m.Leak = advisedForAgy(LeakFindings(in.Leak), in.Advice)
 	m.Top = Top(m.Findings, m.Leak)
 	for _, f := range append(append(append([]*Finding{}, m.Findings...), m.Leftovers...), m.Leak...) {
 		Advise(f, in.Advice)

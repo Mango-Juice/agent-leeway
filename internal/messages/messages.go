@@ -60,7 +60,8 @@ var Cli = map[string]string{
 	"rubric_copied":    "Copied the rubric to {path}. Edit it, then pass --rubric {path} or set \"rubric\" in the settings file.",
 	"rubric_file":      "Rubric file: {path} ({ver})",
 
-	"leak_prev_gone": "Claude Code deleted its older logs, so there is no comparison with the previous window.",
+	"leak_prev_gone":     "Claude Code deleted its older logs, so there is no comparison with the previous window.",
+	"leak_prev_gone_agy": "The Antigravity CLI logs do not reach back over the previous window, so there is no comparison with it.",
 	// self-update --check
 	"upd_no_replace":    "{name} does not replace itself. Run `{name} self-update --check`: it prints the one command that updates this copy.",
 	"upd_failed":        "Could not check for a newer version: {err}",
@@ -90,7 +91,8 @@ var Cli = map[string]string{
 		"  - After each in-depth check, drift appends a numbers-only record per tool to compare/checks.jsonl in the cache; report can append one too when it rebuilds a record from a 0.1.5/0.1.6 check. A record holds counts, the judging model and rubric, the window, how sessions were chosen, the scope, and the dates and session ids of the checked sessions (stored as they are; the results cache already holds them). One project is stored as a hash of its name with a random salt made once per install (compare/salt), never the name. Each report also saves its cost in numbers (with the largest single session's share) as compare/*.json. No text, no paths; records older than 400 days are deleted.\n" +
 		"  - LEEWAY_JUDGE_CMD, when set, replaces the judge CLIs with a local program (drift says so); LEEWAY_RELEASE_API changes where `self-update --check` asks.\n" +
 		"  - Prices come from a local table ({prices}); nothing is fetched.",
-	"privacy_paths":         "Cache: {cache}\nReports: {reports}\nSettings: {settings}\nClaude Code logs: {claude}\nCodex logs: {codex}",
+	"privacy_agy_off":       "{dir} (not read: the folder does not exist, or settings.json says \"agy\": false; --tool agy reads it)",
+	"privacy_paths":         "Cache: {cache}\nReports: {reports}\nSettings: {settings}\nClaude Code logs: {claude}\nCodex logs: {codex}\nAntigravity CLI logs (experimental): {agy}\nagy judging (agy judges its own sessions unless --model agy= or settings.json \"judge\" names another judge): its run folder {agyjudge} (an agent with no tools and a deny-all hook; blocked tool attempts in {agyhook}), each run's checks in {agylog} (ids and counts, no text); every judge run is also saved in agy's own conversation list",
 	"folder_read":           "Read {tool} logs: {dir} ({n:,} session files, {w:,} touched in this window)",
 	"folder_absent":         "No {tool} logs at {dir} (folder not found; {tool} is skipped).",
 	"folder_missing":        "The {tool} log folder {dir} does not exist. Check --claude-dir / --codex-dir, settings.json and CLAUDE_CONFIG_DIR / CODEX_HOME.",
@@ -266,6 +268,7 @@ var Leak = map[string]string{
 	"title":            "Leak check · {since} – {until} (local time)",
 	"only_tool":        " · {tool} only",
 	"spend_none":       "Spend in this window $0.00: no responses in this window (the folders read are listed above).",
+	"info_agy_gaps":    "  - Antigravity CLI cache re-processing by time since the previous response: under 5 min ${a:,.2f} ({na:,}), 5 to 60 min ${b:,.2f} ({nb:,}), over 60 min ${c:,.2f} ({nc:,}). Gemini publishes no cache lifetime, so the cause is not known.",
 	"info_uncertain":   "  - Origin unclear for {n:,} sessions (${usd:,.2f} of spend): counted as direct conversations; settings.json \"origin\" can classify their launcher.",
 	"info_assumed":     "  - Assumed price: {n:,} responses ({share:.1%} of tokens) of model {model} have no row in the price table and were priced like {fallback}.",
 	"spend":            "Spend in this window ${total:,.2f} ({by_tool}); mechanical leak ${leak:,.2f} ({pct:.1%})",
@@ -365,6 +368,7 @@ var Size = map[string]string{
 var Tool = map[string]string{
 	"claude": "Claude Code",
 	"codex":  "Codex",
+	"agy":    "Antigravity CLI",
 }
 
 // Verdict is VERDICT.

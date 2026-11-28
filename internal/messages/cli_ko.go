@@ -105,7 +105,8 @@ var cliKO = map[string]string{
 	"rubric_copied":    "규칙집을 {path}에 복사했습니다. 고친 뒤 --rubric {path}로 넘기거나 설정 파일에 \"rubric\"을 적으세요.",
 	"rubric_file":      "규칙집 파일: {path} ({ver})",
 
-	"leak_prev_gone": "Claude Code가 오래된 로그를 지워서 직전 기간과는 비교하지 않습니다.",
+	"leak_prev_gone":     "Claude Code가 오래된 로그를 지워서 직전 기간과는 비교하지 않습니다.",
+	"leak_prev_gone_agy": "Antigravity CLI 로그가 직전 기간을 다 덮지 않아서 직전 기간과는 비교하지 않습니다.",
 	// self-update --check
 	"upd_no_replace":    "{name}은(는) 스스로를 바꾸지 않습니다. `{name} self-update --check`를 실행하면 이 설치본을 업데이트하는 명령 하나를 알려 줍니다.",
 	"upd_failed":        "새 버전을 확인하지 못했습니다: {err}",
@@ -135,7 +136,8 @@ var cliKO = map[string]string{
 		"  - 정밀 점검을 할 때마다 drift는 도구별로 숫자만 담은 기록을 캐시의 compare/checks.jsonl에 덧붙입니다. 0.1.5/0.1.6에서 한 점검의 결과로 기록을 다시 만들 때는 report도 덧붙입니다. 기록에는 개수, 판정 모델과 규칙집, 기간, 세션을 고른 방식, 범위, 점검한 세션의 날짜와 세션 id가 들어갑니다(id는 그대로 저장하며, 결과 캐시에 이미 있는 것과 같습니다). 프로젝트 하나를 고른 범위는 설치마다 한 번 만드는 임의의 솔트(compare/salt)를 섞은 해시로만 저장하고, 이름은 저장하지 않습니다. 리포트도 비용을 숫자로만 compare/*.json에 저장합니다(가장 큰 세션 하나의 비중 포함). 글이나 경로는 없고, 400일보다 오래된 기록은 지웁니다.\n" +
 		"  - LEEWAY_JUDGE_CMD를 설정하면 점검 CLI 대신 로컬 프로그램을 씁니다(drift가 알려 줌). LEEWAY_RELEASE_API는 `self-update --check`가 묻는 곳을 바꿉니다.\n" +
 		"  - 가격은 로컬 가격표({prices})에서 가져오며 아무것도 내려받지 않습니다.",
-	"privacy_paths":         "캐시: {cache}\n리포트: {reports}\n설정: {settings}\nClaude Code 로그: {claude}\nCodex 로그: {codex}",
+	"privacy_agy_off":       "{dir} (읽지 않음: 폴더가 없거나 settings.json에 \"agy\": false. --tool agy면 읽음)",
+	"privacy_paths":         "캐시: {cache}\n리포트: {reports}\n설정: {settings}\nClaude Code 로그: {claude}\nCodex 로그: {codex}\nAntigravity CLI 로그(실험): {agy}\nagy 판정(--model agy=나 settings.json의 \"judge\"로 다른 판정 모델을 고르지 않으면 agy가 자기 세션을 판정): 실행 폴더 {agyjudge}(도구 없는 에이전트와 모든 도구를 거부하는 훅, 막힌 도구 시도는 {agyhook}), 실행마다의 검사 기록 {agylog}(id와 개수만, 글 없음). 판정 실행은 agy 자체의 대화 목록에도 저장됩니다",
 	"folder_read":           "{tool} 로그를 읽음: {dir} (세션 파일 {n:,}개, 이 기간에 바뀐 것 {w:,}개)",
 	"folder_absent":         "{dir}에 {tool} 로그가 없습니다(폴더 없음, {tool}은(는) 건너뜀).",
 	"folder_missing":        "{tool} 로그 폴더 {dir}이(가) 없습니다. --claude-dir / --codex-dir, settings.json, CLAUDE_CONFIG_DIR / CODEX_HOME을 확인하세요.",

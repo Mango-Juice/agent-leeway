@@ -15,7 +15,7 @@ import (
 )
 
 // TestedCLIs are the judge CLI versions the lock-down flags were checked against (one real probe call each).
-var TestedCLIs = map[string]string{"claude": "2.1.329 (Claude Code)", "codex": "codex-cli 0.171.0"}
+var TestedCLIs = map[string]string{"claude": "2.1.329 (Claude Code)", "codex": "codex-cli 0.171.0", "agy": AgyTested}
 
 // claudeNeeds are the flags ClaudeArgs relies on, as `claude --help` spells them.
 var claudeNeeds = [][]string{{"--print"}, {"--model"}, {"--output-format"}, {"--tools"}, {"--restricted"}, {"--safe-mode"},
@@ -77,8 +77,11 @@ func preflight(provider string) (string, error) {
 	}
 	version := strings.TrimSpace(strings.SplitN(strings.TrimSpace(vtext), "\n", 2)[0])
 	helpArgs, needs := []string{"--help"}, claudeNeeds
-	if provider == "codex" {
+	switch provider {
+	case "codex":
 		helpArgs, needs = []string{"exec", "--help"}, codexNeeds
+	case "agy":
+		needs = agyNeeds
 	}
 	help, err := runText(exe, helpArgs...)
 	if err != nil {

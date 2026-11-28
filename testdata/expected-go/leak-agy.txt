@@ -1,0 +1,47 @@
+Leak check · 2025-12-21 09:00 – 2026-01-20 09:00 +0900 (local time) · Antigravity CLI only
+Amounts are USD at the providers' API list prices (price table read 2026-11-22; `agent-leeway prices` shows it). A subscription is not billed per token: read them as list-price equivalents.
+Only responses inside the window are counted; a session that began earlier contributes only its in-window part.
+Spend in this window $0.22 (Antigravity CLI $0.22); mechanical leak $0.02 (9.1%)
+  Direct conversations: spend $0.22, leak $0.02 (9.1%)
+  Automation runs: spend $0.00, leak $0.00 (0.0%)
+  (automation = Codex automations and goal continuation, worker sessions started by another agent, non-interactive exec, sessions opened by an agent)
+
+By habit (direct conversations only)
+  - Letting the agent repeat or retry the same command: 2 times, $0.02 (per $100 of spend 7.78)
+      Where: Thu 100% · 18-24h 100% · project trail-planner 100% (largest share by amount)
+      Change: Add "stop and explain after two failures in a row or before running the same command a third time" to CLAUDE.md / AGENTS.md, and prefer completion signals over polling.
+  - Not telling the agent where the key files are (it re-reads them): 1 times, $0.01 (per $100 of spend 3.27)
+      Where: Thu 100% · 18-24h 100% · project trail-planner 100% (largest share by amount)
+      Change: Put the key file locations and layout in the first request or in your instructions file.
+
+By cause (detail)  [direct / automation]
+  $     0.00       0x  Cache expired (resumed after a long break)   [$0.00 0x / $0.00 0x]
+  $     0.00       0x  Cache rewritten mid-session (after a model/settings/tool change)   [$0.00 0x / $0.00 0x]
+  $     0.00       0x  Cache rewritten mid-session (cause unknown)   [$0.00 0x / $0.00 0x]
+  $     0.01       1x  Same command repeated (3rd run onward)   [$0.01 1x / $0.00 0x]
+  $     0.01       1x  Consecutive failures   [$0.01 1x / $0.00 0x]
+  $     0.01       1x  Unchanged file read again   [$0.01 1x / $0.00 0x]
+  $     0.00       0x  Oversized tool output (over 10k tokens)   [$0.00 0x / $0.00 0x]
+  $     0.00       0x  Screenshots left in the conversation   [$0.00 0x / $0.00 0x]
+
+For reference (not counted as leak)
+  - Sub-agents spent $0.02 (9% of spend). That is the cost of delegating, not a leak.
+  - Small cache shortfalls $0.00 (0 responses, under 20% of the previous context): cache-block granularity, nothing to fix.
+  - Antigravity CLI cache re-processing by time since the previous response: under 5 min $0.00 (0), 5 to 60 min $0.03 (1), over 60 min $0.00 (0). Gemini publishes no cache lifetime, so the cause is not known.
+
+Sessions with the largest leak (in-window activity dates and amounts)
+  - 2026-01-15 Antigravity CLI trail-planner: leak $0.02 / spend $0.22 - 
+
+Session keys are in the --json output. Tags: [automation] = most of the session's leak came from automation runs; [direct+automation N%] = N% of it did.
+The Antigravity CLI logs do not reach back over the previous window, so there is no comparison with it.
+
+Cost leaks: what to fix first
+1. Letting the agent repeat or retry the same command
+   2 times · $0.02 of the $0.22 spent (9.1%) · Measured
+   Do: Add a standing rule that tells the agent to stop and report after two failures in a row.
+   → ~/.gemini/GEMINI.md
+2. Not telling the agent where the key files are
+   1 time · $0.01 of the $0.22 spent (4.5%) · Measured
+   Do: In each request, name the file and the result you want, and keep your rule files short. →
+   GEMINI.md
+More in the report: `agent-leeway report`

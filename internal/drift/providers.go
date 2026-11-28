@@ -133,6 +133,9 @@ func call(ctx context.Context, tier, system, prompt string, timeout time.Duratio
 		text, u, err := callFake(ctx, fake, tier, model, system, prompt, wd, timeout)
 		return text, u, asModelErr(tier, err, proc.Result{})
 	}
+	if prov == "agy" { // its own folder, lock-down and safety record (agy_judge.go)
+		return callAgy(ctx, tier, system, prompt, timeout)
+	}
 	sys, err := os.CreateTemp(wd, "system-*.md")
 	if err != nil {
 		return "", config.Usage{}, err

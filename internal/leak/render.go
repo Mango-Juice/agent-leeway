@@ -159,6 +159,10 @@ func Render(R *Report, top int, P, H, A, PH, PA *Report, now time.Time, loc *tim
 		out = append(out, F(T["info_subagent"], "usd", R.Info.Subagent, "share", R.Info.Subagent/R.TotalUSD))
 	}
 	out = append(out, F(T["info_partial"], "usd", R.Info.PartialMiss, "n", R.Info.PartialCount))
+	if len(R.AgyGaps) == 3 {
+		g := R.AgyGaps
+		out = append(out, F(T["info_agy_gaps"], "a", g[0].USD, "na", g[0].Count, "b", g[1].USD, "nb", g[1].Count, "c", g[2].USD, "nc", g[2].Count))
+	}
 	if R.Info.Uncertain > 0 {
 		out = append(out, F(T["info_uncertain"], "n", R.Info.Uncertain, "usd", R.Info.UncertainUSD))
 	}

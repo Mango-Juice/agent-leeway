@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Mango-Juice/agent-leeway/internal/config"
+	"github.com/Mango-Juice/agent-leeway/internal/drift"
 	"github.com/Mango-Juice/agent-leeway/internal/install"
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
 	"github.com/Mango-Juice/agent-leeway/internal/messages"
@@ -74,6 +75,14 @@ func init() {
 		}
 		fmt.Fprintln(errw, "could not write", p)
 		return 1
+	}})
+	register(command{name: "agy-judge-hook", hidden: true, help: "the deny-all PreToolUse hook of Leeway's agy judge folder (run by agy)", run: func(args []string, out, errw io.Writer) int {
+		if len(args) != 1 {
+			return 2
+		}
+		in, _ := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+		out.Write(drift.AgyHook(args[0], in))
+		return 0
 	}})
 	register(command{name: "debug-dump", hidden: true, help: "write the intermediate tables (parity checks against the Python reference)", run: cmdDump})
 }

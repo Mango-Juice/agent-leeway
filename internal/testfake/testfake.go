@@ -4,6 +4,7 @@
 package testfake
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -27,7 +28,7 @@ func Main(mode string) int {
 		fmt.Fprintln(f, strings.Join(os.Args, "\x00"))
 		f.Close()
 	}
-	if mode == "claude-cli" || mode == "codex-cli" { // the CLIs' own help and version output (preflight)
+	if mode == "claude-cli" || mode == "codex-cli" || mode == "agy-cli" { // the CLIs' own help and version output (preflight)
 		if out, ok := cliInfo(mode, os.Args[1:]); ok {
 			fmt.Print(out)
 			return 0
@@ -98,6 +99,8 @@ func Main(mode string) int {
 		fmt.Println(`{"type":"item.completed","item":{"type":"agent_message","text":` + py.Dumps(py.String(answer)) + `}}`)
 		fmt.Println(`{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":7,"reasoning_output_tokens":3}}`)
 		return 0
+	case "agy-cli": // agy --input-format stream-json --output-format stream-json …: one message on stdin
+		return agyCLI(in)
 	case "refuse": // the judge CLI refuses the model (codex-cli 0.171.0 wording, 2026-11-23)
 		fmt.Fprintln(os.Stderr, "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.")
 		return 1
@@ -187,6 +190,17 @@ func cliInfo(mode string, args []string) (string, bool) {
 	}
 	a := strings.Join(args, " ")
 	switch {
+	case mode == "agy-cli" && strings.Contains(a, "--version"):
+		v := "1.5.19"
+		if p := os.Getenv("LEEWAY_FAKE_AGY_VFILE"); p != "" { // the version after the first --version (an update mid-run)
+			if _, err := os.Stat(p); err == nil {
+				v = "1.5.20"
+			}
+			_ = os.WriteFile(p, []byte("x"), 0o600)
+		}
+		return v + "\n", true
+	case mode == "agy-cli" && strings.Contains(a, "--help"):
+		return keep("  --input-format", "  --output-format", "  --model", "  --agent", "  --disable-slash-commands", "  --settings", "  --print-timeout"), true
 	case strings.Contains(a, "--version"):
 		if mode == "claude-cli" {
 			return "2.1.329 (Claude Code)\n", true
@@ -226,4 +240,104 @@ func cliInfo(mode string, args []string) (string, bool) {
 		return keep(lines...), true
 	}
 	return "", false
+}
+
+// agyCLI answers one stream-json message the way agy 1.5.19 does (event shapes from docs/35 and the headless docs),
+// and saves the run like agy: brain/<id>/…/transcript_full.jsonl and conversations/<id>.db (which names the
+// workspace folder) under $HOME/.gemini/antigravity-cli. LEEWAY_FAKE_AGY: tool-done, tool-blocked, credit,
+// always-proceed, strict, no-save, tool-done-sleep (a tool runs, then the run hangs until it is killed), no-init
+// (fails before any conversation).
+// LEEWAY_FAKE_AGY_MODEL: the model the run answers with (default: the --model asked for).
+func agyCLI(in string) int {
+	var msg struct {
+		Event   string `json:"event"`
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(in)), &msg); err != nil || msg.Event != "user" {
+		fmt.Fprintln(os.Stderr, "invalid stream-json input")
+		return 1
+	}
+	conv := "7a9e0000-0000-4000-8000-00000000f001"
+	if c := os.Getenv("LEEWAY_FAKE_AGY_CONV"); c != "" {
+		conv = c
+	}
+	behave := os.Getenv("LEEWAY_FAKE_AGY")
+	if behave == "no-init" { // fails before it starts a conversation (a login problem)
+		fmt.Fprintln(os.Stderr, "Please sign in to Antigravity first.")
+		return 1
+	}
+	cwd, _ := os.Getwd()
+	// the permission mode as agy picks it: --settings toolPermission over the user's settings.json over
+	// request-review; always-proceed forces it (an agy that ignored the override), strict reports another mode
+	perm := "request-review"
+	home0, _ := os.UserHomeDir()
+	if b, err := os.ReadFile(filepath.Join(home0, ".gemini", "antigravity-cli", "settings.json")); err == nil {
+		var v struct {
+			P string `json:"toolPermission"`
+		}
+		if json.Unmarshal(b, &v) == nil && v.P != "" {
+			perm = v.P
+		}
+	}
+	for i, a := range os.Args {
+		if a == "--settings" && i+1 < len(os.Args) {
+			var v struct {
+				P string `json:"toolPermission"`
+			}
+			if json.Unmarshal([]byte(os.Args[i+1]), &v) == nil && v.P != "" {
+				perm = v.P
+			}
+		}
+	}
+	switch behave {
+	case "always-proceed", "strict":
+		perm = behave
+	}
+	model, answered := "", "gemini-4-neon-high"
+	for i, a := range os.Args {
+		if a == "--model" && i+1 < len(os.Args) {
+			answered = os.Args[i+1]
+		}
+	}
+	if m := os.Getenv("LEEWAY_FAKE_AGY_MODEL"); m != "" {
+		answered = m
+	}
+	model = `,"model":` + py.Dumps(py.String(answered))
+	fmt.Println(`{"event":"init","conversation_id":"` + conv + `","init":{"cwd":` + py.Dumps(py.String(cwd)) + `,"tools":["manage_task"],"permission_mode":"` + perm + `","agent":"leeway-judge"` + model + `}}`)
+	switch behave {
+	case "tool-done-sleep":
+		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"DONE","step_type":"tool","tool_name":"read_file"}}`)
+		os.Stdout.Sync()
+		time.Sleep(time.Minute)
+	case "tool-done":
+		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"read_file"}}`)
+		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"DONE","step_type":"tool","tool_name":"read_file"}}`)
+	case "tool-blocked":
+		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"error":{"type":"denied","message":"blocked by hook"}}}}`)
+	case "credit":
+		fmt.Fprintln(os.Stderr, "You are out of quota; AI credits are off.")
+	}
+	answer := "PROMPT=" + msg.Message.Content
+	if a := os.Getenv("LEEWAY_FAKE_TEXT"); a != "" {
+		answer = a
+	}
+	if behave != "no-save" {
+		home, _ := os.UserHomeDir()
+		base := filepath.Join(home, ".gemini", "antigravity-cli")
+		d := filepath.Join(base, "brain", conv, ".system_generated", "logs")
+		_ = os.MkdirAll(d, 0o700)
+		u, _ := json.Marshal(map[string]any{"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-11-26T00:00:00Z",
+			"content": "<USER_REQUEST>\n" + msg.Message.Content + "\n</USER_REQUEST>"})
+		r, _ := json.Marshal(map[string]any{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-26T00:00:30Z",
+			"model": answered, "input_tokens": 900, "cache_read_tokens": 100, "output_tokens": 50, "content": "ok"})
+		_ = os.WriteFile(filepath.Join(d, "transcript_full.jsonl"), append(append(u, '\n'), append(r, '\n')...), 0o600)
+		_ = os.MkdirAll(filepath.Join(base, "conversations"), 0o700)
+		_ = os.WriteFile(filepath.Join(base, "conversations", conv+".db"), []byte("SQLite format 3\x00 … file://"+filepath.ToSlash(cwd)+" …"), 0o600)
+	}
+	fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":2,"state":"DONE","step_type":"agent_response"}}`)
+	fmt.Println(`{"event":"result","result":{"conversation_id":"` + conv + `","status":"SUCCESS","response":` + py.Dumps(py.String(answer)) +
+		`,"duration_seconds":3,"num_turns":1,"usage":{"input_tokens":900,"output_tokens":50,"thinking_tokens":40,"cache_read_tokens":100,"total_tokens":1050}}}`)
+	return 0
 }

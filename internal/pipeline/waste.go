@@ -20,7 +20,11 @@ type WasteRow struct {
 	CallWaste, CFail, CRepeat, CReread float64
 	NFail, NRepeat, NReread, NOversize int
 	NExpiry, NMidmiss                  int
-	Oversize                           float64
+	// Gap is, for an Antigravity CLI response with a cache miss, how long after the previous response it came:
+	// "short" (under 5 minutes), "mid" (5 to 60) or "long" (over 60). Gemini publishes no cache lifetime, so a
+	// miss is shown by gap, never called an expiry.
+	Gap      string
+	Oversize float64
 	// Image is the cost of images first read by this response staying in the context: re-read by every later
 	// response of the thread until compaction (at most 200), at the cache-read price. The first read is not counted.
 	Image  float64
@@ -32,6 +36,24 @@ type WasteRow struct {
 	prevIn float64
 	prevTS int64
 	step   *StepRow
+}
+
+// GeminiReprocessTokens: "For smaller additions, Gemini re-processes the last 2,050 tokens of the previous
+// request at the standard input rate" (aistudio.google.com/docs/caching, read 2026-11-26).
+const GeminiReprocessTokens = 2050
+
+// gapBucket is the time since the previous response, in three bands ("" when either time is unknown).
+func gapBucket(ts, prev int64) string {
+	if ts == NaT || prev == NaT {
+		return ""
+	}
+	switch d := ts - prev; {
+	case d < int64(5*60*1e9):
+		return "short"
+	case d <= int64(60*60*1e9):
+		return "mid"
+	}
+	return "long"
 }
 
 type tsKey struct {
@@ -114,6 +136,9 @@ func (t *Tables) BuildWaste() {
 		if !math.IsNaN(r.prevIn) && !s.AfterCompaction {
 			miss = math.Max(math.Min(r.prevIn, float64(s.InputTotal))-float64(s.Cached), 0)
 		}
+		if s.Tool == "agy" && miss <= GeminiReprocessTokens {
+			miss = 0 // Gemini re-processes the last 2,050 tokens when a turn adds less: not a miss of the cache
+		}
 		paidTok := s.Uncached + s.CacheWrite
 		paidPrice := s.PIn
 		if paidTok > 0 {
@@ -126,6 +151,9 @@ func (t *Tables) BuildWaste() {
 		}
 		if ok && s.TS != NaT && r.prevTS != NaT && s.TS-r.prevTS > int64(ttl) {
 			r.MissExpiry = r.MissCost
+		}
+		if s.Tool == "agy" && r.MissCost > 0 {
+			r.Gap = gapBucket(s.TS, r.prevTS)
 		}
 		rows[i] = r
 		index[tsKey{s.ThreadID, s.Seq}] = i

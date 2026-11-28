@@ -79,6 +79,20 @@ func Checked(tierOrModel string) bool {
 	return false
 }
 
+// AgyValidated says whether a judge tier passed the validation for Antigravity CLI sessions: agy itself with Gemini
+// 4 Neon Medium (the default), or a checked Claude Opus version (agy=claude). Codex models were not validated for
+// them.
+func AgyValidated(tier string) bool {
+	tool, m := splitTier(tier)
+	switch tool {
+	case "agy":
+		return m == "gemini-4-neon-medium"
+	case "claude":
+		return Checked(tier)
+	}
+	return false
+}
+
 // splitTier -> tool, exact model id ("claude:opus" is the checked Opus version the price table names).
 func splitTier(s string) (string, string) {
 	tool, m, ok := strings.Cut(s, ":")
@@ -220,6 +234,15 @@ func ModelName(tierOrModel string) string {
 		return "Claude " + strings.ToUpper(m[:1]) + m[1:]
 	case "default":
 		_, _, _ = strings.Cut(tierOrModel, ":")
+	}
+	if rest, ok := strings.CutPrefix(m, "gemini-"); ok { // gemini-4-neon-medium -> Gemini 4 Neon Medium
+		out := "Gemini"
+		for _, w := range strings.Split(rest, "-") {
+			if w != "" {
+				out += " " + strings.ToUpper(w[:1]) + w[1:]
+			}
+		}
+		return out
 	}
 	if strings.HasPrefix(m, "gpt-") { // gpt-6.2-astra -> GPT-6.2 Astra
 		parts := strings.Split(m, "-")

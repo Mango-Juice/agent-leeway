@@ -1,0 +1,441 @@
+package logs
+
+import (
+	"bytes"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/Mango-Juice/agent-leeway/internal/py"
+)
+
+// Antigravity CLI (agy), experimental. One conversation per folder:
+// <brain>/<conversation id>/.system_generated/logs/transcript_full.jsonl, one JSON object per step. The format is
+// not documented; it is read by which fields are present, and a step of an unknown type is counted and skipped.
+//
+//   - USER_INPUT (source USER_EXPLICIT): the user's message; the request is inside <USER_REQUEST>…</USER_REQUEST>.
+//   - PLANNER_RESPONSE (source MODEL): a model response. With token fields it is one priced response: input_tokens
+//     is the uncached prompt, cache_read_tokens the cached prompt, output_tokens the output (thinking included).
+//     tool_calls lists the calls it made, each {name, args}; there is no call id.
+//   - GENERIC: one tool result, in the order of the calls (the n-th result answers the n-th pending call). A
+//     command's result ends with "Command exited with code N.".
+//   - CHECKPOINT: a compaction; it carries the tokens of the summarizing call.
+//   - SYSTEM_MESSAGE, ERROR_MESSAGE: kept out of the turns.
+//
+// A sub-agent (invoke_subagent) runs as a conversation of its own; the parent learns its id only from the call's
+// result text. LinkAgy, run after loading, marks those conversations as the parent's sub-agents.
+
+// agyTypes are the step types this version knows.
+var agyTypes = map[string]bool{"USER_INPUT": true, "PLANNER_RESPONSE": true, "GENERIC": true, "CHECKPOINT": true,
+	"SYSTEM_MESSAGE": true, "ERROR_MESSAGE": true}
+
+var (
+	agyExitRE    = py.Re(`Command exited with code (-?\d+)`)
+	agyRequestRE = regexp.MustCompile(`(?s)<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>`)
+	agySettingRE = regexp.MustCompile(`(?s)<USER_SETTINGS_CHANGE>\s*(.*?)\s*</USER_SETTINGS_CHANGE>`)
+	agySkillRE   = regexp.MustCompile(`(?s)<SKILL>.*?(?:invoked the \(([^()\n]{1,200})\) skill|use the "([^"\n]{1,200})" skill).*?</SKILL>`)
+	agySlashRE   = regexp.MustCompile(`^/[\p{L}\p{N}._:+@-]+(?:\s|$)`)
+	agyUUIDRE    = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+)
+
+// AgyConversation is the conversation id of a transcript path (the folder under brain/).
+func AgyConversation(path string) string {
+	p := filepath.ToSlash(path)
+	if i := strings.Index(p, "/.system_generated/"); i >= 0 {
+		return filepath.Base(p[:i])
+	}
+	return strings.TrimSuffix(filepath.Base(p), ".jsonl")
+}
+
+// ParseAgy reads one Antigravity CLI transcript (the judge folder of AgyJudge tells Leeway's own runs).
+func ParseAgy(path string) (*File, error) { return ParseAgyWith(path, AgyJudge.Dir) }
+
+// ParseAgyWith is ParseAgy with the judge folder given (no shared state: judge calls running at the same time check
+// their own runs with it).
+func ParseAgyWith(path, judgeDir string) (*File, error) {
+	b := &builder{tool: "agy", path: path}
+	var st Stats
+	var lines []py.Value
+	err := ReadLines(path, &st, func(v py.Value) {
+		if v.K != py.Obj {
+			st.NotObject++
+			return
+		}
+		lines = append(lines, v)
+	})
+	if err != nil {
+		return nil, err
+	}
+	conv := AgyConversation(path)
+	b.meta.threadID, b.meta.sessionID = py.String(conv), py.String(conv)
+	b.meta.source = py.String("user")
+	b.meta.originator = py.String("agy")
+	var pending []int // calls waiting for their result, in order
+	compaction := false
+	var children []string
+	firstInput, judgeMarker, nInputs := true, false, 0
+	for _, o := range lines {
+		typ := o.Get("type")
+		if typ.K != py.Str {
+			st.unknown("agy:(no type)")
+			continue
+		}
+		if !agyTypes[typ.S] {
+			st.unknown("agy:" + typ.S)
+			continue
+		}
+		ts := o.Get("created_at")
+		b.ts(ts)
+		switch typ.S {
+		case "USER_INPUT":
+			content := py.PyStr(o.Get("content").Or(py.String("")))
+			nInputs++
+			if firstInput {
+				firstInput = false
+				judgeMarker = agyIsJudgeRequest(content)
+			}
+			text, kind := AgyTurn(content)
+			if text == "" {
+				continue
+			}
+			b.meta.typedPrompts++
+			b.turns = append(b.turns, Turn{TS: tsOf(ts), Kind: kind, Text: text})
+		case "PLANNER_RESPONSE", "CHECKPOINT":
+			if typ.S == "CHECKPOINT" {
+				b.meta.nCompactions++
+			}
+			if o.Has("input_tokens") || o.Has("output_tokens") || o.Has("cache_read_tokens") {
+				// the compaction call itself re-reads the context to summarize it: not a cache miss either
+				b.addStep(ts, orZero(o.Get("input_tokens")), orZero(o.Get("cache_read_tokens")), 0, orZero(o.Get("output_tokens")), 0, compaction || typ.S == "CHECKPOINT")
+				compaction = false
+				st := &b.steps[len(b.steps)-1]
+				st.Model = FromValue(o.Get("model"))
+				if st.Model.Truthy() {
+					b.meta.model = b.meta.model.Or(o.Get("model"))
+				}
+			}
+			if typ.S == "CHECKPOINT" {
+				compaction = true // the next response starts from the summary
+				continue
+			}
+			calls := o.Get("tool_calls")
+			if calls.K != py.Arr {
+				if py.PyStr(o.Get("content").Or(py.String(""))) != "" {
+					b.meta.hasFinalMsg = true
+				}
+				continue
+			}
+			step := b.lastStep()
+			if !(o.Has("input_tokens") || o.Has("output_tokens")) {
+				step = -1 // the response that issued the calls was not priced: the next priced response takes them
+			}
+			for _, c := range calls.A {
+				if c.K != py.Obj {
+					continue
+				}
+				ci := b.addCall(agyCall(c, tsOf(ts)), step)
+				pending = append(pending, ci)
+			}
+		case "GENERIC":
+			if len(pending) == 0 {
+				continue
+			}
+			ci := pending[0]
+			pending = pending[1:]
+			text := py.PyStr(o.Get("content").Or(py.String("")))
+			c := &b.calls[ci]
+			c.OutChars = py.Len(text)
+			switch {
+			case o.Has("error") && o.Get("error").Truthy():
+				c.Failed = TriTrue
+			case c.Name.S == "run_command":
+				if m := agyExitRE.FindStringSubmatch(text); m != nil {
+					c.Failed = TriOf(m[1] != "0")
+				}
+			default:
+				c.Failed = TriFalse
+			}
+			if c.Kind == "commit" {
+				b.addCommits(text, ts, b.calls[ci].Cwd)
+			}
+			if c.Name.S == "invoke_subagent" {
+				for _, id := range agyUUIDRE.FindAllString(text, -1) {
+					if id != conv && !containsStr(children, id) {
+						children = append(children, id)
+					}
+				}
+			}
+		case "ERROR_MESSAGE":
+			b.meta.nAborted++
+		}
+	}
+	f := b.finish()
+	f.Thread.ThreadID = conv
+	f.JudgeMarker = judgeMarker
+	if nInputs == 1 { // a judge run sends one message: other conversations' databases (up to tens of MB) are not read
+		f.JudgeFolder = agyJudgeFolder(path, conv, judgeDir)
+	}
+	if !f.Thread.Cwd.OK { // the transcript does not record the workspace: the folder most commands ran in
+		f.Thread.Cwd = agyCwd(f.Calls)
+	}
+	f.Stats = st
+	f.Children = children
+	return f, nil
+}
+
+// AgyJudge identifies Leeway's own judge runs among Antigravity CLI conversations: agy saves every run and has no
+// switch to turn that off. Three independent signs, any one enough to leave a conversation out of every report:
+//   - IDs: the conversation ids Leeway recorded from its judge runs (set by the caller before reading);
+//   - the judge message's first line (AgyJudgeMarker) at the start of the conversation's first request;
+//   - Dir: Leeway's judge folder, the run's workspace, whose file URI agy stores in the conversation's database
+//     (<agy folder>/conversations/<id>.db, next to brain/).
+var AgyJudge struct {
+	Dir string
+	IDs map[string]bool
+}
+
+// AgyJudgeMarker starts every judge message Leeway sends (the judge task's first sentence).
+const AgyJudgeMarker = "You diagnose an AI coding/writing agent session."
+
+func agyIsJudgeRequest(content string) bool {
+	req := content
+	if m := agyRequestRE.FindStringSubmatch(content); m != nil {
+		req = m[1]
+	}
+	return strings.HasPrefix(strings.TrimSpace(req), AgyJudgeMarker)
+}
+
+// agyJudgeFolder says the conversation's database names Leeway's judge folder as its workspace.
+// The database's write-ahead log (-wal) is read too: just after a run the workspace may be only there.
+func agyJudgeFolder(transcript, conv, judgeDir string) bool {
+	if judgeDir == "" {
+		return false
+	}
+	p := filepath.ToSlash(transcript)
+	i := strings.Index(p, "/brain/")
+	if i < 0 {
+		return false
+	}
+	db := filepath.FromSlash(p[:i] + "/conversations/" + conv + ".db")
+	b, err := os.ReadFile(db)
+	if err != nil {
+		return false
+	}
+	if w, err := os.ReadFile(db + "-wal"); err == nil {
+		b = append(b, w...)
+	}
+	dirs := []string{judgeDir}
+	if r, err := filepath.EvalSymlinks(judgeDir); err == nil && r != judgeDir {
+		dirs = append(dirs, r) // agy may store the resolved path (/var -> /private/var on macOS)
+	}
+	for _, d := range dirs {
+		d = filepath.ToSlash(d)
+		if !strings.HasPrefix(d, "/") {
+			d = "/" + d // file:///C:/…
+		}
+		if bytes.Contains(b, []byte("file://"+d)) {
+			return true
+		}
+	}
+	return false
+}
+
+// DropAgyJudge leaves out Leeway's own judge runs (any sign of AgyJudge); it returns the files kept and how many
+// were left out.
+func DropAgyJudge(files []*File) ([]*File, int) {
+	var out []*File
+	n := 0
+	for _, f := range files {
+		if f.Thread.Tool == "agy" && (f.JudgeMarker || f.JudgeFolder || AgyJudge.IDs[f.Thread.ThreadID]) {
+			n++
+			continue
+		}
+		out = append(out, f)
+	}
+	return out, n
+}
+
+// AgyTurn is a user message as the turn keeps it: short marker lines for what the user did besides typing (a
+// setting change such as a switch to planning mode, a skill invoked), then the request. The judge excerpt moves the
+// markers under the request (drift.agyMarks), after clipping the request alone, so they are never cut off and never
+// share a line with the excerpt's header tag. kind is "slash" when the request starts with a slash command.
+// Everything else in the message (the local time, the mentioned items' boilerplate) is left out.
+func AgyTurn(content string) (text, kind string) {
+	req := ""
+	if m := agyRequestRE.FindStringSubmatch(content); m != nil {
+		req = m[1]
+	} else if !strings.Contains(content, "<USER_") {
+		req = strings.TrimSpace(content) // no request tag: the whole message, as before
+	}
+	var marks []string
+	for _, m := range agySettingRE.FindAllStringSubmatch(content, -1) {
+		first, _, _ := strings.Cut(strings.TrimSpace(m[1]), "\n")
+		if i := strings.Index(first, ". "); i >= 0 { // "… from A to B. No need to comment …": the change only
+			first = first[:i+1]
+		}
+		if first != "" {
+			marks = append(marks, "[setting change] "+first)
+		}
+	}
+	for _, m := range agySkillRE.FindAllStringSubmatch(content, -1) {
+		marks = append(marks, "[skill] "+m[1]+m[2])
+	}
+	kind = "human"
+	if agySlashRE.MatchString(req) {
+		kind = "slash"
+	}
+	if strings.TrimSpace(req) == "" { // a message without a request is no turn (not seen in agy 1.5.17 logs)
+		return "", kind
+	}
+	return strings.Join(append(marks, req), "\n"), kind
+}
+
+// agyCwd stands for the workspace the transcript does not record: the working folder most of a conversation's
+// commands ran in (the first on a tie), else the deepest folder holding every file it edited, else every file it
+// read (Antigravity's own folders and temporary ones left out; none at the filesystem root or at home).
+func agyCwd(calls []Call) NS {
+	n := map[string]int{}
+	best := ""
+	var edited, read []string
+	for _, c := range calls {
+		if c.HasCwd && c.Cwd.OK && c.Cwd.S != "" {
+			n[c.Cwd.S]++
+			if best == "" || n[c.Cwd.S] > n[best] {
+				best = c.Cwd.S
+			}
+		}
+		if !c.Path.OK || !strings.HasPrefix(c.Path.S, "/") && !(len(c.Path.S) > 2 && c.Path.S[1] == ':') {
+			continue
+		}
+		d := path.Dir(filepath.ToSlash(c.Path.S))
+		if strings.Contains(d, "/.gemini/") || strings.HasPrefix(d, "/tmp") || strings.HasPrefix(d, "/private/") || strings.HasPrefix(d, "/var/folders/") {
+			continue
+		}
+		switch c.Kind {
+		case "edit":
+			edited = append(edited, d)
+		case "read":
+			read = append(read, d)
+		}
+	}
+	if best != "" {
+		return Some(best)
+	}
+	for _, ds := range [][]string{edited, read} {
+		if c := commonDir(ds); c != "" {
+			return Some(c)
+		}
+	}
+	return NS{}
+}
+
+// commonDir is the deepest folder holding every given folder ("" when that is the root or the home folder).
+func commonDir(ds []string) string {
+	if len(ds) == 0 {
+		return ""
+	}
+	c := ds[0]
+	for _, d := range ds[1:] {
+		for c != "/" && c != "." && d != c && !strings.HasPrefix(d, c+"/") {
+			c = path.Dir(c)
+		}
+	}
+	home, _ := os.UserHomeDir()
+	if c == "/" || c == "." || strings.Count(c, "/") < 2 || (home != "" && c == strings.TrimRight(filepath.ToSlash(home), "/")) {
+		return ""
+	}
+	return c
+}
+
+// agyCall reads one tool call: its kind and target follow the Claude Code reader's (read, edit, exec, search,
+// agent, tool).
+func agyCall(c py.Value, ts int64) Call {
+	nameV := c.Get("name")
+	name := py.PyStr(nameV)
+	a := c.Get("args")
+	inp := py.Dumps(a.Or(py.Value{K: py.Obj, O: &py.Object{}}))
+	call := Call{TS: ts, Name: FromValue(nameV), Kind: "tool", Target: FromValue(nameV), InChars: py.Len(inp)}
+	str := func(k string) string { return py.PyStr(a.Get(k).Or(py.String(""))) }
+	switch name {
+	case "read_file", "view_file":
+		p := str("Path")
+		if p == "" {
+			p = str("AbsolutePath")
+		}
+		call.Kind, call.Path = "read", Some(p)
+		call.Target = Some("read:" + p + ":" + py.PyStr(a.Get("StartLine")) + ":" + py.PyStr(a.Get("EndLine")))
+	case "edit_file", "write_file":
+		p := str("Path")
+		call.Kind, call.Path, call.Target = "edit", Some(p), Some("edit:"+p)
+	case "run_command":
+		cmd := str("CommandLine")
+		call.Kind, call.Target = "exec", Some("cmd:"+H(cmd))
+		if strings.Contains(cmd, "git commit") {
+			call.Kind = "commit"
+		}
+		if cwd := str("Cwd"); cwd != "" {
+			call.Cwd, call.HasCwd = Some(cwd), true
+		}
+	case "search_web":
+		call.Kind, call.Target = "search", Some("search:"+H(py.DumpsOpt(a, py.DumpOpts{EnsureASCII: true, SortKeys: true})))
+	case "invoke_subagent", "send_message":
+		call.Kind = "agent"
+	}
+	return call
+}
+
+func containsStr(xs []string, s string) bool {
+	for _, x := range xs {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// LinkAgy marks the conversations a parent started with invoke_subagent as its sub-agents: they join the parent's
+// session, their first message (the parent's prompt) is not a person's, and they are not sessions of their own.
+func LinkAgy(files []*File) {
+	byID := map[string]*File{}
+	for _, f := range files {
+		if f.Thread.Tool == "agy" {
+			byID[f.Thread.ThreadID] = f
+		}
+	}
+	root := func(f *File) *File { // follow parents up, at most a few levels
+		for i := 0; i < 8 && f.Thread.ParentID.OK; i++ {
+			p := byID[f.Thread.ParentID.S]
+			if p == nil {
+				break
+			}
+			f = p
+		}
+		return f
+	}
+	for _, f := range files {
+		if f.Thread.Tool != "agy" {
+			continue
+		}
+		for _, id := range f.Children {
+			if c := byID[id]; c != nil && c != f {
+				c.Thread.ParentID = Some(f.Thread.ThreadID)
+			}
+		}
+	}
+	for _, f := range files {
+		if f.Thread.Tool != "agy" || !f.Thread.ParentID.OK {
+			continue
+		}
+		f.Thread.Source = Some("subagent")
+		f.Thread.SessionID = Some(root(f).Thread.ThreadID)
+		f.Thread.TypedPrompts = 0
+		f.Thread.NHumanTurns = 0
+		for i := range f.Turns {
+			if f.Turns[i].Kind == "human" {
+				f.Turns[i].Kind = "subagent_prompt"
+			}
+		}
+	}
+}

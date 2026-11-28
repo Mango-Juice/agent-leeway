@@ -33,7 +33,7 @@ func Themes(groups []py.Value, recs []*Record) []*Theme {
 	}
 	latest := drift.LatestGroups(groups)
 	var out []*Theme
-	for _, tool := range []string{"claude", "codex"} {
+	for _, tool := range []string{"claude", "codex", "agy"} {
 		g, ok := latest[tool]
 		if !ok {
 			continue

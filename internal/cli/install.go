@@ -13,7 +13,7 @@ import (
 )
 
 func init() {
-	register(command{name: "install-skills", help: "add the agent-leeway skill to Claude Code and/or Codex (--claude, --codex)", run: cmdInstallSkills})
+	register(command{name: "install-skills", help: "add the agent-leeway skill to Claude Code and/or Codex (--claude, --codex; the Codex copy in ~/.agents/skills also serves Antigravity CLI)", run: cmdInstallSkills})
 	register(command{name: "uninstall-skills", help: "remove the agent-leeway skill (only files it wrote)", run: cmdUninstallSkills})
 	register(command{name: "self-update", help: "--check: say whether a newer release exists (downloads nothing)", run: cmdSelfUpdate})
 }
