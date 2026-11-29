@@ -1,15 +1,32 @@
 package logs
 
+// The tests that measure time (linear, TestLinearCheck and the tests that call linear) run only with
+// LEEWAY_PERF_TESTS=1: run them that way to look for a performance regression. A shared CI runner cannot be trusted
+// with time ratios (a linear piece of work once measured 9.6 times slower at four times the size), so the default
+// run leaves them out; what those tests check besides time runs every time.
+
 import (
+	"os"
 	"testing"
 	"time"
 )
 
+// perfTests says whether the tests that measure time are asked for (LEEWAY_PERF_TESTS=1).
+func perfTests() bool { return os.Getenv("LEEWAY_PERF_TESTS") == "1" }
+
+// perfOnly skips a test that measures time unless LEEWAY_PERF_TESTS=1.
+func perfOnly(t *testing.T) {
+	t.Helper()
+	if !perfTests() {
+		t.Skip("measures time; set LEEWAY_PERF_TESTS=1 to run it (time ratios are not reliable on shared runners)")
+	}
+}
+
 // linear fails when f(4n) costs eight times f(n) or more: linear work grows four times, quadratic work sixteen
 // times, so the limit is a factor of two away from both.
 //
-// The decision does not depend on how fast the runner is. It compares two costs measured on the same machine, one
-// right after the other, as a ratio, with no allowance in milliseconds. Each cost is measured the way
+// It compares two costs measured on the same machine, one right after the other, as a ratio, with no allowance in
+// milliseconds; that holds on a quiet machine, not on a shared runner, hence LEEWAY_PERF_TESTS. Each cost is measured the way
 // testing.Benchmark measures: the call is repeated until the repetitions take at least linearRun, and the time per
 // call is kept. A fast runner repeats more, a slow runner or a race build fewer (a call that already takes longer runs
 // once), so no measurement is too short for the clock. The sizes take turns, three rounds, and the lowest time per
@@ -64,6 +81,7 @@ var sink int
 // The check passes linear work and fails quadratic work, at sizes small enough to be quick on any runner: the
 // measurement repeats them as often as it needs to.
 func TestLinearCheck(t *testing.T) {
+	perfOnly(t)
 	if a, b, ok := linearCosts(300, func(n int) {
 		for i := 0; i < n; i++ {
 			for j := 0; j < n; j++ {

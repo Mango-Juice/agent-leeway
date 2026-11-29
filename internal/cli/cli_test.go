@@ -330,7 +330,7 @@ func TestRubricCopyDoesNotOverwrite(t *testing.T) {
 }
 
 // A backup name that cannot be looked up (a file name near the 255-byte limit: the backup name is longer) does not
-// keep the command looking for another name: it ends in time on every system. Where the rename fails (macOS and
+// keep the command looking for another name: it ends, on every system. Where the rename fails (macOS and
 // Linux say "file name too long", Windows another error) it says so, exits 1 and leaves the file as it was; where
 // the system takes the name, the backup holds the file. A name taken a thousand times over is an error too, and no
 // backup is replaced.
@@ -340,35 +340,27 @@ func TestRubricBackupNameEnds(t *testing.T) {
 	if err := os.WriteFile(p, []byte("my edits"), 0o644); err != nil {
 		t.Skip("this file system does not take a 243-byte name:", err)
 	}
-	type res struct {
-		errs string
-		rc   int
-	}
-	done := make(chan res, 1)
-	go func() { _, errs, rc := run(t, "rubric", "--copy-to", p, "--force"); done <- res{errs, rc} }()
-	select {
-	case r := <-done:
-		switch r.rc {
-		case 1: // the rename failed: its error, and the file untouched
-			if !strings.Contains(r.errs, "rename") {
-				t.Errorf("rc 1 without the rename's error: %s", r.errs)
-			}
-			if b, _ := os.ReadFile(p); string(b) != "my edits" {
-				t.Errorf("the file was changed: %q", b)
-			}
-		case 0: // the system took the long name: the edits are in the backup
-			baks, _ := filepath.Glob(p + ".bak-*")
-			if len(baks) != 1 {
-				t.Fatalf("backups: %v", baks)
-			}
-			if b, _ := os.ReadFile(baks[0]); string(b) != "my edits" {
-				t.Errorf("the backup does not hold the edits: %q", b)
-			}
-		default:
-			t.Errorf("rc %d: %s", r.rc, r.errs)
+	// run directly: a search for a free name that never ended would hang here until go test's own -timeout ends
+	// the test binary; this test judges nothing by the clock
+	_, errs, rc := run(t, "rubric", "--copy-to", p, "--force")
+	switch rc {
+	case 1: // the rename failed: its error, and the file untouched
+		if !strings.Contains(errs, "rename") {
+			t.Errorf("rc 1 without the rename's error: %s", errs)
 		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("rubric --copy-to --force did not end")
+		if b, _ := os.ReadFile(p); string(b) != "my edits" {
+			t.Errorf("the file was changed: %q", b)
+		}
+	case 0: // the system took the long name: the edits are in the backup
+		baks, _ := filepath.Glob(p + ".bak-*")
+		if len(baks) != 1 {
+			t.Fatalf("backups: %v", baks)
+		}
+		if b, _ := os.ReadFile(baks[0]); string(b) != "my edits" {
+			t.Errorf("the backup does not hold the edits: %q", b)
+		}
+	default:
+		t.Errorf("rc %d: %s", rc, errs)
 	}
 	q := filepath.Join(t.TempDir(), "my.md")
 	now := time.Date(2026, 11, 30, 1, 2, 3, 0, time.Local)

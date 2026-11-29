@@ -393,7 +393,9 @@ func TestAgyNamesFolderLarge(t *testing.T) {
 				t.Errorf("%s: names the judge folder", name)
 			}
 		}
-		linear(t, name, 1, func(n int) { agyNamesFolder(in[n], dirs, false); agyURIAt(in[n], []byte("file:///tmp/x/judge-agy")) })
+		if perfTests() { // the reading time (LEEWAY_PERF_TESTS=1); the answers above are checked in every run
+			linear(t, name, 1, func(n int) { agyNamesFolder(in[n], dirs, false); agyURIAt(in[n], []byte("file:///tmp/x/judge-agy")) })
+		}
 	}
 	// the judge folder at the end of such a run is still found
 	b := append(bytes.Repeat([]byte("file:///w/a,"), 200000), []byte("file:///tmp/x/judge-agy/.agents")...)
