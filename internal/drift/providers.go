@@ -243,7 +243,8 @@ func CodexArgs(model, effort, systemFile, dir string) []string {
 // they are cleared for judge calls.
 var verboseEnv = []string{"RUST_LOG", "RUST_BACKTRACE", "RUST_LIB_BACKTRACE", "ANTHROPIC_LOG", "DEBUG", "CLAUDE_CODE_DEBUG_LOGS_DIR"}
 
-// judgeEnv is the environment of a judge call: the user's, without verbose-logging variables.
+// judgeEnv is the environment of a judge call: the user's, without verbose-logging variables and without the
+// variables that name the conversation running Leeway (CallerVars): a judge run is a conversation of its own.
 func judgeEnv() []string {
 	var out []string
 	for _, kv := range os.Environ() {
@@ -251,6 +252,9 @@ func judgeEnv() []string {
 		drop := false
 		for _, v := range verboseEnv {
 			drop = drop || strings.EqualFold(k, v)
+		}
+		for _, v := range CallerVars {
+			drop = drop || strings.EqualFold(k, v.Var)
 		}
 		if !drop {
 			out = append(out, kv)

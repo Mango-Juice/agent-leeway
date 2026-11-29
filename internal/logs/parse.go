@@ -221,3 +221,11 @@ func pyIn(x string, container py.Value) bool {
 	}
 	return false
 }
+
+// CodexThreadIDOf is the thread id in a rollout file name, whichever system the path comes from (either separator).
+func CodexThreadIDOf(path string) string {
+	if i := strings.LastIndexAny(path, `/\`); i >= 0 {
+		path = path[i+1:]
+	}
+	return codexThreadID(path)
+}

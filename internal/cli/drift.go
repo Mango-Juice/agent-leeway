@@ -148,12 +148,39 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 			return 2
 		}
 		drift.AgyCache = o.cacheDir()
-		if err := drift.AgyUnlock(); err != nil {
-			say(errw, err.Error())
+		res, err := drift.AgyUnlock()
+		if err != nil {
+			say(errw, fmtT(T["agy_log_unreadable"], "msg", err.Error()))
+			return 1
+		}
+		if len(res.Released) == 0 {
+			say(errw, T["agy_unlock_none"])
+			return 0
+		}
+		say(errw, fmtT(T["agy_unlock_list"], "n", len(res.Released)))
+		for _, f := range res.Released {
+			say(errw, fmtT(T["agy_unlock_item"], "id", f.ID, "at", f.At, "kind", T["agy_refusal_"+f.Kind], "v", f.Version))
+		}
+		if len(res.Failed) > 0 {
+			for p, e := range res.Failed {
+				say(errw, fmtT(T["agy_unlock_unwritten"], "path", p, "msg", e.Error()))
+			}
+			if len(res.Written) == 0 {
+				return 1
+			}
+			k := "agy_unlock_partial"
+			if res.DefaultWritten {
+				k = "agy_unlock_in_default"
+			}
+			say(errw, fmtT(T[k], "paths", strings.Join(res.Written, ", ")))
 			return 1
 		}
 		say(errw, T["agy_unlocked"])
 		return 0
+	}
+	if o.timeout <= 0 {
+		say(errw, T["timeout_positive"])
+		return 2
 	}
 	now := config.Now()
 	since, err := parseSince(o.since, now)
@@ -237,14 +264,26 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	agyBlocked := ""
 	if judgeProvider(tiers["agy"]) == "agy" && os.Getenv("LEEWAY_JUDGE_CMD") == "" {
 		drift.AgyCache = cache
-		if v, err := drift.Preflight("agy"); err == nil {
-			agyBlocked = drift.AgyBlocked(v)
+		v, _ := drift.Preflight("agy") // "" when agy cannot run: a refusal of any version is said
+		// a real run records the closing of judge runs a killed Leeway left (a dry run only reads); the answer below is
+		// the same either way
+		if !o.dryRun {
+			if err := drift.CloseCutAgyRuns(time.Now()); err != nil {
+				say(errw, T["agy_cut_unrecorded"]+" "+err.Error())
+				return 1
+			}
+		}
+		if agyBlocked = drift.AgyBlocked(v); agyBlocked == "" {
+			agyBlocked = drift.AgyStillGoing(time.Now())
 		}
 	}
 	// --max-sessions counts sessions not judged yet (most recent first), so a second run continues with older
 	// sessions instead of finding the most recent ones already judged; the cut is made after the estimate below
 	all := drift.Select(tb, since, now.Add(time.Minute), tools, o.project, o.includeAuto, 0)
 	selectedTotal := len(all)
+	// the conversation running this command is still going: it stays "not checked yet" for a later check, and the
+	// next session takes its place under --max-sessions (its cost is counted as before)
+	all, callers := drift.WithoutCaller(all, drift.CallerKeys(tb, drift.CallerIDs(os.Getenv)))
 	var sel []drift.Selected
 	missing := map[string]int{}
 	noAgyJudge, nAgyBlocked := 0, 0
@@ -278,6 +317,7 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 		}
 	}
 	if len(all) == 0 {
+		sayCallerLeftOut(errw, callers, tiers, drift.DoneIDs(drift.LoadResults(cache)), rb)
 		say(errw, T["none"])
 		return 0
 	}
@@ -464,6 +504,7 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	if agyCap > 0 {
 		say(errw, fmtT(T["cut_agy"], "k", agyCap, "total", agyPending))
 	}
+	sayCallerLeftOut(errw, callers, tiers, done, rb)
 	listSessions(errw, sel, items, todo)
 	if o.tool != "agy" {
 		say(errw, T["includes_instructions"])
@@ -615,9 +656,13 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 			if res.Failed {
 				rc = 1
 			}
-			if t, _, _ := strings.Cut(res.Refused, ":"); t == "agy" { // agy answered with another model: the user chooses
+			if t, _, _ := strings.Cut(res.Refused, ":"); t == "agy" { // agy answered with another model, or did not take it: the user chooses
 				stop()
-				say(errw, fmtT(T["agy_model_other"], "done", res.Done))
+				if res.RefusedTaken {
+					say(errw, fmtT(T["agy_model_other"], "done", res.Done))
+				} else {
+					say(errw, fmtT(T["agy_model_not_taken"], "model", drift.ModelName(res.Refused), "done", res.Done))
+				}
 				return 4
 			}
 			if res.Refused != "" { // the model was refused: remember it, name the next one, ask before using it
@@ -1142,4 +1187,15 @@ func reportTools(o *logOpts) []string {
 		return []string{"claude", "codex", "agy"}
 	}
 	return []string{"claude", "codex"}
+}
+
+// sayCallerLeftOut says the conversation running this command was left out, only when it is not checked yet:
+// otherwise nothing was left out.
+func sayCallerLeftOut(errw io.Writer, callers []drift.Selected, tiers map[string]string, done map[string]bool, rb *drift.Rubric) {
+	for _, c := range callers {
+		if t, ok := tiers[c.Tool]; ok && !drift.IsDone(done, c.Key, t, rb.Version, rb.Settings) {
+			say(errw, messages.Drift["caller_left_out"])
+			return
+		}
+	}
 }

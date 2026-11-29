@@ -194,6 +194,7 @@ type Outcome struct {
 	StoppedReason string
 	Failed        bool   // stopped by failures, a usage limit, a configuration error, a refused model or a cancel
 	Refused       string // the tier whose model the CLI refused (unknown or not allowed for the account)
+	RefusedTaken  bool   // agy: it answered with another model than Refused (false: it did not take the model at all)
 }
 
 // JudgeAll judges items, Concurrency at a time, appending one record per finished call.
@@ -279,7 +280,7 @@ func JudgeAll(ctx context.Context, cache string, todo []Item, rb *Rubric, o Opti
 			if me, ok := IsErrModel(err); ok { // the model itself was refused: stop, never switch models silently
 				if stop == "" {
 					stop = fmtMsg(messages.Drift["stop_model"], "model", ModelName(me.Tier), "msg", py.Head(me.Msg, 300))
-					out.Refused = me.Tier
+					out.Refused, out.RefusedTaken = me.Tier, !me.NotTaken
 				}
 				return
 			}

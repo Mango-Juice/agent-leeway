@@ -352,6 +352,8 @@ func parseCatalog(out string) (slugs []string, def string) {
 // (nothing is recorded for it) and the user is asked before another model judges.
 type ErrModel struct {
 	Tier, Msg string
+	// NotTaken: the CLI did not take the model at all (agy: not a model it knows), rather than answering with another
+	NotTaken bool
 }
 
 func (e *ErrModel) Error() string { return e.Msg }

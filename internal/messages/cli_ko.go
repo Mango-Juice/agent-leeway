@@ -60,6 +60,7 @@ var driftKO = map[string]string{
 	"grouping_none_on":      "점검한 모든 도구에서 묶기가 꺼져 있어 할 일이 없습니다. 켜려면 --grouping claude=on 또는 --grouping codex=on.",
 	"by_tool":               "이 기간 세션: Claude Code {claude}개 · Codex {codex}개",
 	"left_out":              "이 기간의 {tool} 세션 {n}개는 이번에 점검하지 않습니다(--tool all이면 포함).",
+	"caller_left_out":       "지금 이 대화는 아직 진행 중이라 이번 점검에서 뺐습니다. 다음 점검 때 점검합니다.",
 	"grouping_plan":         "점검 뒤 묶기 호출 {n}번({tools}), 합계 약 ${usd:.2f}: 제공사마다 자기 세션에서 점검한 문제(판정 모델이 이미 본 인용과 요약)만 받아 뜻으로 묶습니다. --no-grouping이면 건너뜁니다.",
 	"dry_run":               "--dry-run: 예상만 보여 주고 아무것도 점검하지 않았습니다.",
 	"scope_change":          "범위를 바꾸려면: --max-sessions N(최근 몇 개), --since 7d(기간), --project <이름>(한 프로젝트만).",

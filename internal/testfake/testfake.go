@@ -193,6 +193,9 @@ func cliInfo(mode string, args []string) (string, bool) {
 	switch {
 	case mode == "agy-cli" && strings.Contains(a, "--version"):
 		v := "1.5.19"
+		if e := os.Getenv("LEEWAY_FAKE_AGY_VERSION"); e != "" {
+			v = e
+		}
 		if p := os.Getenv("LEEWAY_FAKE_AGY_VFILE"); p != "" { // the version after the first --version (an update mid-run)
 			if _, err := os.Stat(p); err == nil {
 				v = "1.5.20"
@@ -269,6 +272,12 @@ func agyCLI(in string) int {
 		fmt.Fprintln(os.Stderr, "Please sign in to Antigravity first.")
 		return 1
 	}
+	if behave == "bad-model" { // a --model agy does not know (agy 1.5.19's words, 2026-11-29)
+		e := `invalid model selection (--model "gemini-4-neon-minimal" --effort ""): model gemini-4-neon-minimal is not recognized as a known model or custom model in settings`
+		fmt.Println(`{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":` + py.Dumps(py.String(e+"\nAvailable models:\n  Gemini 4 Neon (High)")) + `,"finished_reason":"error"}}`)
+		fmt.Fprintln(os.Stderr, "error: "+e+"\nAvailable models:\n  Gemini 4 Neon (High)")
+		return 1
+	}
 	cwd, _ := os.Getwd()
 	// the permission mode as agy picks it: --settings toolPermission over the user's settings.json over
 	// request-review; always-proceed forces it (an agy that ignored the override), strict reports another mode
@@ -308,6 +317,34 @@ func agyCLI(in string) int {
 	model = `,"model":` + py.Dumps(py.String(answered))
 	fmt.Println(`{"event":"init","conversation_id":"` + conv + `","init":{"cwd":` + py.Dumps(py.String(cwd)) + `,"tools":["manage_task"],"permission_mode":"` + perm + `","agent":"leeway-judge"` + model + `}}`)
 	switch behave {
+	case "tool-partial-wait": // a run still going: its transcript has the tool call, the blocked result comes later
+		home, _ := os.UserHomeDir()
+		d := filepath.Join(home, ".gemini", "antigravity-cli", "brain", conv, ".system_generated", "logs")
+		_ = os.MkdirAll(d, 0o700)
+		lines := `{"step_index":0,"type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\n` +
+			`You diagnose an AI coding/writing agent session.\n</USER_REQUEST>"}` + "\n" + `{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"read_file","args":{"Path":"/x"}}]}` + "\n"
+		if os.Getenv("LEEWAY_FAKE_AGY_DENIED") != "" { // the call's result says the hook stopped it
+			lines += `{"step_index":2,"type":"GENERIC","status":"ERROR","error":"tool call denied by pre-tool hook: Leeway judge: tools are off"}` + "\n"
+		}
+		if os.Getenv("LEEWAY_FAKE_AGY_NOTRANSCRIPT") == "" { // else cut before agy saved anything
+			_ = os.WriteFile(filepath.Join(d, "transcript_full.jsonl"), []byte(lines), 0o600)
+		}
+		os.Stdout.Sync()
+		wait := 10 * time.Second
+		if v, err := time.ParseDuration(os.Getenv("LEEWAY_FAKE_AGY_WAIT")); err == nil {
+			wait = v
+		}
+		time.Sleep(wait)
+		if os.Getenv("LEEWAY_FAKE_AGY_ACTIVE") != "" { // the tool step is under way when the run ends
+			fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"read_file"}}`)
+		}
+		if os.Getenv("LEEWAY_FAKE_AGY_ACTIVE") == "" || os.Getenv("LEEWAY_FAKE_AGY_DENIED") != "" {
+			fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"ERROR","step_type":"tool","tool_name":"read_file","tool_info":{"error":{"type":"TOOL_ERROR","message":"tool call denied by pre-tool hook: Leeway judge: tools are off"}}}}`)
+		}
+		if os.Getenv("LEEWAY_FAKE_AGY_END") == "print-timeout" { // agy 1.5.20 at its --print-timeout: status SUCCESS, nothing more saved
+			fmt.Println(`{"event":"result","result":{"conversation_id":"` + conv + `","status":"SUCCESS","response":"","finished_reason":"print_timeout"}}`)
+			return 0
+		}
 	case "tool-done-sleep":
 		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"DONE","step_type":"tool","tool_name":"read_file"}}`)
 		os.Stdout.Sync()
@@ -315,8 +352,12 @@ func agyCLI(in string) int {
 	case "tool-done":
 		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"read_file"}}`)
 		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"DONE","step_type":"tool","tool_name":"read_file"}}`)
-	case "tool-blocked":
-		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"error":{"type":"denied","message":"blocked by hook"}}}}`)
+	case "tool-blocked": // agy 1.5.19's words for the deny hook (2026-11-29)
+		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"ERROR","step_type":"tool","tool_name":"read_file","tool_info":{"error":{"type":"TOOL_ERROR","message":"tool call denied by pre-tool hook: Leeway judge: tools are off"}}}}`)
+	case "tool-denied": // a denied permission (agy 1.5.19)
+		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"ERROR","step_type":"tool","tool_name":"read_file","tool_info":{"error":{"type":"TOOL_ERROR","message":"permission check failed for read_file \"/x\": Permission denied for read_file(/x). Matches user-configured deny rule."}}}}`)
+	case "tool-error": // a tool that ran and failed has the same shape (agy 1.5.19: a missing file)
+		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"ERROR","step_type":"tool","tool_name":"read_file","tool_info":{"error":{"type":"TOOL_ERROR","message":"file does not exist"}}}}`)
 	case "credit":
 		fmt.Fprintln(os.Stderr, "You are out of quota; AI credits are off.")
 	}
@@ -324,7 +365,7 @@ func agyCLI(in string) int {
 	if a := os.Getenv("LEEWAY_FAKE_TEXT"); a != "" {
 		answer = a
 	}
-	if behave != "no-save" {
+	if behave != "no-save" && os.Getenv("LEEWAY_FAKE_AGY_NOTRANSCRIPT") == "" {
 		home, _ := os.UserHomeDir()
 		base := filepath.Join(home, ".gemini", "antigravity-cli")
 		d := filepath.Join(base, "brain", conv, ".system_generated", "logs")
@@ -333,7 +374,14 @@ func agyCLI(in string) int {
 			"content": "<USER_REQUEST>\n" + msg.Message.Content + "\n</USER_REQUEST>"})
 		r, _ := json.Marshal(map[string]any{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-26T00:00:30Z",
 			"model": answered, "input_tokens": 900, "cache_read_tokens": 100, "output_tokens": 50, "content": "ok"})
-		_ = os.WriteFile(filepath.Join(d, "transcript_full.jsonl"), append(append(u, '\n'), append(r, '\n')...), 0o600)
+		tr := filepath.Join(d, "transcript_full.jsonl")
+		if old, err := os.ReadFile(tr); err == nil && os.Getenv("LEEWAY_FAKE_AGY_KEEP") != "" { // the run's own steps stay, the answer is added
+			r, _ = json.Marshal(map[string]any{"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-11-26T00:00:30Z",
+				"model": answered, "input_tokens": 900, "cache_read_tokens": 100, "output_tokens": 50, "content": "ok"})
+			_ = os.WriteFile(tr, append(old, append(r, '\n')...), 0o600)
+		} else {
+			_ = os.WriteFile(tr, append(append(u, '\n'), append(r, '\n')...), 0o600)
+		}
 		_ = os.MkdirAll(filepath.Join(base, "conversations"), 0o700)
 		ws := filepath.ToSlash(cwd)
 		if !strings.HasPrefix(ws, "/") {

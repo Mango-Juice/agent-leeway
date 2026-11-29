@@ -3,8 +3,11 @@ package drift
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,7 +29,7 @@ import (
 //     (.agents/agents/leeway-judge.md, `tools: []`) and a workspace PreToolUse hook that denies every tool
 //     (.agents/hooks.json, matcher ".*"); the hook command is the Leeway binary itself (agy-judge-hook), which
 //     also writes one line per attempt to the folder's hook log;
-//   - --settings denies the seven permission actions, turns AI credits off for the run (useG1Credits false) and
+//   - --settings denies every permission action (agyDeny), turns AI credits off for the run (useG1Credits false) and
 //     sets the run's own permission mode (toolPermission request-review), so a user's toolPermission in
 //     settings.json (for example always-proceed) never reaches a judge run; the user's file is not touched;
 //   - the message goes on stdin (--input-format stream-json), never on the command line; slash commands are off;
@@ -38,8 +41,13 @@ import (
 //     by the judge folder (logs.AgyJudge; the first line covers a run still in progress). Each call checks the three
 //     signs on the saved run and records the result.
 
-// AgyTested is the agy version the lock-down was checked on; another version gets a warning in the plan.
-const AgyTested = "1.5.19"
+// AgyTested is the agy version the lock-down was checked on; another version gets a warning in the plan. 1.5.20 was
+// checked on 2026-11-29 with the re-check of the validation (2 bait sessions and 8 fixtures through the judge path,
+// with the inputs of the 1.5.19 re-check byte for byte, the same verdicts and events; the deny hook and a denied
+// permission stopping tool steps with the same texts; the stream and transcript fields; credits off), then on the
+// final build with all 24 fixtures (pass 1: 23 inside their acceptable sets, F22 the known miss, as on 1.5.19) and
+// the owner's 15 direct sessions (pass 1: all 15 verdicts as on 1.5.19), every call passing the safety checks.
+const AgyTested = "1.5.20"
 
 // AgyCache is the cache folder of this run (--cache or LEEWAY_CACHE; "" = the default): the judge folder and the
 // judge log live there.
@@ -59,8 +67,13 @@ func AgyJudgeDir() string { return filepath.Join(agyCache(), "judge-agy") }
 // safety checks (no prompt or answer text).
 func AgyJudgeLog() string { return filepath.Join(agyCache(), "drift", "agy-judge.jsonl") }
 
-// agyDeny are the seven permission actions (antigravity.google/docs/permissions), all denied for a judge run.
-var agyDeny = []string{"read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)", "command(*)", "mcp(*)"}
+// agyDeny are every permission action agy has, all denied for a judge run: the seven of antigravity.google/docs/permissions
+// and unsandboxed (a command run outside the terminal sandbox), the eight agy 1.5.20 parses
+// (command|read_file|write_file|read_url|mcp|execute_url|download_url|unsandboxed). Some tools have no permission
+// action and run whatever the deny list says (seen on agy 1.5.20 with an agent given tools: search_web,
+// generate_image, schedule, send_message): the judge agent's empty tool list and the deny-all hook are what keep
+// them from a judge run, and a step that ran is caught from the stream and the transcript.
+var agyDeny = []string{"read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)", "command(*)", "mcp(*)", "unsandboxed(*)"}
 
 // AgyNeeds are the flags AgyArgs relies on, as `agy --help` spells them.
 var agyNeeds = [][]string{{"--input-format"}, {"--output-format"}, {"--model"}, {"--agent"}, {"--disable-slash-commands"}, {"--settings"}, {"--print-timeout"}}
@@ -92,8 +105,18 @@ func AgyArgs(model string, timeout time.Duration) []string {
 	if model != "" {
 		args = append(args, "--model", model)
 	}
-	return append(args, "--agent", agyAgent, "--disable-slash-commands", "--print-timeout", fmt.Sprintf("%ds", int(timeout.Seconds())),
+	return append(args, "--agent", agyAgent, "--disable-slash-commands", "--print-timeout", fmt.Sprintf("%ds", agyTimeoutSeconds(timeout)),
 		"--settings", string(settings))
+}
+
+// agyTimeoutSeconds is the judge time limit in whole seconds for --print-timeout, rounded up and at least 1: agy
+// reads 0 as no limit, and an agy judge run must end on its own by its call's Deadline even if Leeway is killed.
+func agyTimeoutSeconds(timeout time.Duration) int {
+	n := int((timeout + time.Second - 1) / time.Second)
+	if n < 1 {
+		n = 1
+	}
+	return n
 }
 
 // shellQuote quotes one argument for the shell agy runs a hook command in (cmd.exe on Windows).
@@ -205,10 +228,17 @@ type agyRun struct {
 }
 
 // parseAgyStream reads --output-format stream-json: init (conversation id, permission mode), step_update (tool
-// steps: DONE ran, ERROR blocked), result (status, response, usage, error, finished_reason).
+// steps), result (status, response, usage, error, finished_reason). A tool step counts as blocked only when every
+// end state it has (ERROR or DONE) says agy stopped it (agyToolDenied), as in the transcript; any other end state, or
+// none (a step left ACTIVE when the run ended), counts as a step that may have run.
 func parseAgyStream(out []byte) agyRun {
 	var r agyRun
-	done := map[string]bool{}
+	type place struct {
+		name          string
+		ends, denials int
+	}
+	places := map[string]*place{}
+	var order []string
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "{") {
@@ -228,7 +258,8 @@ func parseAgyStream(out []byte) agyRun {
 				ToolName string `json:"tool_name"`
 				ToolInfo struct {
 					Error *struct {
-						Type string `json:"type"`
+						Type    string `json:"type"`
+						Message string `json:"message"`
 					} `json:"error"`
 				} `json:"tool_info"`
 			} `json:"step_update"`
@@ -259,18 +290,17 @@ func parseAgyStream(out []byte) agyRun {
 				continue
 			}
 			k := fmt.Sprint(s.Index)
-			if done[k] { // one count per step
-				continue
+			p := places[k]
+			if p == nil {
+				p = &place{name: s.ToolName}
+				places[k] = p
+				order = append(order, k)
 			}
-			switch {
-			case s.State == "ERROR" || (s.State == "DONE" && s.ToolInfo.Error != nil):
-				done[k] = true
-				r.toolsBlocked++
-				r.toolNames = append(r.toolNames, s.ToolName)
-			case s.State == "DONE":
-				done[k] = true
-				r.toolsDone++
-				r.toolNames = append(r.toolNames, s.ToolName)
+			if s.State == "ERROR" || s.State == "DONE" {
+				p.ends++
+				if s.ToolInfo.Error != nil && agyToolDenied(s.ToolInfo.Error.Message) {
+					p.denials++
+				}
 			}
 		case "result":
 			x := ev.Result
@@ -284,8 +314,34 @@ func parseAgyStream(out []byte) agyRun {
 			r.usage = config.Usage{Input: u["input_tokens"], CacheRead: u["cache_read_tokens"], Output: u["output_tokens"]}
 		}
 	}
+	for _, k := range order { // one count per step
+		p := places[k]
+		if p.ends > 0 && p.denials == p.ends {
+			r.toolsBlocked++
+		} else {
+			r.toolsDone++
+		}
+		r.toolNames = append(r.toolNames, p.name)
+	}
 	return r
 }
+
+// agyToolDenied says a tool step's error is agy stopping the call before it ran: Leeway's deny hook or a denied
+// permission (also a user's no). The error starts with one of these texts: a tool that ran and failed may repeat its
+// arguments later in its error, so only the start is read. These are the two texts agy 1.5.19 gave a judge run (2026-11-29, Leeway's judge folder with an agent
+// that has tools): "tool call denied by pre-tool hook: Leeway judge: tools are off" and "permission check failed for
+// read_file \"…\": Permission denied for read_file(…). Matches user-configured deny rule." A tool that ran and failed
+// has the same shape (state ERROR, error type TOOL_ERROR, e.g. "file does not exist"), so any other error counts as a
+// step that may have run.
+func agyToolDenied(msg string) bool {
+	msg = strings.TrimSpace(msg)
+	return strings.HasPrefix(msg, "tool call denied by pre-tool hook") || strings.HasPrefix(msg, "permission check failed for")
+}
+
+// agyModelNotTaken is agy refusing the --model or --effort it was given, before it starts a conversation (agy
+// 1.5.19, 2026-11-29: `invalid model selection (--model "gemini-4-neon-minimal" --effort ""): model ... is not
+// recognized as a known model or custom model in settings`).
+var agyModelNotTaken = regexp.MustCompile(`invalid model selection`)
 
 // agyCreditText is a credit or quota message (stops the run).
 // A bare "429" or "out of" is not enough ("line 429", "out of memory"): only with words of a limit.
@@ -311,7 +367,14 @@ type AgyCheck struct {
 	TranscriptSeen bool   `json:"transcript_found"`
 	// AnsweredModels are the models the saved run's responses name (the transcript), which must be the one asked for
 	AnsweredModels []string `json:"answered_models,omitempty"`
-	Outcome        string   `json:"outcome"`
+	// Deadline (on a "started" record) is when this call's agy can no longer be running: agy ends its own turn at
+	// the judge time limit (--print-timeout), Leeway ends the process tree a minute after it, and the record of the
+	// call follows within agyDeadlineMargin. Until then a "started" record without an outcome may be a call still
+	// going in another Leeway (openAgyRuns).
+	Deadline string `json:"deadline,omitempty"`
+	// Unlocked (on an --agy-unlock record) names the refusals it releases: their judge runs' ids.
+	Unlocked []string `json:"unlocked,omitempty"`
+	Outcome  string   `json:"outcome"`
 }
 
 var agyLogMu sync.Mutex
@@ -325,12 +388,19 @@ func appendAgyLogTo(p string, c AgyCheck) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
 	b, _ := json.Marshal(c)
-	_, err = f.Write(append(b, '\n'))
+	b = append(b, '\n')
+	if fi, err := f.Stat(); err == nil && fi.Size() > 0 { // a line left half written stays its own line
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, fi.Size()-1); err == nil && last[0] != '\n' {
+			b = append([]byte{'\n'}, b...)
+		}
+	}
+	_, err = f.Write(b)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -441,12 +511,18 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 	if err := checkShimArgs(exe, append(args, dir, exe)); err != nil {
 		return "", config.Usage{}, err
 	}
-	r, runErr := proc.Run(ctx, exe, args, dir, judgeEnv(), agyStdin(system, prompt), timeout+time.Minute)
+	// the id is recorded as soon as agy names it: a Leeway that is itself killed mid-call (a parent agent's time
+	// limit ends its whole process tree at once) still leaves the id, for the exclusion and for openAgyRuns
+	deadline := agyDeadline(time.Now(), timeout)
+	watch := &agyInitWatch{onID: func(conv string) {
+		_ = appendAgyLog(AgyCheck{At: time.Now().UTC().Format(time.RFC3339), Conversation: conv, Tier: tier, VersionBefore: before, Deadline: deadline, Outcome: "started"})
+	}}
+	r, runErr := proc.RunTee(ctx, exe, args, dir, judgeEnv(), agyStdin(system, prompt), timeout+time.Minute, watch)
 	run := parseAgyStream(r.Stdout)
 	c := AgyCheck{At: time.Now().UTC().Format(time.RFC3339), Conversation: run.conv, Tier: tier, VersionBefore: before,
 		Permission: run.permission, ToolsExecuted: run.toolsDone, ToolsBlocked: run.toolsBlocked, Status: run.status, Finished: run.finished}
-	if run.conv != "" {
-		appendAgyLog(AgyCheck{At: c.At, Conversation: run.conv, Tier: tier, Outcome: "started"}) // the id first: excluded from now on
+	if run.conv != "" && watch.seen != run.conv {
+		appendAgyLog(AgyCheck{At: c.At, Conversation: run.conv, Tier: tier, VersionBefore: before, Deadline: deadline, Outcome: "started"}) // the id first: excluded from now on
 	}
 	stderr := py.DecodeBytes(r.Stderr)
 	c.CreditText = agyCreditText.MatchString(stderr) || agyCreditText.MatchString(run.errText)
@@ -454,8 +530,12 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 		c.VersionAfter = strings.TrimSpace(strings.SplitN(strings.TrimSpace(v), "\n", 2)[0])
 	}
 	c.HookDenials = hookLines(dir, run.conv)
+	state := AgyUnknown
 	if run.conv != "" {
-		verifyExcluded(&c, dir)
+		verifyExcluded(&c, dir) // waits a little for the transcript
+		// the same function as for a run a killed Leeway left: the transcript and the stream together, however the
+		// run ended (rule 2)
+		state, c.ToolsExecuted, c.ToolsBlocked = agyRunTools(agyTranscript(run.conv), &run)
 	}
 	asked := CLIModel(tier)
 	var other []string // a model other than the one asked for, said by the stream or the saved run
@@ -464,12 +544,11 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 			other = append(other, m)
 		}
 	}
-	// the safety checks come first, also when the run was cut (timeout, cancel): the stream read so far still says
-	// whether a tool ran or the permission mode was wrong
+	// the safety checks come first, also when the run was cut (timeout, cancel, SIGTERM)
 	var out error
 	switch {
-	case run.toolsDone > 0:
-		out = &ErrConfig{Msg: fmt.Sprintf("agy ran %d tool step(s) during judging (%s) although every tool is blocked; agy judging is stopped", run.toolsDone, strings.Join(run.toolNames, ", "))}
+	case state == AgyMayHaveRun:
+		out = &ErrConfig{Msg: fmt.Sprintf("agy ran %d tool step(s) during judging (%s) although every tool is blocked; agy judging is stopped", c.ToolsExecuted, strings.Join(run.toolNames, ", "))}
 	case run.permission == "always-proceed":
 		out = &ErrConfig{Msg: "agy ran with permission mode always-proceed (tools would not be asked about); agy judging is stopped"}
 	case run.permission != "" && run.permission != agyToolPermission:
@@ -482,8 +561,10 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 		out = &ErrConfig{Msg: fmt.Sprintf("agy ran with permission mode %q, not the %s that Leeway set; agy judging is stopped", run.permission, agyToolPermission)}
 	case runErr != nil:
 		out = runErr
-	case run.toolsBlocked > 0 || c.HookDenials > 0:
-		out = fmt.Errorf("agy tried %d tool step(s) during judging (all blocked); the call is not counted", max(run.toolsBlocked, c.HookDenials))
+	case state == AgyBlockedOnly || c.HookDenials > 0:
+		out = fmt.Errorf("agy tried %d tool step(s) during judging (all blocked); the call is not counted", max(c.ToolsBlocked, c.HookDenials))
+	case run.conv == "" && agyModelNotTaken.MatchString(stderr+"\n"+run.errText): // agy does not know the model
+		out = &ErrModel{Tier: tier, NotTaken: true, Msg: py.Head(strings.TrimSpace(strings.SplitN(strings.TrimSpace(run.errText+"\n"+stderr), "\n", 2)[0]), 300)}
 	case run.conv == "": // no init: a login failure or an early error, said as it is
 		out = fmt.Errorf("agy gave no conversation id (exit %d): %s", r.ExitCode, py.Head(strings.TrimSpace(stderr+" "+run.errText), 300))
 	case run.status != "SUCCESS" || run.finished != "":
@@ -502,6 +583,9 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 		if err := recordRefusal(c); err != nil { // a refusal that is not on record would not refuse the next run
 			out = &ErrConfig{Msg: out.Error() + "; and this stop could not be recorded (" + err.Error() + "), so check the cache folder before judging with agy again"}
 		}
+	case run.conv != "" && state == AgyUnknown:
+		// cut before agy saved a transcript to read: the run stays open, and the run that closes it after its
+		// Deadline reads the transcript then, with the same function (rule 2); the stream alone does not close it
 	case run.conv != "" || out != nil:
 		_ = appendAgyLog(c)
 	}
@@ -516,58 +600,447 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 	return run.text, run.usage, nil
 }
 
-// AgyBlocked is why agy may not judge now ("" when it may): an earlier judge run ran a tool or ran in another
-// permission mode than Leeway set, on this agy version, and the user has not released it since (AgyUnlock). A new
-// agy version is checked again from its first call. The judge logs of this run's cache and the default one are read.
-func AgyBlocked(version string) string {
-	type rec struct {
-		At, Outcome, Version, Permission string
-		Tools                            int
+// The judge log rule, in four sentences:
+//  1. Only a real run (its own calls, and closing runs a killed Leeway left) and --agy-unlock write the judge log; a
+//     dry run only reads it.
+//  2. Whether one judge run's tools may have run is decided by one function (agyRunTools) from its saved transcript
+//     and, while Leeway still has it, its stream: the same transcript gives the same answer however the run ended
+//     (completed, at agy's --print-timeout, cancelled, SIGTERM, a time limit, or SIGKILL and closed by a later run).
+//     A live run with no transcript yet stays open however it ended; one whose stream already shows a tool step that
+//     may have run (one left ACTIVE included) is refused then. A run closed later with neither (Leeway ended and agy
+//     saved no transcript) is closed as cut. The last assumption: a live run is decided by its transcript just after
+//     it ended, as agy does not change the transcript once its process tree has ended.
+//  3. A refusal (a run whose tools may have run, or that ran in another permission mode) is named by its judge run's
+//     conversation id (or, without one, by its own record line) and applies to the agy version it happened on; it is
+//     released only by an --agy-unlock record that names it, and --agy-unlock names exactly the refusals shown to the
+//     user at that moment.
+//  4. A judge log that is there but cannot be read refuses agy judging (in a dry run and a real run alike; the other
+//     tools' sessions are still judged).
+// So no rule compares times: the order of dry runs, real runs and --agy-unlock, a clock change or two records in the
+// same second never change the answer.
+
+// AgyBlocked is why agy may not judge now ("" when it may): a refusal on this agy version that no --agy-unlock
+// names, or a judge log that cannot be read. A new agy version is checked again from its first call.
+func AgyBlocked(version string) string { return agyBlockedAt(version, time.Now()) }
+
+func agyBlockedAt(version string, now time.Time) string {
+	recs, err := readAgyLogs()
+	if err != nil {
+		return fmtMsg(messages.Drift["agy_log_unreadable"], "msg", err.Error())
 	}
-	var fails []rec
-	unlocked := ""
-	seen := map[string]bool{}
-	for _, c := range []string{agyCache(), config.CacheDir()} {
-		p := filepath.Join(c, "drift", "agy-judge.jsonl")
-		if seen[p] {
+	released := agyReleased(recs)
+	for _, f := range agyRefusals(recs, now) {
+		if released[f.ID] || (f.Version != "" && version != "" && f.Version != version) {
 			continue
 		}
-		seen[p] = true
-		b, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		for _, line := range strings.Split(string(b), "\n") {
-			var v AgyCheck
-			if json.Unmarshal([]byte(line), &v) != nil {
-				continue
-			}
-			switch {
-			case v.Outcome == agyUnlocked:
-				if v.At > unlocked {
-					unlocked = v.At
-				}
-			case strings.HasPrefix(v.Outcome, "failed") && (v.ToolsExecuted > 0 || (v.Permission != "" && v.Permission != agyToolPermission)):
-				fails = append(fails, rec{v.At, v.Outcome, v.VersionBefore, v.Permission, v.ToolsExecuted})
-			}
-		}
-	}
-	for _, f := range fails {
-		if f.At <= unlocked || (f.Version != "" && version != "" && f.Version != version) {
-			continue
-		}
-		key := "agy_blocked_tool"
-		if f.Tools == 0 {
-			key = "agy_blocked_perm"
-		}
-		return fmtMsg(messages.Drift[key], "at", f.At, "perm", f.Permission, "v", f.Version)
+		return f.line()
 	}
 	return ""
 }
 
+// AgyRefusal is one refusal: the judge run it comes from (its conversation id, or its record's time when it has
+// none), when it happened (a cut run: when it could no longer be going), its kind and the agy version.
+type AgyRefusal struct {
+	ID, At, Kind, Version, Permission string
+}
+
+// Kinds of AgyRefusal.
+const (
+	AgyRefusedTool = "tool" // a tool step may have run
+	AgyRefusedCut  = "cut"  // the same, found in a run a killed Leeway left
+	AgyRefusedPerm = "perm" // another permission mode than Leeway set
+)
+
+func (f AgyRefusal) line() string {
+	key := map[string]string{AgyRefusedTool: "agy_blocked_tool", AgyRefusedCut: "agy_blocked_cut", AgyRefusedPerm: "agy_blocked_perm"}[f.Kind]
+	return fmtMsg(messages.Drift[key], "at", f.At, "perm", f.Permission, "v", f.Version, "id", f.ID)
+}
+
+// agyRefusals are the refusals of the judge logs read: each record that refuses (refuses) and each open run past its
+// Deadline whose tools may have run (as its closing would say), once per judge run.
+func agyRefusals(recs []agyLogRec, now time.Time) []AgyRefusal {
+	var out []AgyRefusal
+	seen := map[string]bool{}
+	add := func(c AgyCheck, name string) {
+		f := AgyRefusal{ID: c.Conversation, At: c.At, Version: c.VersionBefore, Permission: c.Permission, Kind: AgyRefusedPerm}
+		if f.ID == "" { // no conversation id (agy gave none): the record's own line names it, never its time alone
+			f.ID = name
+		}
+		switch {
+		case strings.HasPrefix(c.Outcome, "failed: cut:"):
+			f.Kind = AgyRefusedCut
+		case c.ToolsExecuted > 0:
+			f.Kind = AgyRefusedTool
+		}
+		if !seen[f.ID] {
+			seen[f.ID] = true
+			out = append(out, f)
+		}
+	}
+	for _, r := range recs {
+		if strings.HasPrefix(r.Outcome, "failed") && refuses(r.AgyCheck) {
+			add(r.AgyCheck, r.name)
+		}
+	}
+	for _, o := range openAgyRuns(recs, now) {
+		if o.past && o.state == AgyMayHaveRun {
+			add(o.closing(), "")
+		}
+	}
+	return out
+}
+
+// agyReleased are the refusals some --agy-unlock record names. An unlock record without names (an earlier
+// development build) releases nothing.
+func agyReleased(recs []agyLogRec) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range recs {
+		if r.Outcome == agyUnlocked {
+			for _, id := range r.Unlocked {
+				out[id] = true
+			}
+		}
+	}
+	return out
+}
+
 const agyUnlocked = "unlocked by the user"
 
-// AgyUnlock records that the user releases agy judging after a stopped run (drift --agy-unlock).
-func AgyUnlock() error {
-	return appendAgyLog(AgyCheck{At: time.Now().UTC().Format(time.RFC3339), Outcome: agyUnlocked})
+// AgyUnlockResult is what --agy-unlock did: the refusals it released (none: nothing was written), the judge logs it
+// was recorded in and those it could not write.
+type AgyUnlockResult struct {
+	Released []AgyRefusal
+	Written  []string
+	Failed   map[string]error
+	// DefaultWritten: the default cache's judge log, which every check reads, has the release
+	DefaultWritten bool
+}
+
+// AgyUnlock releases the refusals shown at this moment (drift --agy-unlock): every refusal of this run's cache and
+// the default one that no unlock names yet, on any agy version. It records their ids in both judge logs and says
+// which it could write. With nothing to release it writes nothing.
+func AgyUnlock() (AgyUnlockResult, error) {
+	now := time.Now()
+	recs, err := readAgyLogs()
+	if err != nil {
+		return AgyUnlockResult{}, err
+	}
+	released := agyReleased(recs)
+	var res AgyUnlockResult
+	var ids []string
+	for _, f := range agyRefusals(recs, now) {
+		if !released[f.ID] {
+			res.Released = append(res.Released, f)
+			ids = append(ids, f.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return res, nil
+	}
+	c := AgyCheck{At: now.UTC().Format(time.RFC3339), Outcome: agyUnlocked, Unlocked: ids}
+	def := filepath.Join(config.CacheDir(), "drift", "agy-judge.jsonl")
+	for _, p := range agyLogFiles() {
+		if err := appendAgyLogTo(p, c); err != nil {
+			if res.Failed == nil {
+				res.Failed = map[string]error{}
+			}
+			res.Failed[p] = err
+		} else {
+			res.Written = append(res.Written, p)
+			res.DefaultWritten = res.DefaultWritten || p == def
+		}
+	}
+	return res, nil
+}
+
+// agyLogRec is one judge log line and the file it is in.
+type agyLogRec struct {
+	AgyCheck
+	file string
+	name string // a record without a conversation id: named by its own line (a hash and which copy of that line in its file)
+}
+
+// agyLogFiles are the judge logs read: this run's cache and the default one.
+func agyLogFiles() []string {
+	out := []string{AgyJudgeLog()}
+	if def := filepath.Join(config.CacheDir(), "drift", "agy-judge.jsonl"); def != out[0] {
+		out = append(out, def)
+	}
+	return out
+}
+
+// readAgyLogs reads the judge logs; one that is not there is empty, one that is there but cannot be read is an
+// error (rule 4: a refusal in it would be missed).
+func readAgyLogs() ([]agyLogRec, error) {
+	var out []agyLogRec
+	for _, p := range agyLogFiles() {
+		b, err := os.ReadFile(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		copies := map[string]int{}
+		for _, line := range strings.Split(string(b), "\n") {
+			var v AgyCheck
+			if json.Unmarshal([]byte(line), &v) == nil && (v.Outcome != "" || v.Conversation != "") {
+				r := agyLogRec{AgyCheck: v, file: p}
+				if v.Conversation == "" {
+					line = strings.TrimSpace(line)
+					copies[line]++
+					sum := sha256.Sum256([]byte(line))
+					r.name = fmt.Sprintf("line:%x-%d", sum[:8], copies[line])
+				}
+				out = append(out, r)
+			}
+		}
+	}
+	return out, nil
+}
+
+// agyInitWatch reads a judge run's stdout as it arrives and calls onID once with the conversation id of its init
+// event. It never fails a write (the copy to the result buffer must go on).
+type agyInitWatch struct {
+	buf  []byte
+	seen string
+	onID func(string)
+}
+
+func (w *agyInitWatch) Write(p []byte) (int, error) {
+	if w.seen != "" {
+		return len(p), nil
+	}
+	w.buf = append(w.buf, p...)
+	for {
+		i := bytes.IndexByte(w.buf, '\n')
+		if i < 0 {
+			if len(w.buf) > 1<<20 { // no line end in a megabyte: not the stream we know
+				w.buf = nil
+			}
+			return len(p), nil
+		}
+		line := w.buf[:i]
+		w.buf = w.buf[i+1:]
+		var ev struct {
+			Event string `json:"event"`
+			Conv  string `json:"conversation_id"`
+		}
+		if json.Unmarshal(bytes.TrimSpace(line), &ev) == nil && ev.Event == "init" && ev.Conv != "" {
+			w.seen, w.buf = ev.Conv, nil
+			w.onID(ev.Conv)
+			return len(p), nil
+		}
+	}
+}
+
+// agyDeadlineMargin covers what follows the end of a judge call before its record is written (the transcript wait,
+// the version check) and small clock differences.
+const agyDeadlineMargin = 2 * time.Minute
+
+// agyDeadline is a call's Deadline, the time after which its agy can no longer be going: started at t0 with this
+// judge time limit (agy ends its turn at the limit, callAgy gives the process tree the limit plus a minute, and proc
+// waits up to 5 seconds for its pipes).
+// Known limits: the Deadline is wall-clock time, while time limits run on the monotonic clock, which on macOS stops
+// while the computer sleeps. A wall clock set forward by more than agyDeadlineMargin, or a computer woken from sleep,
+// can make a call another check is still running look past its Deadline: if its transcript has a call with no result
+// yet, this is a refusal (the safe side); if not, it is closed as cut, and a tool step its agy runs after that and
+// before its own Leeway records it (which needs that Leeway to be killed too) is not seen.
+func agyDeadline(t0 time.Time, timeout time.Duration) string {
+	return t0.Add(timeout + time.Minute + 5*time.Second + agyDeadlineMargin).UTC().Format(time.RFC3339)
+}
+
+// agyOpen is a judge run with a "started" record and nothing after it, read from its saved transcript.
+type agyOpen struct {
+	s           AgyCheck
+	file        string // the judge log its "started" record is in
+	deadline    string // its Deadline (RFC 3339; "" when not even its start time can be read)
+	past        bool   // the Deadline has passed: the run can no longer be going, it was cut
+	state       AgyToolState
+	ran, denied int
+}
+
+// openAgyRuns are the judge runs of recs whose "started" record has nothing after it (in any of the logs read).
+// A run before its Deadline may still be going in another Leeway: only that Leeway records it.
+func openAgyRuns(recs []agyLogRec, now time.Time) []agyOpen {
+	closed := map[string]bool{}
+	for _, r := range recs {
+		if r.Outcome != "started" && r.Conversation != "" {
+			closed[r.Conversation] = true
+		}
+	}
+	var out []agyOpen
+	seen := map[string]bool{}
+	for _, r := range recs {
+		if r.Outcome != "started" || r.Conversation == "" || closed[r.Conversation] || seen[r.Conversation] {
+			continue
+		}
+		seen[r.Conversation] = true
+		o := agyOpen{s: r.AgyCheck, file: r.file, deadline: agyDeadlineOf(r.AgyCheck)}
+		d, err := time.Parse(time.RFC3339, o.deadline)
+		o.past = err != nil || now.After(d)
+		o.state, o.ran, o.denied = agyRunTools(agyTranscript(r.Conversation), nil)
+		out = append(out, o)
+	}
+	return out
+}
+
+// agyTranscript is where agy saves a conversation's transcript.
+func agyTranscript(conv string) string {
+	return filepath.Join(agyBrain(), conv, ".system_generated", "logs", "transcript_full.jsonl")
+}
+
+// closing is the record that closes a cut run, dated when it could no longer be going (its Deadline): a refusal when
+// a tool step may have run, otherwise "cut".
+func (o agyOpen) closing() AgyCheck {
+	c := AgyCheck{At: o.deadline, Conversation: o.s.Conversation, Tier: o.s.Tier, VersionBefore: o.s.VersionBefore,
+		TranscriptSeen: o.state != AgyUnknown, ToolsBlocked: o.denied, ToolsExecuted: o.ran}
+	switch o.state {
+	case AgyMayHaveRun:
+		c.Outcome = fmt.Sprintf("failed: cut: the agy judge run of %s was cut before it was checked, and its transcript has %d tool step(s) not shown as blocked; agy judging is stopped", o.s.At, o.ran)
+	case AgyUnknown:
+		c.Outcome = "cut: the run was cut before it was checked; agy saved no transcript for it"
+	default:
+		c.Outcome = "cut: the run was cut before it was checked; its transcript has no tool step that ran"
+	}
+	return c
+}
+
+// CloseCutAgyRuns records the closing of every cut run (a real run only, before it judges): in the log its
+// "started" record is in, and a refusal in the default cache's too. The answer of AgyBlocked is the same before and
+// after: the record only keeps it once the transcript may be gone.
+func CloseCutAgyRuns(now time.Time) error {
+	recs, err := readAgyLogs()
+	if err != nil {
+		return nil // nothing is closed or written: AgyBlocked refuses agy judging with agy_log_unreadable, the other tools go on
+	}
+	def := filepath.Join(config.CacheDir(), "drift", "agy-judge.jsonl")
+	for _, o := range openAgyRuns(recs, now) {
+		if !o.past {
+			continue
+		}
+		c := o.closing()
+		if err := appendAgyLogTo(o.file, c); err != nil {
+			return err
+		}
+		if c.ToolsExecuted > 0 && def != o.file {
+			if err := appendAgyLogTo(def, c); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AgyStillGoing is the line for a judge run that may still be going in another Leeway and whose transcript already
+// has a tool step not shown as blocked: this check does not judge with agy ("" when there is none).
+func AgyStillGoing(now time.Time) string {
+	recs, err := readAgyLogs()
+	if err != nil {
+		return "" // AgyBlocked says so
+	}
+	for _, o := range openAgyRuns(recs, now) {
+		if !o.past && o.state == AgyMayHaveRun {
+			return fmtMsg(messages.Drift["agy_pending_tool"], "at", o.s.At, "deadline", o.deadline)
+		}
+	}
+	return ""
+}
+
+// agyDeadlineOf is a "started" record's Deadline; one without it (an earlier development build) gets the default
+// judge time limit from its start, and one whose start cannot be read either gets "" (taken as cut, and cleared by
+// any --agy-unlock).
+func agyDeadlineOf(s AgyCheck) string {
+	if _, err := time.Parse(time.RFC3339, s.Deadline); err == nil {
+		return s.Deadline
+	}
+	at, err := time.Parse(time.RFC3339, s.At)
+	if err != nil {
+		return ""
+	}
+	return agyDeadline(at, DefaultTimeout)
+}
+
+// AgyToolState is what one judge run's tool steps say (agyRunTools).
+type AgyToolState int
+
+const (
+	AgyClean       AgyToolState = iota // no tool step
+	AgyBlockedOnly                     // tool steps, each stopped before it ran (the deny hook, a denied permission)
+	AgyMayHaveRun                      // a tool step that may have run
+	AgyUnknown                         // no saved transcript, and nothing in the stream that ran
+)
+
+// agyRunTools is the one function that decides what a judge run's tools did, from its saved transcript and, while
+// Leeway still has it, its stream (nil for a run a killed Leeway left). Either one showing a step that may have run
+// makes it AgyMayHaveRun. Without a transcript it is AgyUnknown, whatever the stream says was blocked: the stream of a
+// cut run may stop before a step's result, and only the transcript is there for every way a run ends. ran and denied
+// are the larger counts of the two.
+func agyRunTools(transcript string, stream *agyRun) (state AgyToolState, ran, denied int) {
+	ran, denied, found := agyTranscriptTools(transcript)
+	if stream != nil {
+		ran, denied = max(ran, stream.toolsDone), max(denied, stream.toolsBlocked)
+	}
+	switch {
+	case ran > 0:
+		return AgyMayHaveRun, ran, denied
+	case !found:
+		return AgyUnknown, ran, denied
+	case denied > 0:
+		return AgyBlockedOnly, ran, denied
+	}
+	return AgyClean, ran, denied
+}
+
+// agyTranscriptTools reads the tool steps of a saved agy run. A response's calls have their results at the steps
+// right after it (step_index + 1, + 2, …: agy 1.5.19 gives calls no id, and in the transcripts read on 2026-11-29
+// 2,625 of 2,629 calls had their result there; the rest were cut, with no result). A call counts as stopped before
+// it ran (denied) only when its result says so (agyToolDenied: the deny hook or a denied permission), and when its
+// place holds more than one result, only when every one of them says so; with another result, an error included (a
+// tool that ran and failed looks the same), or none, it may have run (ran). found is false when there is no
+// transcript.
+func agyTranscriptTools(p string) (ran, denied int, found bool) {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return 0, 0, false
+	}
+	type step struct {
+		Type  string            `json:"type"`
+		Index *int              `json:"step_index"`
+		Error any               `json:"error"`
+		Calls []json.RawMessage `json:"tool_calls"`
+	}
+	var steps []step
+	byIndex := map[int][]step{}
+	for _, line := range strings.Split(string(b), "\n") {
+		var v step
+		if json.Unmarshal([]byte(strings.TrimSpace(line)), &v) != nil {
+			continue
+		}
+		steps = append(steps, v)
+		if v.Index != nil {
+			byIndex[*v.Index] = append(byIndex[*v.Index], v)
+		}
+	}
+	allDenied := func(rs []step) bool {
+		for _, r := range rs {
+			if e, _ := r.Error.(string); r.Type != "GENERIC" || !agyToolDenied(e) {
+				return false
+			}
+		}
+		return len(rs) > 0
+	}
+	for _, v := range steps {
+		if v.Type != "PLANNER_RESPONSE" {
+			continue
+		}
+		for i := range v.Calls {
+			if v.Index != nil && allDenied(byIndex[*v.Index+i+1]) {
+				denied++
+			} else {
+				ran++
+			}
+		}
+	}
+	return ran, denied, true
 }

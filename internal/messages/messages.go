@@ -180,6 +180,7 @@ var Drift = map[string]string{
 	"grouping_none_on":      "Grouping is off for every judged tool; nothing to do. Turn it on with --grouping claude=on or --grouping codex=on.",
 	"by_tool":               "Sessions in the window: Claude Code {claude} · Codex {codex}",
 	"left_out":              "{n} {tool} session(s) in the window are not judged in this run (--tool all includes them).",
+	"caller_left_out":       "This conversation is still going, so it is left out of this check; a later check takes it.",
 	"grouping_plan":         "After judging, {n} grouping call(s) ({tools}), about ${usd:.2f} in total: each provider gets only its own sessions' judged problems (the quotes and summaries the judge already saw) and groups them by meaning. --no-grouping skips this.",
 	"dry_run":               "--dry-run: estimate only, nothing checked.",
 	"scope_change":          "To check fewer or other sessions: --max-sessions N (how many, most recent first), --since 7d (the period), --project <name> (one project).",

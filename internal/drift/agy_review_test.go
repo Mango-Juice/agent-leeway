@@ -1,6 +1,6 @@
 package drift
 
-// Findings of the independent review of the agy judge (M1, M2, R1, R2, R6 and the credit text), as tests.
+// agy judge safety paths and the credit text, as tests.
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// M1: a tool step ran, then the run was cut (the caller's deadline): the safety checks still come first, so the
+// A tool step ran, then the run was cut (the caller's deadline): the safety checks still come first, so the
 // error is ErrConfig (every further call stops), not an ordinary failure.
 func TestAgyToolDoneThenDeadline(t *testing.T) {
 	fakeAgy(t)
@@ -31,7 +31,7 @@ func TestAgyToolDoneThenDeadline(t *testing.T) {
 	}
 }
 
-// R1: agy answered with another model than the one asked for: never accepted silently (ErrModel stops the check).
+// agy answered with another model than the one asked for: never accepted silently (ErrModel stops the check).
 func TestAgyModelSubstituted(t *testing.T) {
 	fakeAgy(t)
 	t.Setenv("LEEWAY_FAKE_AGY_MODEL", "gemini-3-flash")
@@ -44,7 +44,7 @@ func TestAgyModelSubstituted(t *testing.T) {
 	}
 }
 
-// M2: the judge folder's files are written only when their content differs, and then whole (temporary file and
+// The judge folder's files are written only when their content differs, and then whole (temporary file and
 // rename): a reader never sees an empty or partial hooks.json while others prepare the folder. A file naming
 // another (or a missing) Leeway binary is rewritten with this one.
 func TestAgyJudgeFolderWrites(t *testing.T) {
@@ -103,7 +103,7 @@ func TestAgyJudgeFolderWrites(t *testing.T) {
 	}
 }
 
-// R6: judge calls running at the same time (the default concurrency) share no state when they check their saved
+// Judge calls running at the same time (the default concurrency) share no state when they check their saved
 // runs. Run with -race.
 func TestAgyConcurrentCalls(t *testing.T) {
 	fakeAgy(t)
@@ -124,7 +124,7 @@ func TestAgyConcurrentCalls(t *testing.T) {
 	}
 }
 
-// R2: after a judge run ran a tool, agy judging is refused on that agy version, also in a later run, until the
+// After a judge run ran a tool, agy judging is refused on that agy version, also in a later run, until the
 // user allows it again; another agy version is checked afresh.
 func TestAgyBlockedAfterToolRan(t *testing.T) {
 	fakeAgy(t)
@@ -135,13 +135,15 @@ func TestAgyBlockedAfterToolRan(t *testing.T) {
 	t.Setenv("LEEWAY_FAKE_AGY", "")
 	_, _, _, err := Call(context.Background(), "agy:gemini-4-neon-medium", Task, "x", time.Minute)
 	var ec *ErrConfig
-	if !errors.As(err, &ec) || !strings.Contains(ec.Msg, "agy judging is refused: a tool ran") || !strings.Contains(ec.Msg, "--agy-unlock") {
+	if !errors.As(err, &ec) || !strings.Contains(ec.Msg, "agy judging is refused: a tool may have run") || !strings.Contains(ec.Msg, "--agy-unlock") {
 		t.Fatalf("next call: %v", err)
 	}
 	if why := AgyBlocked("1.5.20"); why != "" {
 		t.Errorf("another agy version still refused: %s", why)
 	}
-	AgyUnlock()
+	if res, err := AgyUnlock(); err != nil || len(res.Released) != 1 {
+		t.Fatalf("unlock: %+v %v", res, err)
+	}
 	if _, _, _, err := Call(context.Background(), "agy:gemini-4-neon-medium", Task, "x", time.Minute); err != nil {
 		t.Errorf("after --agy-unlock: %v", err)
 	}
@@ -174,24 +176,31 @@ func TestAgyRefusalInDefaultCache(t *testing.T) {
 		t.Fatal("tool ran: no error")
 	}
 	AgyCache = ""
-	if why := AgyBlocked("1.5.19"); !strings.Contains(why, "a tool ran") {
+	if why := AgyBlocked("1.5.19"); !strings.Contains(why, "a tool may have run") {
 		t.Fatalf("the default cache does not refuse: %q", why)
 	}
-	if err := AgyUnlock(); err != nil {
-		t.Fatal(err)
+	if res, err := AgyUnlock(); err != nil || len(res.Released) != 1 {
+		t.Fatal(res, err)
 	}
-	// the judge log cannot be written: the stop is not on record, so the call says so (ErrConfig)
+	// a judge log that can be read but not written: the stop is not on record, so the call says so (ErrConfig)
 	t.Setenv("LEEWAY_FAKE_AGY_CONV", "7a9e0000-0000-4000-8000-00000000f002")
 	broken := filepath.Join(t.TempDir(), "broken-cache")
-	_ = os.MkdirAll(filepath.Join(broken, "drift", "agy-judge.jsonl"), 0o700) // a folder where the file should be
+	_ = os.MkdirAll(filepath.Join(broken, "drift"), 0o700)
+	_ = os.WriteFile(filepath.Join(broken, "drift", "agy-judge.jsonl"), nil, 0o400)
 	AgyCache = broken
-	if err := AgyUnlock(); err == nil {
-		t.Error("unlock recorded into a folder")
-	}
 	_, _, _, err := Call(context.Background(), "agy:gemini-4-neon-medium", Task, "x", time.Minute)
 	var ec *ErrConfig
 	if !errors.As(err, &ec) || !strings.Contains(ec.Msg, "could not be recorded") {
 		t.Errorf("refusal not recorded: %v", err)
+	}
+	// a judge log that cannot be read at all (a folder where the file should be) refuses before any call
+	_ = os.Remove(filepath.Join(broken, "drift", "agy-judge.jsonl"))
+	_ = os.MkdirAll(filepath.Join(broken, "drift", "agy-judge.jsonl"), 0o700)
+	if _, err := AgyUnlock(); err == nil {
+		t.Error("unlock with an unreadable judge log said nothing")
+	}
+	if _, _, _, err := Call(context.Background(), "agy:gemini-4-neon-medium", Task, "x", time.Minute); !errors.As(err, &ec) || !strings.Contains(ec.Msg, "cannot be read") {
+		t.Errorf("an unreadable judge log: %v", err)
 	}
 }
 

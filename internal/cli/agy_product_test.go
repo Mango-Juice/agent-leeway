@@ -88,6 +88,7 @@ func TestAgyLimitStops(t *testing.T) {
 	fixtureEnv(t)
 	t.Setenv("LEEWAY_AGY_DIR", agyBrain(t, 3))
 	agyFake(t)
+	t.Setenv("LEEWAY_FAKE_AGY_VERSION", drift.AgyTested) // the version the lock-down was checked on: no warning
 	if _, errs, _ := run(t, "drift", "--tool", "agy", "--dry-run", "--cache", t.TempDir()); !strings.Contains(errs, "Expected judging model: Gemini 4 Neon Medium\n") ||
 		strings.Contains(errs, "is not the version") {
 		t.Errorf("plan with the agy CLI: %s", errs)

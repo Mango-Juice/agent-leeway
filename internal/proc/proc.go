@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os/exec"
 	"time"
 )
@@ -31,6 +32,12 @@ const waitDelay = 5 * time.Second
 // Run starts name with args in dir, writes stdin, and waits. The tree is ended on ctx cancellation or
 // after timeout (0 = none).
 func Run(ctx context.Context, name string, args []string, dir string, env []string, stdin []byte, timeout time.Duration) (Result, error) {
+	return RunTee(ctx, name, args, dir, env, stdin, timeout, nil)
+}
+
+// RunTee is Run that also copies the child's stdout to tee as it arrives (nil: none), for a caller that must act
+// on early output even if it is itself killed before the child ends.
+func RunTee(ctx context.Context, name string, args []string, dir string, env []string, stdin []byte, timeout time.Duration, tee io.Writer) (Result, error) {
 	var res Result
 	cctx := ctx
 	var cancel context.CancelFunc
@@ -45,6 +52,9 @@ func Run(ctx context.Context, name string, args []string, dir string, env []stri
 	}
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
+	if tee != nil {
+		cmd.Stdout = io.MultiWriter(&out, tee)
+	}
 	cmd.Stdin = bytes.NewReader(stdin)
 	tree := newTree(cmd)
 	cmd.Cancel = func() error { return tree.kill() }

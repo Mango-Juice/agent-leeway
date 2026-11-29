@@ -98,9 +98,9 @@ Two words are fixed, toward the user: the **basic report** ("기본 리포트": 
    run it prints (with its `--model`), send ④ with the new model, and end with "남은 세션을 {next} 모델로 정밀
    점검할까요?" / "Check the remaining sessions with {next}?". Do not say whether {next} was tested. Run it only
    after a clear yes.
-   If `drift` says agy judging is refused, show that line as it is and stop; use `--agy-unlock` only when the user
-   asks for it. If agy answered with another model and the check stopped, show that line and let the user choose
-   the model.
+   If `drift` says agy judging is refused or skipped, show that line as it is and stop; use `--agy-unlock` only
+   when the user asks for it. If agy did not take the model or answered with another one and the check stopped,
+   show that line and let the user choose the model, instead of the dry run above (it prints none).
 5. If any `agent-leeway drift` command (the dry run too) fails with a network, permission or CLI-check error
    and your command tool runs in a sandbox, ask the user to allow it to run outside the sandbox (it calls the
    Claude Code CLI, which needs the network), then run it again.
@@ -150,4 +150,4 @@ against the release's checksums, installs the program and adds this skill for Cl
 your command again, with the full path the installer printed if `agent-leeway` is still not found (a new
 terminal picks up the PATH change).
 
-<!-- agent-leeway skill repository copy sha256:94b265b0bbf85d8bcea471a1ac0cd5e0dcd60e1d6fd8995d05349441c76871b2 (installed by `agent-leeway install-skills`; `agent-leeway uninstall-skills` removes it) -->
+<!-- agent-leeway skill repository copy sha256:ea6fff9d9e7cc800d64cf525df63c6a25ff0d601c3b038419c416aed584a6975 (installed by `agent-leeway install-skills`; `agent-leeway uninstall-skills` removes it) -->

@@ -80,7 +80,9 @@ func TestAgyJudgeCall(t *testing.T) {
 	if strings.Contains(string(b), "session text") || strings.Contains(string(b), "rubric") {
 		t.Error("the message reached the command line")
 	}
-	for _, want := range []string{"--input-format\x00stream-json", "--agent\x00leeway-judge", "--disable-slash-commands", `"useG1Credits":false`, `"toolPermission":"request-review"`, `command(*)`, "--model\x00gemini-4-neon-high"} {
+	for _, want := range []string{"--input-format\x00stream-json", "--agent\x00leeway-judge", "--disable-slash-commands", `"useG1Credits":false`, `"toolPermission":"request-review"`, "--model\x00gemini-4-neon-high",
+		// every permission action agy 1.5.20 parses is denied (the eight of command|read_file|write_file|read_url|mcp|execute_url|download_url|unsandboxed)
+		`"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","command(*)","mcp(*)","unsandboxed(*)"]`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("command line lacks %q", want)
 		}
@@ -124,6 +126,8 @@ func TestAgyJudgeSafety(t *testing.T) {
 	}{
 		{"tool-done", false, "config"},
 		{"tool-blocked", false, "plain"},
+		{"tool-denied", false, "plain"},
+		{"tool-error", false, "config"}, // ran and failed, or stopped in a way agy does not say: may have run
 		{"credit", false, "limit"},
 		{"always-proceed", false, "config"},
 		{"strict", false, "config"},
@@ -150,7 +154,11 @@ func TestAgyJudgeSafety(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s (version change %v): %s %v", c.behave, c.vfile, got, err)
 		}
-		if cs := agyChecks(t); len(cs) != 1 || !strings.HasPrefix(cs[0].Outcome, "failed") {
+		if c.behave == "no-save" { // no transcript yet: the run stays open for the run that closes it (rule 2)
+			if b, _ := os.ReadFile(AgyJudgeLog()); strings.Count(string(b), `"outcome":"started"`) != 1 || len(agyChecks(t)) != 0 {
+				t.Errorf("no-save: the run was closed without its transcript:\n%s", b)
+			}
+		} else if cs := agyChecks(t); len(cs) != 1 || !strings.HasPrefix(cs[0].Outcome, "failed") {
 			t.Errorf("%s: safety record %+v", c.behave, cs)
 		}
 	}

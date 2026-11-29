@@ -98,9 +98,9 @@ Two words are fixed, toward the user: the **basic report** ("기본 리포트": 
    run it prints (with its `--model`), send ④ with the new model, and end with "남은 세션을 {next} 모델로 정밀
    점검할까요?" / "Check the remaining sessions with {next}?". Do not say whether {next} was tested. Run it only
    after a clear yes.
-   If `drift` says agy judging is refused, show that line as it is and stop; use `--agy-unlock` only when the user
-   asks for it. If agy answered with another model and the check stopped, show that line and let the user choose
-   the model.
+   If `drift` says agy judging is refused or skipped, show that line as it is and stop; use `--agy-unlock` only
+   when the user asks for it. If agy did not take the model or answered with another one and the check stopped,
+   show that line and let the user choose the model, instead of the dry run above (it prints none).
 5. If any `agent-leeway drift` command (the dry run too) fails with a network, permission or CLI-check error
    and your command tool runs in a sandbox, ask the user to allow it to run outside the sandbox (it calls the
    {{AGENT_NAME}} CLI, which needs the network), then run it again.

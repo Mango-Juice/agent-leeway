@@ -1,12 +1,15 @@
 package logs
 
 import (
+	"bytes"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func agyFixture(id string) string {
@@ -302,5 +305,97 @@ func TestAgyNamesFolder(t *testing.T) {
 		if got := agyNamesFolder([]byte(c.db), c.dirs, c.fold); got != c.want {
 			t.Errorf("%s in %v (fold %v): %v, want %v", c.db, c.dirs, c.fold, got, c.want)
 		}
+	}
+}
+
+// agyJudgeFolder on a conversation database laid out as agy 1.5.19 writes it (the workspace URI followed by a
+// protobuf tag byte such as 0x0a or 0x1a, by "/.agents/…", or once by the printable tag 'R'): the folder itself and a
+// path inside it count; a sibling, a longer name, a ".." path and a URI followed only by a printable byte do not; a
+// folder whose name needs escaping (a space, Korean) is found from its escaped URI alone.
+func TestAgyJudgeFolderDB(t *testing.T) {
+	root := t.TempDir()
+	conv := "7a9e0000-0000-4000-8000-00000000f0d1"
+	tr := filepath.Join(root, "brain", conv, ".system_generated", "logs", "transcript_full.jsonl")
+	_ = os.MkdirAll(filepath.Dir(tr), 0o700)
+	_ = os.MkdirAll(filepath.Join(root, "conversations"), 0o700)
+	uriOf := func(d string) string {
+		p := filepath.ToSlash(d)
+		if !strings.HasPrefix(p, "/") {
+			p = "/" + p
+		}
+		return (&url.URL{Scheme: "file", Path: p}).String()
+	}
+	plain := filepath.Join(t.TempDir(), "judge-agy")
+	spaced := filepath.Join(t.TempDir(), "agent leeway 예시", "judge-agy")
+	for _, d := range []string{plain, spaced} {
+		_ = os.MkdirAll(d, 0o700)
+	}
+	quoted := filepath.Join(t.TempDir(), "o'brien 예시", "judge-agy")
+	_ = os.MkdirAll(quoted, 0o700)
+	u, us := uriOf(plain), uriOf(spaced)
+	uq := strings.ReplaceAll(uriOf(quoted), "%27", "'") // a single quote left as it is, the rest escaped
+	if !strings.Contains(us, "%20") {
+		t.Fatalf("the spaced folder's URI is not escaped: %s", us)
+	}
+	for _, c := range []struct {
+		name, db, dir string
+		want          bool
+	}{
+		{"own URI, then a tag byte", "\x0a" + u + "\x1a\x02", plain, true},
+		{"own URI at the end", "x" + u, plain, true},
+		{"a file inside", "\x12" + u + "/.agents/hooks.json\x02", plain, true},
+		{"printable tag only", "\x12" + u + "R\x00", plain, false},
+		{"printable tag, then the URI again", "\x12" + u + "R\x00\x0a" + u + "\x0a", plain, true},
+		{"sibling", "\x0a" + u + "2/x\x0a", plain, false},
+		{"longer name", "\x0a" + u + "-old\x0a", plain, false},
+		{"dot dot", "\x0a" + u + "/../other\x0a", plain, false},
+		{"escaped folder", "\x0a" + us + "\x1a", spaced, true},
+		{"escaped file inside", "\x0a" + us + "/.agents/hooks.json\x02", spaced, true},
+		{"escaped dot dot", "\x0a" + us + "/%2E%2E/other\x0a", spaced, false},
+		{"escaped dot dot after a plain folder", "\x0a" + u + "/%2E%2E/other\x0a", plain, false},
+		{"escaped dot dot after a plain folder, lower case", "\x0a" + u + "/%2e%2e/other\x0a", plain, false},
+		{"own URI in JSON", `{"uri":"` + u + `","x":1}`, plain, true},
+		{"a dot dot far down a long path", "\x0a" + u + "/" + strings.Repeat("a", 6000) + "/../other\x0a", plain, false},
+		{"a long path inside", "\x0a" + u + "/" + strings.Repeat("a", 6000) + "/x\x0a", plain, true},
+		{"a single quote kept in the path", "\x0a" + uq + "\x1a", quoted, true},
+		{"escaped sibling", "\x0a" + us + "2\x0a", spaced, false},
+	} {
+		if err := os.WriteFile(filepath.Join(root, "conversations", conv+".db"), []byte(c.db), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := agyJudgeFolder(tr, conv, c.dir); got != c.want {
+			t.Errorf("%s: %v, want %v (%q)", c.name, got, c.want, c.db)
+		}
+	}
+}
+
+// Reading the file URIs of a large database takes time in proportion to its size, however its printable bytes run
+// together: many URIs in one unbroken JSON array, "file://" repeated, a long printable run after one URI.
+func TestAgyNamesFolderLarge(t *testing.T) {
+	dirs := []string{"/tmp/x/judge-agy"} // privacy-ok: made-up path
+	var arr strings.Builder
+	arr.WriteString("[")
+	for i := 0; i < 40000; i++ {
+		fmt.Fprintf(&arr, `"file:///w/proj/src/file%05d.go",`, i)
+	}
+	arr.WriteString("]")
+	for name, b := range map[string][]byte{
+		"a JSON array of 40,000 URIs":  []byte(arr.String()),
+		`"file://" 600,000 times`:      bytes.Repeat([]byte("file://"), 600000),
+		"one URI, then 4 MB printable": append([]byte("file:///w/p"), bytes.Repeat([]byte("a"), 4<<20)...),
+		`"file:///x/" repeated, 4 MB`:  bytes.Repeat([]byte("file:///x/"), 400000),
+	} {
+		t0 := time.Now()
+		if agyNamesFolder(b, dirs, false) || agyURIAt(b, []byte("file:///tmp/x/judge-agy")) {
+			t.Errorf("%s: names the judge folder", name)
+		}
+		if d := time.Since(t0); d > 3*time.Second {
+			t.Errorf("%s (%d bytes): %v", name, len(b), d)
+		}
+	}
+	// the judge folder at the end of such a run is still found
+	b := append(bytes.Repeat([]byte("file:///w/a,"), 200000), []byte("file:///tmp/x/judge-agy/.agents")...)
+	if !agyNamesFolder(b, dirs, false) {
+		t.Error("the judge folder after many URIs is not found")
 	}
 }

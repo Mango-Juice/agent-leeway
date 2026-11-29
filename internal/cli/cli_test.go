@@ -76,6 +76,9 @@ func fixtureEnv(t *testing.T) string {
 	_ = os.MkdirAll(home, 0o755)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	for _, v := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"} {
+		t.Setenv(v, "") // as from a terminal: no calling conversation, whatever runs the tests
+	}
 	return tmp
 }
 
