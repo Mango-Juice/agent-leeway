@@ -2,7 +2,7 @@
 
 All notable changes to Leeway (`agent-leeway`) are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-11-29
 
 ### Added
 - The report's "How we checked" (HTML) and the Markdown report end with a link to the "Wrong diagnosis" issue form on GitHub, with only the version filled in: no session text, amount or path goes into the link, and nothing is sent unless you open it and submit the form. The report stays a file that works offline.
