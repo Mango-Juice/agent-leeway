@@ -1,6 +1,7 @@
-// Command agent-leeway is an occasional check-up of AI coding agent logs (Claude Code, Codex):
+// Command agent-leeway is an occasional check-up of AI coding agent logs (Claude Code, Codex, Antigravity CLI):
 // mechanical cost leaks and intent drift. Everything runs locally except the drift check, which sends each
-// selected session to its own provider's official CLI after showing an estimate and asking.
+// selected session to its own provider's official CLI after showing an estimate and asking (an Antigravity CLI
+// session only to the judge chosen for it: agy itself, Claude Code or Codex).
 package main
 
 import (

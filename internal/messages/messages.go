@@ -99,7 +99,7 @@ var Cli = map[string]string{
 	"folder_missing":        "The {tool} log folder {dir} does not exist. Check --claude-dir / --codex-dir, settings.json and CLAUDE_CONFIG_DIR / CODEX_HOME.",
 	"folder_unreadable":     "The {tool} log folder {dir} cannot be read: {err}",
 	"folder_sub_unreadable": "  {n} subfolders could not be read and were skipped.",
-	"no_logs":               "No Claude Code or Codex session files were found. If your logs are elsewhere, pass --claude-dir / --codex-dir (or set CLAUDE_CONFIG_DIR / CODEX_HOME as your agents do).",
+	"no_logs":               "No Claude Code, Codex or Antigravity CLI session files were found. If your logs are elsewhere, pass --claude-dir / --codex-dir / --agy-dir (or set CLAUDE_CONFIG_DIR / CODEX_HOME as your agents do).",
 	"none_in_window":        "No session file was touched in this window; the newest is from {date}. Try a longer --since, e.g. --since 90d.",
 	"claude_retention":      "Note: Claude Code deletes transcripts after 30 days by default (cleanupPeriodDays); the oldest one here is from {date}, so the part of the window (or of the comparison window) before it has no Claude Code data.",
 	"reading":               "Reading {n:,} log files (the first run takes longer; later runs use the cache) ...",

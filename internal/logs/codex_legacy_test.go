@@ -1,7 +1,8 @@
 package logs
 
-// The Codex reader as it was before it read rollouts in two streaming passes (v0.1.13), kept unchanged for the
-// parity tests: every fixture, and the real logs through a local tool, must parse to the same File.
+// The Codex reader as it was before it read rollouts in two streaming passes (v0.1.13), kept for the parity tests:
+// every fixture, and the real logs through a local tool, must parse to the same File. Later rule changes of the
+// reader (the sub-agent's own session_meta id) are made here too, so the two stay comparable.
 
 import (
 	"strings"

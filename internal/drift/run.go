@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,37 @@ func LoadResults(cache string) []py.Value {
 			out = append(out, v)
 		}
 	}
+	return out
+}
+
+// InSessionOrder puts judged records in the order of the sessions they judge (keys: the window's sessions, most
+// recent first, as Select gives them), then by tier, then by key for a session not in keys. That is the order a
+// check judging one session at a time writes them in, so what a report shows (counts in first-seen order, the
+// example quotes, ties between cards) does not depend on which of several judge calls running at once ended first.
+// Records of the same session and tier keep their file order (latest picks among them). The file is not changed.
+func InSessionOrder(recs []py.Value, keys []string) []py.Value {
+	pos := make(map[string]int, len(keys))
+	for i, k := range keys {
+		if _, ok := pos[k]; !ok {
+			pos[k] = i
+		}
+	}
+	at := func(r py.Value) int {
+		if i, ok := pos[r.Get("key").S]; ok {
+			return i
+		}
+		return len(keys)
+	}
+	out := append([]py.Value(nil), recs...)
+	sort.SliceStable(out, func(a, b int) bool {
+		if pa, pb := at(out[a]), at(out[b]); pa != pb {
+			return pa < pb
+		}
+		if ka, kb := out[a].Get("key").S, out[b].Get("key").S; ka != kb {
+			return ka < kb
+		}
+		return out[a].Get("tier").S < out[b].Get("tier").S
+	})
 	return out
 }
 

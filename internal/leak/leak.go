@@ -584,7 +584,13 @@ func capToSpend(ev []Event, sw []Resp) (map[string]float64, float64) {
 	}
 	f, from := map[string]float64{}, map[string]float64{}
 	off := 0.0
-	for k, l := range leak {
+	keys := make([]string, 0, len(leak))
+	for k := range leak {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys) // the amount taken off is a float sum: in a fixed order it is the same on every run
+	for _, k := range keys {
+		l := leak[k]
 		c := 0.0
 		if x := cost[k]; x != nil {
 			c = x.sum

@@ -8,7 +8,7 @@ import _ "embed"
 //go:embed rubric.md
 var Rubric []byte
 
-// SkillTemplate is the agent skill (one SKILL.md for Claude Code and Codex) with {{INSTALL_SH}},
+// SkillTemplate is the agent skill (one SKILL.md for Claude Code, Codex and the Antigravity CLI) with {{INSTALL_SH}},
 // {{INSTALL_PS1}} and {{VERSION}} placeholders; install.Skill fills them.
 //
 //go:embed skill/SKILL.md

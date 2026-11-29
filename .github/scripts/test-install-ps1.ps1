@@ -153,7 +153,7 @@ try {
     $c1 = Join-Path $H1 '.claude\skills\agent-leeway\SKILL.md'
     Check ((Test-Path $c1) -and ((Get-Content -Raw $own) -like '*--tool codex*')) 'installer added both skills'
     Check ($o -like '*Claude Code: added the skill:*(undo: agent-leeway uninstall-skills --claude)*') 'installer says what it wrote and how to undo it'
-    Check ($o -like '*Next: ask Claude Code or Codex for a "leeway report"*') 'closing line is the next action'
+    Check ($o -like '*Next: ask Claude Code, Codex or the Antigravity CLI for a "leeway report"*') 'closing line is the next action'
     Check (@(Get-ChildItem -Path (Split-Path $own) -Filter 'SKILL.md.bak-*').Count -eq 1) "the user's own skill was backed up"
     $o = InstallInto $H1 $false
     Check (([regex]::Matches($o, 'the skill is already up to date')).Count -eq 2) 're-run leaves the skills as they are'
@@ -165,7 +165,7 @@ try {
     $H3 = Join-Path $Work 'home none'
     New-Item -ItemType Directory -Force -Path $H3 | Out-Null
     $o = InstallInto $H3 $false
-    Check (($o -like '*Skills: not added. No Claude Code or Codex found*') -and ($o -notlike '*see the message above*') -and (Test-Path $LeewayExe)) 'no agent: one line, install still done'
+    Check (($o -like '*Skills: not added. No Claude Code, Codex or Antigravity CLI found*') -and ($o -notlike '*see the message above*') -and (Test-Path $LeewayExe)) 'no agent: one line, install still done'
     Check ($LASTEXITCODE -eq 0) 'the installer leaves $LASTEXITCODE at 0'
 
     # --- 4c: a release from before --auto ---------------------------------------------------------------------
@@ -174,7 +174,7 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $H4 '.claude'), (Join-Path $H4 '.codex') | Out-Null
     $o = InstallInto $H4 $false
     Check ((Test-Path (Join-Path $H4 '.claude\skills\agent-leeway\SKILL.md')) -and (Test-Path (Join-Path $H4 '.agents\skills\agent-leeway\SKILL.md'))) 'older release: installer added both skills'
-    Check (($o -like '*Next: ask Claude Code or Codex for a "leeway report"*') -and ($o -notlike '*flag provided but not defined*') -and ($o -notlike '*see the message above*')) 'older release: no flag error, next action shown'
+    Check (($o -like '*Next: ask Claude Code, Codex or the Antigravity CLI for a "leeway report"*') -and ($o -notlike '*flag provided but not defined*') -and ($o -notlike '*see the message above*')) 'older release: no flag error, next action shown'
     $H5 = Join-Path $Work 'home old none'
     New-Item -ItemType Directory -Force -Path $H5 | Out-Null
     $o = InstallInto $H5 $false

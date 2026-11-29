@@ -20,8 +20,13 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if strings.HasPrefix(filepath.Base(os.Args[0]), "agy") && os.Getenv("LEEWAY_FAKE_MODE") == "agy-cli" { // a fake agy on PATH
+	drift.AgyTranscriptPoll = 10 * time.Millisecond // the fake agy saves its transcript before it ends
+	base := filepath.Base(os.Args[0])
+	if strings.HasPrefix(base, "agy") && (os.Getenv("LEEWAY_FAKE_MODE") == "agy-cli" || os.Getenv("LEEWAY_FAKE_BY_NAME") != "") { // a fake agy on PATH
 		os.Exit(testfake.Main("agy-cli"))
+	}
+	if strings.HasPrefix(base, "codex") && os.Getenv("LEEWAY_FAKE_BY_NAME") != "" { // a fake codex next to a fake agy
+		os.Exit(testfake.Main("codex-cli"))
 	}
 	for _, a := range os.Args[1:] {
 		if a == "-fake-judge" { // a judge started by a CLI under test
@@ -277,7 +282,7 @@ func TestNothingFoundIsNotNothingLeaked(t *testing.T) {
 	}
 	empty := filepath.Join(tmp, "empty")
 	_ = os.MkdirAll(empty, 0o755)
-	if _, errs, rc = run(t, "leak", "--claude-dir", empty, "--codex-dir", empty); rc == 0 || !strings.Contains(errs, "No Claude Code or Codex session files") {
+	if _, errs, rc = run(t, "leak", "--claude-dir", empty, "--codex-dir", empty); rc == 0 || !strings.Contains(errs, "No Claude Code, Codex or Antigravity CLI session files") {
 		t.Errorf("empty folders: rc %d\n%s", rc, errs)
 	}
 	t.Setenv("LEEWAY_NOW", "2026-11-20T00:00:00Z") // the fixtures' sessions are older than this window
@@ -321,6 +326,78 @@ func TestRubricCopyDoesNotOverwrite(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(baks[0]); string(b) != "my edits" {
 		t.Error("backup does not hold the edits")
+	}
+}
+
+// A backup name that cannot be looked up (a file name near the 255-byte limit: the backup name is longer) ends the
+// command with the rename's error at once, the file left as it was; a name taken a thousand times over is an error
+// too, and no backup is replaced.
+func TestRubricBackupNameEnds(t *testing.T) {
+	fixtureEnv(t)
+	p := filepath.Join(t.TempDir(), strings.Repeat("r", 240)+".md") // 243 bytes
+	if err := os.WriteFile(p, []byte("my edits"), 0o644); err != nil {
+		t.Skip("this file system does not take a 243-byte name:", err)
+	}
+	type res struct {
+		errs string
+		rc   int
+	}
+	done := make(chan res, 1)
+	go func() { _, errs, rc := run(t, "rubric", "--copy-to", p, "--force"); done <- res{errs, rc} }()
+	select {
+	case r := <-done:
+		if r.rc != 1 || !strings.Contains(strings.ToLower(r.errs), "too long") {
+			t.Errorf("rc %d: %s", r.rc, r.errs)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("rubric --copy-to --force did not end")
+	}
+	if b, _ := os.ReadFile(p); string(b) != "my edits" {
+		t.Errorf("the file was changed: %q", b)
+	}
+	q := filepath.Join(t.TempDir(), "my.md")
+	now := time.Date(2026, 11, 30, 1, 2, 3, 0, time.Local)
+	base := q + ".bak-" + now.Format("20060102-150405")
+	_ = os.WriteFile(base, []byte("taken"), 0o644)
+	for i := 2; i <= 1000; i++ {
+		_ = os.WriteFile(fmt.Sprintf("%s-%d", base, i), []byte("taken"), 0o644)
+	}
+	if name, err := backupName(q, now); err == nil {
+		t.Errorf("every name taken: %q, no error", name)
+	}
+	_ = os.Remove(base + "-1000") // the last name is looked at too
+	if name, err := backupName(q, now); err != nil || name != base+"-1000" {
+		t.Errorf("-1000 free: %q %v", name, err)
+	}
+}
+
+// A second --force in the same second keeps both backups: a backup name already taken is never replaced.
+func TestRubricBackupNameTaken(t *testing.T) {
+	fixtureEnv(t)
+	p := filepath.Join(t.TempDir(), "my.md")
+	taken := map[string]bool{}
+	for i, edits := range []string{"first edits", "second edits"} {
+		_ = os.WriteFile(p, []byte(edits), 0o644)
+		now := time.Now()
+		for _, d := range []time.Duration{0, time.Second} { // the names this run can take, already in use
+			n := p + ".bak-" + now.Add(d).Format("20060102-150405")
+			if _, err := os.Stat(n); err != nil {
+				_ = os.WriteFile(n, []byte("taken"), 0o644)
+				taken[n] = true
+			}
+		}
+		if _, _, rc := run(t, "rubric", "--copy-to", p, "--force"); rc != 0 {
+			t.Fatalf("--force %d failed", i+1)
+		}
+	}
+	held := map[string]int{}
+	baks, _ := filepath.Glob(p + ".bak-*")
+	for _, b := range baks {
+		c, _ := os.ReadFile(b)
+		held[string(c)]++
+	}
+	if held["first edits"] != 1 || held["second edits"] != 1 || held["taken"] != len(taken) {
+		t.Errorf("backups: %v (%v)", held, baks)
 	}
 }
 

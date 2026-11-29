@@ -183,10 +183,15 @@ func TestArchiveFilesExistInExportedTree(t *testing.T) {
 // show yet. Remove an entry once NOTICE.md is updated.
 var noticePending = map[string]string{}
 
-// Every action in the workflows is pinned to a full commit SHA, with the version kept in a comment.
+// Every action in every workflow is pinned to a full commit SHA, with the version kept in a comment.
 func TestWorkflowActionsPinnedToSHA(t *testing.T) {
 	pinned := regexp.MustCompile(`^[\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+(\.\d+)*$`)
-	for _, f := range []string{"ci.yml", "release.yml"} {
+	files, _ := filepath.Glob(filepath.Join(root(), ".github", "workflows", "*.y*ml"))
+	if len(files) < 4 { // ci, release, packages, pages
+		t.Fatalf("workflows not found: %v", files)
+	}
+	for _, p := range files {
+		f := filepath.Base(p)
 		w := read(t, filepath.Join(".github", "workflows", f))
 		for _, m := range regexp.MustCompile(`(?m)^\s*-?\s*uses:\s*(.+?)\s*$`).FindAllStringSubmatch(w, -1) {
 			if !pinned.MatchString(m[1]) {

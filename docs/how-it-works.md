@@ -69,7 +69,7 @@ The in-depth check shows how many sessions are in the window, how many it will j
 
 ## What an in-depth check uses
 
-One judge call per session, plus one grouping call per tool, through the `claude` or `codex` CLI you are logged in with.
+One judge call per session, plus one grouping call per tool, through the `claude` or `codex` CLI you are logged in with (Antigravity CLI sessions: only through the judge you choose for them).
 
 - On a subscription, this counts against your plan's usage.
 - With an API key, it costs roughly $0.15 to $0.35 per session at list price. On the validation runs: Claude Opus $0.24–$0.32, gpt-6.2-astra $0.15–$0.21 per session.

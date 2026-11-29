@@ -32,32 +32,6 @@ func cardsTerm(x Text, m *Model, top []*Finding) []string {
 	return out
 }
 
-func judgesTerm(x Text, m *Model) []string {
-	var out []string
-	for _, v := range m.Verdicts {
-		out = append(out, x.Judge(v)+": "+x.VerdictLine(v))
-	}
-	switch {
-	case len(m.Verdicts) > 2:
-		out = append(out, Wrap(x.T["nocompare.many"], TermWidth, "")...)
-	case len(m.Verdicts) > 1:
-		out = append(out, Wrap(x.T["nocompare"], TermWidth, "")...)
-	}
-	return out
-}
-
-func factsTerm(x Text, m *Model) string {
-	parts := []string{}
-	if m.NSessions >= 0 {
-		parts = append(parts, x.T["h_sessions"]+" "+itoa(m.NSessions))
-	}
-	parts = append(parts, x.T["h_judged"]+" "+itoa(m.J))
-	if m.HasLeak {
-		parts = append(parts, x.T["h_spend"]+" "+x.Tr("h_spend_v", "s", Money(m.TotalUSD), "l", Money(m.LeakUSD)))
-	}
-	return strings.Join(parts, " · ")
-}
-
 // TerminalLeak is the leak-only cards appended to `leak`'s output.
 func TerminalLeak(m *Model) string {
 	x := NewText(m.Lang)

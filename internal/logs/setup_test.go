@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -549,16 +548,17 @@ func TestArgPipeline(t *testing.T) {
 
 // A large tool input (a 1 MB base64 blob) is read in linear time, and the folder hashes stay within their bound.
 func TestMentionsLargeInput(t *testing.T) {
-	blob := make([]byte, 1<<20)
-	for i := range blob {
-		blob[i] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[(i*7919+i/3)%64]
+	input := func(n int) string {
+		blob := make([]byte, n)
+		for i := range blob {
+			blob[i] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[(i*7919+i/3)%64]
+		}
+		return "data:" + string(blob) + " /home/u/.agents/skills/foo/SKILL.md" // privacy-ok: made-up path
 	}
+	in := map[int]string{1 << 18: input(1 << 18), 1 << 20: input(1 << 20)}
+	linear(t, "a base64 blob", 1<<18, func(n int) { (&Setup{}).mentions(in[n]) })
 	s := &Setup{}
-	start := time.Now()
-	s.mentions("data:" + string(blob) + " /home/u/.agents/skills/foo/SKILL.md") // privacy-ok: made-up path
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("1 MB input took %v", d)
-	}
+	s.mentions(in[1<<20])
 	if s.SkillMentions["skills/foo"] == 0 {
 		t.Error("the path after the blob was lost")
 	}

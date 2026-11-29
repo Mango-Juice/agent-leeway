@@ -13,13 +13,13 @@ go test ./...
 ```
 
 - **Go version.** The version is pinned in `go.mod`. Release builds use `CGO_ENABLED=0` and cover darwin, linux and windows on amd64 and arm64.
-- **No test calls a model.** Judges are stand-ins (`internal/testfake`) put on PATH as fake `claude` and `codex` executables.
+- **No test calls a model.** Judges are stand-ins (`internal/testfake`) put on PATH as fake `claude`, `codex` and `agy` executables.
 - **The install scripts are tested too.** `install.sh` runs in the Go tests. `install.ps1` runs on the Windows CI runners (`.github/scripts/test-install-ps1.ps1`).
 - **CI.** The workflow runs vet and the tests on Linux, macOS and Windows (x64 and arm64), and cross-builds all release targets. Every action is pinned to a commit SHA; `TestWorkflowActionsPinnedToSHA` fails otherwise.
 
 ## Fixtures
 
-`testdata/` holds synthetic Claude Code and Codex logs in several languages, canned judge answers, and expected outputs:
+`testdata/` holds synthetic Claude Code, Codex and Antigravity CLI logs in several languages, canned judge answers, and expected outputs:
 
 - **`testdata/expected/`** holds outputs of the original Python research implementation, which the Go program was ported from. They are compared under that implementation's frozen prices.
 - **`testdata/expected-go/`** holds Go-written expected outputs at the current default prices.

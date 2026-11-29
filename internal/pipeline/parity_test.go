@@ -1,7 +1,6 @@
 package pipeline
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -33,10 +32,11 @@ func buildFixtures(t *testing.T, cache *logs.FileCache) *Tables {
 // Gate 1 and 2 (tables): every intermediate table equals the Python reference's dump, row by row.
 func TestTablesMatchReference(t *testing.T) {
 	legacy(t)                                             // the Python reference's prices (docs/17 section 4)
+	dir := t.TempDir()                                    // one cache for the passes, new on every run
 	for _, withCache := range []bool{false, true, true} { // the second cached run reads from the file cache
 		var cache *logs.FileCache
 		if withCache {
-			cache = logs.NewFileCache(filepath.Join(os.TempDir(), "leeway-test-cache-"+t.Name()))
+			cache = logs.NewFileCache(filepath.Join(dir, "cache"))
 		}
 		tb := buildFixtures(t, cache)
 		out := t.TempDir()

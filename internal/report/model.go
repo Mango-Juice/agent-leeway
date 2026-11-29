@@ -244,15 +244,6 @@ type TierCount struct {
 	N    int
 }
 
-// NCopy is the number of lines and settings offered for the top findings.
-func (m *Model) NCopy() int {
-	n := 0
-	for _, f := range m.Top {
-		n += f.NCopy()
-	}
-	return n
-}
-
 // ---------------------------------------------------------------- text matching (docs/24 section 3.2)
 
 var (

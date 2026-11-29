@@ -12,30 +12,43 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/messages"
 )
 
-// agyCallCounter puts a fake agy and a fake codex on PATH (no claude): each judge call of the fake agy adds a line
-// to a file, so a test can see that agy was never called. Unix only (a shell script stands in for agy).
+// agyCallCounter puts a fake agy and a fake codex on PATH (no claude): copies of the test binary, each the fake of
+// the CLI it is named after. Every run of them records its argv, so a test can see that agy was never called to judge.
 func agyCallCounter(t *testing.T) func() int {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("a shell script stands in for agy")
-	}
 	exe, _ := os.Executable()
+	src, _ := os.ReadFile(exe)
 	bin := filepath.Join(t.TempDir(), "bin")
 	_ = os.MkdirAll(bin, 0o755)
-	calls := filepath.Join(t.TempDir(), "agy-calls")
-	for _, c := range []string{"agy", "codex"} {
-		count := ""
-		if c == "agy" {
-			count = "case \"$*\" in *--output-format*) echo x >> " + calls + ";; esac\n"
-		}
-		_ = os.WriteFile(filepath.Join(bin, c), []byte("#!/bin/sh\n"+count+"LEEWAY_FAKE_MODE="+c+"-cli exec "+exe+" \"$@\"\n"), 0o755)
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
 	}
+	for _, c := range []string{"agy", "codex"} {
+		if err := os.WriteFile(filepath.Join(bin, c+ext), src, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	argv := filepath.Join(t.TempDir(), "argv")
+	t.Setenv("LEEWAY_FAKE_BY_NAME", "1")
+	t.Setenv("LEEWAY_FAKE_ARGV", argv)
+	t.Setenv("LEEWAY_FAKE_MODE", "")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin:/bin")
 	t.Setenv("LEEWAY_JUDGE_CMD", "")
 	t.Setenv("LEEWAY_FAKE_TEXT", `{"events": [], "verdict": "as_intended", "verdict_reason": "ok", "summary": "ok"}`)
 	driftpkg.ResetPreflight()
 	t.Cleanup(driftpkg.ResetPreflight)
-	return func() int { b, _ := os.ReadFile(calls); return strings.Count(string(b), "x") }
+	return func() int { // the judge calls of agy (not --version or --help)
+		b, _ := os.ReadFile(argv)
+		n := 0
+		for _, line := range strings.Split(string(b), "\n") {
+			args := strings.Split(line, "\x00")
+			if strings.HasPrefix(filepath.Base(args[0]), "agy") && strings.Contains(line, "--output-format") {
+				n++
+			}
+		}
+		return n
+	}
 }
 
 // harsh says whether a screen text uses the words the agy lines leave to the docs (breach, suspension, warning).
@@ -48,11 +61,13 @@ func harsh(s string) bool {
 	return false
 }
 
-// offLines are the lines a check prints about Antigravity CLI sessions left unjudged because no judge was chosen.
-func offLines(errs string, lang string) []string {
-	T := messages.Drift
+// offLines are the lines a check prints about Antigravity CLI sessions left unjudged because no judge was chosen,
+// found with the texts of lang (the language is set back to English when the test ends).
+func offLines(t *testing.T, errs string, lang string) []string {
+	t.Helper()
 	messages.SetLang(lang)
-	why := T["agy_off_why"]
+	t.Cleanup(func() { messages.SetLang("en") })
+	why := messages.Drift["agy_off_why"]
 	var out []string
 	for _, l := range strings.Split(errs, "\n") {
 		if strings.Contains(l, "--model agy=agy") && strings.Contains(l, "Antigravity CLI") || l == why {
@@ -81,7 +96,7 @@ func TestAgyOffByDefault(t *testing.T) {
 				if rc != 0 {
 					t.Fatalf("%v: rc %d\n%s\n%s", args, rc, out, errs)
 				}
-				lines := offLines(errs, lang)
+				lines := offLines(t, errs, lang)
 				want := 1
 				if len(tool) > 0 && tool[1] == "agy" {
 					want = 2
@@ -155,7 +170,7 @@ func TestAgyChosen(t *testing.T) {
 				driftpkg.ResetPreflight()
 				args := append(append([]string{"drift", "--tool", "agy", "--since", "400d", "--lang", lang, "--cache", cache}, how.args...), mode...)
 				_, errs, rc := run(t, args...)
-				if rc != 0 || !hasNotice(errs, lang) || len(offLines(errs, lang)) != 0 || harsh(errs) {
+				if rc != 0 || !hasNotice(errs, lang) || len(offLines(t, errs, lang)) != 0 || harsh(errs) {
 					t.Errorf("%s %v: rc %d, notice %v\n%s", how.name, args, rc, hasNotice(errs, lang), errs)
 				}
 			}
@@ -179,7 +194,7 @@ func TestAgyChosen(t *testing.T) {
 	t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
 	for _, mode := range [][]string{{"--dry-run"}, {"--yes", "--no-grouping"}} {
 		_, errs, rc := run(t, append([]string{"drift", "--tool", "agy", "--model", "agy=claude"}, mode...)...)
-		if rc != 0 || !strings.Contains(errs, "go to Anthropic") || strings.Contains(errs, "antigravity.google") || len(offLines(errs, "en")) != 0 {
+		if rc != 0 || !strings.Contains(errs, "go to Anthropic") || strings.Contains(errs, "antigravity.google") || len(offLines(t, errs, "en")) != 0 {
 			t.Errorf("agy=claude %v: rc %d %s", mode, rc, errs)
 		}
 	}
@@ -196,7 +211,7 @@ func TestAgyOffLeavesOthersAlone(t *testing.T) {
 	without, _ := planned(t, "--max-sessions", "0")
 	t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
 	with, errs := planned(t, "--max-sessions", "0")
-	if len(without) == 0 || strings.Join(without, ",") != strings.Join(with, ",") || len(offLines(errs, "en")) != 1 {
+	if len(without) == 0 || strings.Join(without, ",") != strings.Join(with, ",") || len(offLines(t, errs, "en")) != 1 {
 		t.Errorf("planned without agy %v, with agy %v\n%s", without, with, errs)
 	}
 	for _, tool := range []string{"claude", "codex"} {

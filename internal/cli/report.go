@@ -35,14 +35,3 @@ func newModel(R *leak.Report, recs []py.Value, lang string, now, since time.Time
 	return report.NewModel(report.Input{Leak: R, Records: recs, Advice: cat, Lang: lang, Now: now, Since: since, Until: now,
 		PricesRead: config.Prices().Read, BundledRubric: bundledRubric(), QuoteChars: quoteChars, Groups: groups, LeftOut: leftOut})
 }
-
-// otherTool is the tool not chosen with --tool ("" when both are).
-func otherTool(tool string) string {
-	switch tool {
-	case "claude":
-		return "codex"
-	case "codex":
-		return "claude"
-	}
-	return ""
-}

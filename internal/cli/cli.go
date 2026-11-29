@@ -51,7 +51,7 @@ func Main(args []string, out, errw io.Writer) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintf(w, "%s: occasional check-up of your AI coding agent logs (Claude Code, Codex): mechanical cost leaks and intent drift.\n\n", meta.DisplayName)
+	fmt.Fprintf(w, "%s: occasional check-up of your AI coding agent logs (Claude Code, Codex, Antigravity CLI): mechanical cost leaks and intent drift.\n\n", meta.DisplayName)
 	fmt.Fprintf(w, "usage: %s <command> [options]   (%s <command> -h for its options; %s --version)\n\ncommands:\n", config.Name, config.Name, config.Name)
 	order := []string{"leak", "drift", "report", "compare", "idle", "rubric", "prices", "privacy", "install-skills", "uninstall-skills", "self-update"}
 	for _, n := range order {
@@ -152,8 +152,8 @@ func statsLine(s logs.Stats) string {
 	}
 	if n > 0 {
 		var kinds []string
-		for k, v := range s.Unknown {
-			kinds = append(kinds, fmt.Sprintf("%s x%d", k, v))
+		for _, k := range s.UnknownKinds() {
+			kinds = append(kinds, fmt.Sprintf("%s x%d", k, s.Unknown[k]))
 		}
 		if len(kinds) > 6 {
 			kinds = append(kinds[:6], "…")

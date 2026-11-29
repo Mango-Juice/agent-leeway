@@ -7,7 +7,7 @@ Every command prints its options with `-h`.
 | Command | What it does | Sends anything? |
 |---|---|---|
 | `agent-leeway leak` | Cost leaks by cause and habit, direct conversations vs automation, compared with the previous window | No |
-| `agent-leeway drift` | Judges recent sessions for drift, then groups the problems by meaning. Asks before it starts | Session excerpts, to that session's own provider |
+| `agent-leeway drift` | Judges recent sessions for drift, then groups the problems by meaning. Asks before it starts | Session excerpts, to that session's own provider (Antigravity CLI sessions: only to the judge you choose for them, and nowhere without one) |
 | `agent-leeway report` | The cost check plus the drift results judged so far, compared with the previous period (cost) and your last in-depth check (drift), as an HTML file, a Markdown file and a terminal summary | Only with `--run-drift` |
 | `agent-leeway compare <before.json> <after.json>` | Compares two `leak --json` outputs by habit and automation | No |
 | `agent-leeway idle [--days 3]` | Recent sessions whose prompt cache has probably expired, and what resuming would cost | No |
@@ -23,7 +23,7 @@ Every command prints its options with `-h`.
 |---|---|
 | `--since 30d` | Window: `30d`, `2w`, `12h` and so on |
 | `--tool claude\|codex\|agy\|all` | Which tool's sessions (`agy` is the Antigravity CLI). Default `all` from a terminal; the skill passes the calling tool. In `report` it limits only the drift part |
-| `--lang en\|ko` | Language of the summary and report. Default: settings `"language"`, then `LC_ALL` / `LANG`, then English |
+| `--lang en\|ko` | Language of the summary and report (`privacy` takes it too). Default: settings `"language"`, then `LC_ALL` / `LANG`, then English |
 | `--claude-dir`, `--codex-dir`, `--agy-dir` | Read logs from another folder (`idle` and `privacy` take these too). The Antigravity CLI folder can also be set with `LEEWAY_AGY_DIR` or `"agy_dir"` in settings.json |
 | `--no-archived` | Skip Codex `archived_sessions` |
 | `--refresh` | Ignore the cache and read the logs again |

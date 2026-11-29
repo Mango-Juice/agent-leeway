@@ -32,7 +32,7 @@ body:
     id: agents
     attributes:
       label: Agent CLI versions (if relevant)
-      description: Output of `claude --version` and/or `codex --version`
+      description: Output of `claude --version`, `codex --version` and/or `agy --version`
   - type: textarea
     id: command
     attributes:

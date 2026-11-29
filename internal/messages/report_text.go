@@ -1,4 +1,4 @@
-// Code generated from the report message catalogue (docs/24 section 8); edit here, keep en and ko in step.
+// The report's labels and short lines in English and Korean; edit here, keep en and ko in step.
 
 package messages
 

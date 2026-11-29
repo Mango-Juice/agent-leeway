@@ -237,9 +237,6 @@ func AgyDir() string {
 	return filepath.Join(Home(), ".gemini", "antigravity-cli", "brain")
 }
 
-// CodexArchivedDir is Codex's archived_sessions folder (read after sessions; files already seen are skipped).
-func CodexArchivedDir() string { return filepath.Join(CodexHome(), "archived_sessions") }
-
 // CacheDir is the local cache (never sent anywhere).
 func CacheDir() string {
 	if v := env("LEEWAY_CACHE"); v != "" {

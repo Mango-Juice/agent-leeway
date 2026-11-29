@@ -83,3 +83,55 @@ func TestPackagesWorkflow(t *testing.T) {
 		t.Error("packages.yml must not use any secret besides the workflow's own token")
 	}
 }
+
+// A file that cannot be written is an error, and nothing says it was written.
+func TestWriteFailureIsAnError(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "notadir")
+	if err := os.WriteFile(root, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var said strings.Builder
+	err := writePackages(root, map[string]string{"Formula/agent-leeway.rb": "f", "bucket/agent-leeway.json": "b"}, &said)
+	if err == nil || strings.Contains(said.String(), "wrote") {
+		t.Errorf("err %v, said %q", err, said.String())
+	}
+	ok := t.TempDir()
+	said.Reset()
+	if err := writePackages(ok, map[string]string{"Formula/agent-leeway.rb": "f"}, &said); err != nil || !strings.Contains(said.String(), "wrote") {
+		t.Errorf("a good folder: err %v, said %q", err, said.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(ok, "Formula", "agent-leeway.rb")); string(b) != "f" {
+		t.Errorf("not written: %q", b)
+	}
+}
+
+// The package description names every tool Leeway reads and fits Homebrew's 80 characters.
+func TestDescription(t *testing.T) {
+	for _, w := range []string{"Claude Code", "Codex", "Antigravity CLI"} {
+		if !strings.Contains(desc, w) {
+			t.Errorf("desc lacks %s: %s", w, desc)
+		}
+	}
+	if len(desc) > 80 {
+		t.Errorf("desc is %d characters", len(desc))
+	}
+}
+
+// The "wrote" lines come in the same order on every run.
+func TestWriteOrder(t *testing.T) {
+	files := map[string]string{"Formula/agent-leeway.rb": "f", "bucket/agent-leeway.json": "b", "a/x": "x", "z/y": "y"}
+	var first string
+	for i := 0; i < 30; i++ {
+		root := t.TempDir()
+		var said strings.Builder
+		if err := writePackages(root, files, &said); err != nil {
+			t.Fatal(err)
+		}
+		got := strings.ReplaceAll(said.String(), root, "")
+		if i == 0 {
+			first = got
+		} else if got != first {
+			t.Fatalf("run %d:\n%s\nfirst:\n%s", i+1, got, first)
+		}
+	}
+}

@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -111,8 +113,30 @@ func say(w io.Writer, s string) { fmt.Fprintln(w, py.ReplaceSurrogates(s, "�")
 
 func verdictCounts(D py.Value) string {
 	v := D.Get("verdicts")
+	rank := map[string]int{}
+	for i, k := range drift.Verdicts { // a fixed order, the rubric's (R11), not the order the records came in
+		rank[k] = i
+	}
+	idx := make([]int, len(v.O.Keys))
+	for i := range idx {
+		idx[i] = i
+	}
+	r := func(k string) int {
+		if x, ok := rank[k]; ok {
+			return x
+		}
+		return len(rank)
+	}
+	sort.SliceStable(idx, func(a, b int) bool {
+		ka, kb := v.O.Keys[idx[a]], v.O.Keys[idx[b]]
+		if ra, rb := r(ka), r(kb); ra != rb {
+			return ra < rb
+		}
+		return ka < kb
+	})
 	var parts []string
-	for i, k := range v.O.Keys {
+	for _, i := range idx {
+		k := v.O.Keys[i]
 		l := k
 		if x, ok := messages.Verdict[k]; ok {
 			l = x
@@ -120,6 +144,34 @@ func verdictCounts(D py.Value) string {
 		parts = append(parts, l+" "+py.PyStr(v.O.Vals[i]))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// judgeModels are the judging models of the records, by tool (Claude Code, Codex, Antigravity CLI), then name.
+func judgeModels(recs []py.Value, D py.Value) string {
+	tool := map[string]string{}
+	for _, r := range recs {
+		m := r.Get("model").Or(r.Get("tier"))
+		if m.K == py.Str {
+			if _, ok := tool[m.S]; !ok {
+				tool[m.S] = r.Get("tool").S
+			}
+		}
+	}
+	rank := map[string]int{"claude": 0, "codex": 1, "agy": 2}
+	r := func(m string) int {
+		if x, ok := rank[tool[m]]; ok {
+			return x
+		}
+		return len(rank)
+	}
+	ms := append([]string(nil), D.Get("models").O.Keys...)
+	sort.SliceStable(ms, func(a, b int) bool {
+		if ra, rb := r(ms[a]), r(ms[b]); ra != rb {
+			return ra < rb
+		}
+		return ms[a] < ms[b]
+	})
+	return strings.Join(ms, ", ")
 }
 
 func cmdDrift(args []string, out, errw io.Writer, quietSummary bool) int {
@@ -158,13 +210,11 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 			return 0
 		}
 		say(errw, fmtT(T["agy_unlock_list"], "n", len(res.Released)))
-		for _, f := range res.Released {
+		for _, f := range releasedInOrder(res.Released) {
 			say(errw, fmtT(T["agy_unlock_item"], "id", f.ID, "at", f.At, "kind", T["agy_refusal_"+f.Kind], "v", f.Version))
 		}
 		if len(res.Failed) > 0 {
-			for p, e := range res.Failed {
-				say(errw, fmtT(T["agy_unlock_unwritten"], "path", p, "msg", e.Error()))
-			}
+			sayUnwritten(errw, res.Failed)
 			if len(res.Written) == 0 {
 				return 1
 			}
@@ -213,11 +263,10 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	for _, t := range tools {
 		tiers[t] = drift.JudgeTier(t, ov)
 		userSet[t] = ov[t] != "" || config.UserSettings().Judge[t] != ""
-		if t == "agy" && !userSet[t] {
-			tiers[t], agyOff = "", true
-		}
-		if t == "agy" && (tiers[t] == "agy:" || tiers[t] == "agy:default") {
-			tiers[t], agyNoModel = "", true
+		if t == "agy" {
+			var st agyJudgeState
+			tiers[t], st = agyJudge(ov)
+			agyOff, agyNoModel = st == agyJudgeOff, st == agyJudgeNoModel
 		}
 		if t == "agy" && tiers[t] == "" {
 			delete(tiers, t) // not judged in this run: said below when there are any
@@ -325,10 +374,8 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 			if o.tool == "agy" {
 				say(errw, T["agy_off_why"])
 			}
-		case agyNoModel:
+		case agyNoModel: // the only other way to leave tiers["agy"] empty (agyJudge)
 			say(errw, fmtT(T["agy_no_judge_model"], "n", noAgyJudge))
-		default:
-			say(errw, fmtT(T["agy_no_judge"], "n", noAgyJudge))
 		}
 		if len(sel) == 0 && !agyOff {
 			return 2
@@ -419,7 +466,8 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	}
 	items := drift.Prepare(drift.NewRenderer(tb), sel, rb, tiers, !o.noCurrent)
 	if o.budget > 0 {
-		for _, t := range tiers {
+		for _, tool := range sortedKeys(tiers) { // the first unpriced tier in a fixed order
+			t := tiers[tool]
 			if _, ok := config.JudgeUSD(t, config.Usage{}); !ok && config.MeasuredUSDPerSession(t) == 0 {
 				say(errw, fmtT(T["budget_unpriced"], "tier", t, "b", o.budget))
 				return 2
@@ -518,7 +566,7 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 		if nTools > 1 { // --tool all: say which tool
 			key = "judge_model_tool"
 		}
-		say(errw, fmtT(T[key], "tool", messages.Tool[t], "name", modelLabel(judgeProvider(tier), tier, expected[t])))
+		say(errw, fmtT(T[key], "tool", messages.Tool[t], "name", modelLabel(judgeProvider(tier), tier)))
 	}
 	if n := countTool(todo, "agy"); n > 0 { // where Antigravity CLI sessions go, and what that means (consent text)
 		if p := judgeProvider(tiers["agy"]); p == "agy" { // chosen by the user: Google's notice first, every time
@@ -712,7 +760,7 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 				}
 				_, nm, _ := strings.Cut(cands[0].Tier, ":")
 				model := joinModels(o.model, t+"="+nm)
-				say(errw, fmtT(T["model_next"], "name", modelLabel(t, cands[0].Tier, cands[0]), "done", res.Done, "cmd", followUp(o, model)))
+				say(errw, fmtT(T["model_next"], "name", modelLabel(t, cands[0].Tier), "done", res.Done, "cmd", followUp(o, model)))
 				if !o.yes && isTerminal(os.Stdin) { // the dry run of the next model, then the usual approval question
 					o2 := *o
 					o2.model = model
@@ -741,8 +789,10 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	}
 	if !quietSummary {
 		keys := map[string]bool{}
+		var order []string
 		for _, s := range sel {
 			keys[s.Key] = true
+			order = append(order, s.Key)
 		}
 		var recs []py.Value
 		for _, r := range drift.LoadResults(cache) {
@@ -750,10 +800,11 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 				recs = append(recs, r)
 			}
 		}
+		recs = drift.InSessionOrder(recs, order) // not the order judge calls running at once ended in
 		D := drift.Summarize(recs, 60)
 		if D.Get("n_sessions").Truthy() {
 			say(out, fmtT(T["result"], "n", D.Get("n_sessions"), "verdicts", verdictCounts(D), "defects", D.Get("n_defects"),
-				"models", strings.Join(D.Get("models").O.Keys, ", "), "extra", summaryExtra(D)))
+				"models", judgeModels(recs, D), "extra", summaryExtra(D)))
 			if !config.Legacy {
 				m := newModel(nil, recs, config.Language(o.lang), now, since, 0, shownGroups(drift.LoadGroups(cache), groupOn), leftOut, errw)
 				say(out, "")
@@ -871,8 +922,10 @@ func cmdReport(args []string, out, errw io.Writer) int {
 	}
 	sel := drift.Select(tb, since, now.Add(time.Minute), tools, o.project, o.includeAuto, 0)
 	keys := map[string]bool{}
+	var order []string
 	for _, s := range sel {
 		keys[s.Key] = true
+		order = append(order, s.Key)
 	}
 	all := drift.LoadResults(o.cacheDir()) // read once: the window, the per-tool counts and the comparison use it
 	var recs []py.Value
@@ -881,6 +934,7 @@ func cmdReport(args []string, out, errw io.Writer) int {
 			recs = append(recs, r)
 		}
 	}
+	recs = drift.InSessionOrder(recs, order) // not the order judge calls running at once ended in
 	// Per tool: sessions in the window, and how many have a judged result. A report asked for one tool shows
 	// only that tool's drift results and says how many of the other tool's are kept out; the summary ends with
 	// the asked-for tools' sessions that were never judged (an agent offers the drift check from it).
@@ -1015,8 +1069,11 @@ func cmdRubric(args []string, out, errw io.Writer) int {
 				say(errw, fmtT(messages.Cli["rubric_exists"], "path", *copyTo))
 				return 1
 			}
-			bak := *copyTo + ".bak-" + time.Now().Format("20060102-150405")
-			if err := os.Rename(*copyTo, bak); err != nil {
+			bak, err := backupName(*copyTo, time.Now())
+			if err == nil {
+				err = os.Rename(*copyTo, bak)
+			}
+			if err != nil {
 				say(errw, err.Error())
 				return 1
 			}
@@ -1132,7 +1189,7 @@ func expectedCandidates(tool, version string, older bool, cache string) []drift.
 
 // modelLabel is the readable name of the model expected to judge ("GPT-6.2 Astra", "the Codex default model").
 // The checked status is not shown here (only in --json and in the report's "checked by" line).
-func modelLabel(tool, tier string, c drift.Candidate) string {
+func modelLabel(tool, tier string) string {
 	if strings.HasSuffix(tier, ":default") {
 		return fmtT(messages.Drift["model_cli_default"], "tool", messages.Tool[tool])
 	}
@@ -1181,24 +1238,87 @@ func followUp(o *driftOpts, model string) string {
 		}
 		a = append(a, "--"+f[0])
 		if f[1] != "" {
-			v := f[1]
-			if strings.ContainsAny(v, " \t\"'") {
-				v = "'" + strings.ReplaceAll(v, "'", "'\\''") + "'"
-			}
-			a = append(a, v)
+			a = append(a, argQuote(f[1], runtime.GOOS))
 		}
 	}
-	return strings.Join(append(a, "--model", model), " ")
+	return strings.Join(append(a, "--model", argQuote(model, runtime.GOOS)), " ")
 }
 
-// agyJudgeChoice is the judge chosen for Antigravity CLI sessions, by --model agy=... or settings.json "judge":
-// "agy", "claude" or "codex", or "off" when none is chosen (judging them is off by default).
-func agyJudgeChoice(o *driftOpts) string {
-	tier := parseModels(o.model)["agy"]
-	if tier == "" {
-		tier = config.UserSettings().Judge["agy"]
+// shellSafe are the arguments a POSIX shell passes on as they are; psSafe the same for PowerShell (Windows), which
+// also splits an argument at a comma.
+var shellSafe, psSafe = regexp.MustCompile(`^[A-Za-z0-9_./=:,-]+$`), regexp.MustCompile(`^[A-Za-z0-9_./=:-]+$`)
+
+// argQuote quotes an argument of a command to copy into a shell: as it is when it holds only safe characters, else in
+// single quotes, so nothing in it ($(...), backquotes, ;, |, *) is run or expanded. A single quote inside is closed,
+// escaped and reopened in POSIX shells, and doubled in PowerShell, which also reads the curly single quotes
+// (U+2018 to U+201B) as single quotes: each of them is doubled too.
+func argQuote(v, goos string) string {
+	if goos == "windows" {
+		if psSafe.MatchString(v) {
+			return v
+		}
+		var b strings.Builder
+		b.WriteByte('\'')
+		for _, r := range v {
+			b.WriteRune(r)
+			switch r {
+			case '\'', '\u2018', '\u2019', '\u201A', '\u201B':
+				b.WriteRune(r)
+			}
+		}
+		b.WriteByte('\'')
+		return b.String()
 	}
-	if tier == "" || tier == "agy:" || tier == "agy:default" { // "agy=" names no model: drift does not judge with it
+	if shellSafe.MatchString(v) {
+		return v
+	}
+	return "'" + strings.ReplaceAll(v, "'", "'\\''") + "'"
+}
+
+// backupName is the name a file is moved to before it is replaced: the time to the second, and a number after it
+// when that name is taken (a second backup in the same second must not replace the first). It always ends: a name
+// that cannot be looked up for another reason than not being there (too long, say) is returned as it is, so the
+// rename that follows reports that error, and when 1000 names are all taken it is an error (no backup is replaced).
+func backupName(p string, now time.Time) (string, error) {
+	base := p + ".bak-" + now.Format("20060102-150405")
+	for i := 1; i <= 1000; i++ {
+		bak := base
+		if i > 1 {
+			bak = fmt.Sprintf("%s-%d", base, i)
+		}
+		if _, err := os.Lstat(bak); err != nil {
+			return bak, nil // free, or an error the rename will say
+		}
+	}
+	return "", fmt.Errorf("no free backup name for %s (%s-2 to -1000 are taken)", p, base)
+}
+
+// agyJudgeState says whether a judge is chosen for Antigravity CLI sessions.
+type agyJudgeState int
+
+const (
+	agyJudgeChosen  agyJudgeState = iota // a judge tier is chosen
+	agyJudgeOff                          // none chosen: judging them is off by default
+	agyJudgeNoModel                      // "agy=" (or agy:default) names no model: agy's default would be used unnamed, so it is not
+)
+
+// agyJudge is the one answer to whether and how Antigravity CLI sessions are judged (--model agy=..., then
+// settings.json "judge"), for drift and for report --json alike: the tier, or "" with why there is none.
+func agyJudge(ov map[string]string) (string, agyJudgeState) {
+	if ov["agy"] == "" && config.UserSettings().Judge["agy"] == "" {
+		return "", agyJudgeOff
+	}
+	if tier := drift.JudgeTier("agy", ov); tier != "agy:" && tier != "agy:default" {
+		return tier, agyJudgeChosen
+	}
+	return "", agyJudgeNoModel
+}
+
+// agyJudgeChoice is the judge chosen for Antigravity CLI sessions: "agy", "claude" or "codex", or "off" when none
+// is (judging them is off by default; "agy=" with no model counts as none).
+func agyJudgeChoice(o *driftOpts) string {
+	tier, st := agyJudge(parseModels(o.model))
+	if st != agyJudgeChosen {
 		return "off"
 	}
 	return judgeProvider(tier)
@@ -1256,5 +1376,35 @@ func sayCallerLeftOut(errw io.Writer, callers []drift.Selected, tiers map[string
 			say(errw, messages.Drift["caller_left_out"])
 			return
 		}
+	}
+}
+
+// sortedKeys are a map's keys in order, for output that must be the same on every run.
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// releasedInOrder are the released refusals by when they happened, then id: the judge log has them in the order
+// the judge runs ended, which several runs at once do not keep from one check to the next.
+func releasedInOrder(rs []drift.AgyRefusal) []drift.AgyRefusal {
+	out := append([]drift.AgyRefusal(nil), rs...)
+	sort.SliceStable(out, func(a, b int) bool {
+		if out[a].At != out[b].At {
+			return out[a].At < out[b].At
+		}
+		return out[a].ID < out[b].ID
+	})
+	return out
+}
+
+// sayUnwritten says which judge logs a release could not be written to, by path (the same order on every run).
+func sayUnwritten(errw io.Writer, failed map[string]error) {
+	for _, p := range sortedKeys(failed) {
+		say(errw, fmtT(messages.Drift["agy_unlock_unwritten"], "path", p, "msg", failed[p].Error()))
 	}
 }

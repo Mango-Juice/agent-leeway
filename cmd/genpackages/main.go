@@ -9,15 +9,17 @@ import (
 	"bufio"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/Mango-Juice/agent-leeway/internal/meta"
 )
 
-const desc = "Occasional check-up of Claude Code and Codex logs (cost leaks and intent drift)"
+const desc = "Check-up of Claude Code, Codex and Antigravity CLI logs: cost leaks and drift"
 
 var (
 	versionRe = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)$`)
@@ -94,7 +96,7 @@ end
 
 // skillNote is shown after a Homebrew or Scoop install, which cannot add the skill for the user. Plain text
 // with no quotes, backslashes or #{}: it goes into a Ruby heredoc and a JSON string unchanged.
-const skillNote = "To add the skill to Claude Code and Codex, run once: agent-leeway install-skills. Then ask your agent for a leeway report."
+const skillNote = "To add the skill to Claude Code, Codex and the Antigravity CLI, run once: agent-leeway install-skills. Then ask your agent for a leeway report."
 
 // Manifest is the Scoop manifest text (checkver and autoupdate against the GitHub releases).
 func Manifest(version string, sums map[string]string) string {
@@ -160,15 +162,31 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	for path, text := range map[string]string{"Formula/agent-leeway.rb": Formula(m[1], sums), "bucket/agent-leeway.json": Manifest(m[1], sums)} {
-		p := filepath.Join(*out, path)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err == nil {
+	if err := writePackages(*out, map[string]string{"Formula/agent-leeway.rb": Formula(m[1], sums), "bucket/agent-leeway.json": Manifest(m[1], sums)}, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+// writePackages writes each file below root and says "wrote <path>" for it; the first error stops it (nothing is
+// said for a file that was not written).
+func writePackages(root string, files map[string]string, w io.Writer) error {
+	paths := make([]string, 0, len(files))
+	for path := range files {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths) // the same "wrote" lines in the same order on every run
+	for _, path := range paths {
+		text := files[path]
+		p := filepath.Join(root, path)
+		err := os.MkdirAll(filepath.Dir(p), 0o755)
+		if err == nil {
 			err = os.WriteFile(p, []byte(text), 0o644)
 		}
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			return err
 		}
-		fmt.Println("wrote", p)
+		fmt.Fprintln(w, "wrote", p)
 	}
+	return nil
 }

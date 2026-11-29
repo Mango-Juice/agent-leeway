@@ -3,7 +3,7 @@
 # Downloads the release zip for this system from GitHub Releases, checks it against checksums.txt, puts
 # agent-leeway.exe and its license texts in %LOCALAPPDATA%\Programs\agent-leeway and adds that folder to the USER Path only.
 # No administrator rights; the machine Path is never changed. Then runs `agent-leeway install-skills --auto`, which
-# adds the skill for Claude Code and Codex if their folders exist (a SKILL.md it did not write is backed up first).
+# adds the skill for Claude Code and Codex (also read by the Antigravity CLI) if their folders exist (a SKILL.md it did not write is backed up first).
 # Optional: $env:LEEWAY_VERSION = 'v0.1.0' (default: latest), $env:LEEWAY_RELEASE_BASE = '<url>',
 # $env:LEEWAY_NO_SKILLS = '1' (install the program only).
 # Everything runs inside a script block, so nothing (variables, $ErrorActionPreference) is left in the caller's
@@ -72,7 +72,7 @@
     } finally {
       $Key.Close()
     }
-    # The skill for Claude Code and Codex. Never fails the install: the program is in place either way.
+    # The skill for Claude Code and Codex (the Antigravity CLI reads the Codex copy). Never fails the install: the program is in place either way.
     # install-skills --auto: 0 = written or up to date, 3 = no agent folder found (it says so), else an error.
     $Installed = Join-Path $Dest "$Name.exe"
     $Skills = $false
@@ -104,9 +104,9 @@
       elseif ($Rc -ne 3) { Write-Host "Skills: not added (see the message above). The program is installed; run ``$Name install-skills`` to try again." }
     }
     if ($Skills) {
-      Write-Host "Next: ask Claude Code or Codex for a `"leeway report`". In a terminal instead: $Name report"
+      Write-Host "Next: ask Claude Code, Codex or the Antigravity CLI for a `"leeway report`". In a terminal instead: $Name report"
     } else {
-      Write-Host "Next: run ``$Name install-skills`` once (after installing Claude Code or Codex, if neither is here), then ask Claude Code or Codex for a `"leeway report`". In a terminal instead: $Name report"
+      Write-Host "Next: run ``$Name install-skills`` once (after installing Claude Code, Codex or the Antigravity CLI, if none is here), then ask Claude Code, Codex or the Antigravity CLI for a `"leeway report`". In a terminal instead: $Name report"
     }
   } finally {
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue

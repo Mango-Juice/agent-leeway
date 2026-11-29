@@ -1,6 +1,6 @@
 # Install
 
-Leeway is one executable. It needs nothing else installed: no Go, Python or Node. For the in-depth check you also need the official `claude` or `codex` CLI, installed and logged in.
+Leeway is one executable. It needs nothing else installed: no Go, Python or Node. For the in-depth check you also need the official `claude` or `codex` CLI, installed and logged in. Antigravity CLI sessions are checked in depth only with a judge you choose for them (`agy` itself, `claude` or `codex`).
 
 ## One-line installer
 
@@ -24,9 +24,9 @@ irm https://raw.githubusercontent.com/Mango-Juice/agent-leeway/main/install/inst
 - Puts `agent-leeway.exe` in `%LOCALAPPDATA%\Programs\agent-leeway` and adds that folder to your user Path. No administrator rights; the machine Path is not changed.
 - `$env:LEEWAY_VERSION` and `$env:LEEWAY_INSTALL_DIR` work the same way.
 
-Both installers then add the skill to every agent they find (a `~/.claude` or `~/.codex` folder), and print one line per agent with the undo command, for example `Claude Code: added the skill: <path> (undo: agent-leeway uninstall-skills --claude)`.
+Both installers then add the skill to every agent they find (a `~/.claude` or `~/.codex` folder, or `~/.gemini/antigravity-cli`: the Antigravity CLI reads the Codex copy in `~/.agents/skills`), and print one line per agent with the undo command, for example `Claude Code: added the skill: <path> (undo: agent-leeway uninstall-skills --claude)`.
 
-- If neither folder exists, they print `Skills: not added. No Claude Code or Codex found on this computer …` and the program is still installed. Run `agent-leeway install-skills` after you install Claude Code or Codex.
+- If none of these folders exists, they print `Skills: not added. No Claude Code, Codex or Antigravity CLI found on this computer …` and the program is still installed. Run `agent-leeway install-skills` after you install Claude Code, Codex or the Antigravity CLI.
 - To install the program only, set `LEEWAY_NO_SKILLS=1` (PowerShell: `$env:LEEWAY_NO_SKILLS = '1'`).
 - Running the installer again leaves the skills as they are, or updates them.
 
@@ -76,7 +76,7 @@ agent-leeway install-skills --codex    # Codex: ~/.agents/skills/agent-leeway/
 agent-leeway install-skills --dry-run  # show what would change
 ```
 
-- Each agent gets its own copy. The Claude Code copy judges only Claude Code sessions, and the Codex copy only Codex sessions, so a check started in one tool never uses the other provider's plan.
+- Each agent gets its own copy. The Claude Code copy judges only Claude Code sessions, and the Codex copy only Codex sessions, so a check started in one tool never uses the other provider's plan. The Antigravity CLI reads the Codex copy, which tells it to pass `--tool agy`.
 - The skill tells the agent to run `agent-leeway` commands, so it works the same in bash, zsh and PowerShell.
 - An existing skill with the same name, or a copy you edited, is backed up first.
 

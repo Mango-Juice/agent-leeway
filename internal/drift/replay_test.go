@@ -15,6 +15,7 @@ import (
 
 // The test binary doubles as the fake judge (LEEWAY_FAKE_MODE set), see internal/testfake.
 func TestMain(m *testing.M) {
+	AgyTranscriptPoll = 10 * time.Millisecond // the fake agy saves its transcript before it ends
 	if mode := os.Getenv("LEEWAY_FAKE_MODE"); mode != "" {
 		os.Exit(testfake.Main(mode))
 	}

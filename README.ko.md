@@ -17,7 +17,7 @@ Leeway(`agent-leeway`)는 내 컴퓨터에 쌓인 Claude Code와 Codex 세션 �
 
 ## 설치
 
-**Claude Code나 Codex에 이렇게 말하면 됩니다.**
+**Claude Code, Codex, Antigravity CLI 중 하나에 이렇게 말하면 됩니다.**
 
 ```text
 Mango-Juice/agent-leeway 설치해줘
@@ -29,7 +29,7 @@ Mango-Juice/agent-leeway 설치해줘
 Mango-Juice/agent-leeway 최신 버전으로 업데이트해줘
 ```
 
-직접 설치하려면 시스템에 맞는 명령을 실행하세요. 프로그램을 설치하고, 에이전트에게 말로 리포트를 부탁할 수 있도록 Claude Code와 Codex에 스킬까지 추가합니다.
+직접 설치하려면 시스템에 맞는 명령을 실행하세요. 프로그램을 설치하고, 에이전트에게 말로 리포트를 부탁할 수 있도록 Claude Code와 Codex에 스킬까지 추가합니다(Antigravity CLI는 Codex용 스킬을 읽습니다).
 
 macOS, Linux:
 
@@ -57,7 +57,7 @@ Homebrew, Scoop, `npx skills`, 직접 내려받기, 체크섬 확인, Windows �
 
 ## 사용법
 
-**Claude Code나 Codex에 이렇게 말하세요.**
+**Claude Code, Codex, Antigravity CLI 중 하나에 이렇게 말하세요.**
 
 ```text
 Leeway 리포트 만들어줘
@@ -74,7 +74,7 @@ agent-leeway drift --lang ko             # 정밀 점검 실행 (시작 전에 �
 agent-leeway report --lang ko            # 리포트: 비용 점검 + 지금까지 정밀 점검한 결과
 ```
 
-기본으로 최근 30일을 보고, 그중 아직 점검하지 않은 가장 최근 세션 50개까지 정밀 점검합니다. 명령과 옵션 전체는 [docs/commands.md](docs/commands.md)에 있습니다.
+기본으로 최근 30일을 보고, 그중 아직 점검하지 않은 가장 최근 세션 50개까지 정밀 점검합니다(Antigravity CLI 세션은 판정자를 골랐을 때 30개까지). 명령과 옵션 전체는 [docs/commands.md](docs/commands.md)에 있습니다.
 
 ## 리포트에 나오는 것
 

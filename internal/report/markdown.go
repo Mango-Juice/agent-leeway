@@ -50,46 +50,12 @@ func sessionsWorstFirst(m *Model) []*Record {
 	return rs
 }
 
-func leaksByUSD(m *Model) []*Finding {
-	ls := append([]*Finding(nil), m.Leak...)
-	sort.SliceStable(ls, func(a, b int) bool { return ls[a].USD > ls[b].USD })
-	return ls
-}
-
 func countVerdict(m *Model, v string) int {
 	n := 0
 	for _, j := range m.Verdicts {
 		n += j.Counts[v]
 	}
 	return n
-}
-
-func adviceMD(x Text, f *Finding) []string {
-	var md []string
-	for _, a := range f.Advice {
-		tool := ""
-		if len(f.Advice) > 1 {
-			tool = " (" + x.Tool(a.Tool) + ")"
-		}
-		md = append(md, "- **"+x.T["do"]+"**"+tool+": "+x.Do(a, code))
-		for _, s := range a.A.Sources {
-			md = append(md, "  - "+x.Basis(a.A.Basis)+": "+link(s.Title, s.URL)+", "+s.Read+": “"+mq(s.Claim)+"”")
-		}
-	}
-	for _, a := range f.Against {
-		md = append(md, "- "+x.T["against"]+": "+pickLabel(a.Note, x.Lang)+" ("+link(a.Title, a.URL)+")")
-	}
-	return md
-}
-
-func whereText(f *Finding) string {
-	var parts []string
-	for _, k := range []string{"weekday", "time", "project"} {
-		if w, ok := f.Where[k]; ok && w.Top != "" {
-			parts = append(parts, w.Top+" "+Pct(w.Share))
-		}
-	}
-	return strings.Join(parts, ", ")
 }
 
 func joinPre(xs []string, sep string) string {

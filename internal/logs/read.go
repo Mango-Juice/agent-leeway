@@ -12,6 +12,7 @@ import (
 	"hash/crc32"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/Mango-Juice/agent-leeway/internal/py"
@@ -19,18 +20,13 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-// Line is one decoded line of a log file.
-type Line struct {
-	V   py.Value
-	Err bool // not valid JSON (a broken or partial line)
-}
-
 // ReadLines streams the lines of a plain or zstd-compressed (*.zst) JSONL file, calling fn for each line
 // that is a JSON value. Lines are split on "\n" only, a trailing "\r" is removed, invalid UTF-8 is replaced as
 // Python's errors='replace' does, and there is no line-length limit (lines of many MB are normal).
-// stats counts what could not be used.
+// stats counts what could not be used. The values' strings do not share memory with the line (handleOwned), so
+// what a parser keeps from a line of many MB does not keep the whole line alive.
 func ReadLines(path string, st *Stats, fn func(v py.Value)) error {
-	return scan(path, func(line []byte) { handle(line, st, fn) })
+	return scan(path, func(line []byte) { handleOwned(line, st, fn) })
 }
 
 // ReadRawLines calls fn with every line as text (decoded like ReadLines, "\r\n" trimmed, not parsed).
@@ -185,6 +181,34 @@ func (s *Stats) unknown(kind string) {
 		s.Unknown = map[string]int{}
 	}
 	s.Unknown[kind]++
+}
+
+// UnknownKinds are the unknown record types ("tool:type") in a fixed order: by tool (Claude Code, Codex,
+// Antigravity CLI, then any other), then by type, so a line that lists them is the same on every run.
+func (s Stats) UnknownKinds() []string {
+	rank := func(k string) int {
+		t, _, _ := strings.Cut(k, ":")
+		switch t {
+		case "claude":
+			return 0
+		case "codex":
+			return 1
+		case "agy":
+			return 2
+		}
+		return 3
+	}
+	out := make([]string, 0, len(s.Unknown))
+	for k := range s.Unknown {
+		out = append(out, k)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if ri, rj := rank(out[i]), rank(out[j]); ri != rj {
+			return ri < rj
+		}
+		return out[i] < out[j]
+	})
+	return out
 }
 
 // Add merges o into s.

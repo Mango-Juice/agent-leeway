@@ -86,7 +86,7 @@ go test ./...
 - **CI.** The CI workflow runs vet and tests on `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `macos-15-intel`, `windows-2025` and `windows-11-arm`, runs the `install.ps1` test on both Windows runners, and cross-builds all six targets. Every action is pinned to a commit SHA, and a test checks this.
 
 **Fixtures** (`testdata/`) are fully synthetic. They contain no real session:
-- `testdata/logs/`: Claude Code and Codex logs in English, Korean and Spanish, including compressed Codex files.
+- `testdata/logs/`: Claude Code and Codex logs in English, Korean and Spanish, including compressed Codex files, and Antigravity CLI transcripts (`testdata/logs/agy`).
 - `testdata/judge/`: canned judge answers.
 - `testdata/expected/`: the reference outputs that the Go outputs must equal, including all intermediate tables, leak text and JSON, compare, idle, rendered drift transcripts, the system prompt, estimates, results, the summary and the report files. These were computed with a fixed clock (2026-01-20T00:00Z) in the time zone Asia/Seoul.
 

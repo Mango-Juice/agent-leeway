@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 func agyFixture(id string) string {
@@ -373,25 +372,28 @@ func TestAgyJudgeFolderDB(t *testing.T) {
 // together: many URIs in one unbroken JSON array, "file://" repeated, a long printable run after one URI.
 func TestAgyNamesFolderLarge(t *testing.T) {
 	dirs := []string{"/tmp/x/judge-agy"} // privacy-ok: made-up path
-	var arr strings.Builder
-	arr.WriteString("[")
-	for i := 0; i < 40000; i++ {
-		fmt.Fprintf(&arr, `"file:///w/proj/src/file%05d.go",`, i)
+	array := func(n int) []byte {
+		var arr strings.Builder
+		arr.WriteString("[")
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(&arr, `"file:///w/proj/src/file%05d.go",`, i)
+		}
+		arr.WriteString("]")
+		return []byte(arr.String())
 	}
-	arr.WriteString("]")
-	for name, b := range map[string][]byte{
-		"a JSON array of 40,000 URIs":  []byte(arr.String()),
-		`"file://" 600,000 times`:      bytes.Repeat([]byte("file://"), 600000),
-		"one URI, then 4 MB printable": append([]byte("file:///w/p"), bytes.Repeat([]byte("a"), 4<<20)...),
-		`"file:///x/" repeated, 4 MB`:  bytes.Repeat([]byte("file:///x/"), 400000),
+	for name, gen := range map[string]func(n int) []byte{ // n: the full size below (4), or a quarter of it (1)
+		"a JSON array of 40,000 URIs":  func(n int) []byte { return array(40000 * n / 4) },
+		`"file://" 600,000 times`:      func(n int) []byte { return bytes.Repeat([]byte("file://"), 600000*n/4) },
+		"one URI, then 4 MB printable": func(n int) []byte { return append([]byte("file:///w/p"), bytes.Repeat([]byte("a"), (4<<20)*n/4)...) },
+		`"file:///x/" repeated, 4 MB`:  func(n int) []byte { return bytes.Repeat([]byte("file:///x/"), 400000*n/4) },
 	} {
-		t0 := time.Now()
-		if agyNamesFolder(b, dirs, false) || agyURIAt(b, []byte("file:///tmp/x/judge-agy")) {
-			t.Errorf("%s: names the judge folder", name)
+		in := map[int][]byte{1: gen(1), 4: gen(4)}
+		for _, b := range in {
+			if agyNamesFolder(b, dirs, false) || agyURIAt(b, []byte("file:///tmp/x/judge-agy")) {
+				t.Errorf("%s: names the judge folder", name)
+			}
 		}
-		if d := time.Since(t0); d > 3*time.Second {
-			t.Errorf("%s (%d bytes): %v", name, len(b), d)
-		}
+		linear(t, name, 1, func(n int) { agyNamesFolder(in[n], dirs, false); agyURIAt(in[n], []byte("file:///tmp/x/judge-agy")) })
 	}
 	// the judge folder at the end of such a run is still found
 	b := append(bytes.Repeat([]byte("file:///w/a,"), 200000), []byte("file:///tmp/x/judge-agy/.agents")...)

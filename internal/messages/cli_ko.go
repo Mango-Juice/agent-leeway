@@ -145,7 +145,7 @@ var cliKO = map[string]string{
 	"folder_missing":        "{tool} 로그 폴더 {dir}이(가) 없습니다. --claude-dir / --codex-dir, settings.json, CLAUDE_CONFIG_DIR / CODEX_HOME을 확인하세요.",
 	"folder_unreadable":     "{tool} 로그 폴더 {dir}을(를) 읽을 수 없습니다: {err}",
 	"folder_sub_unreadable": "  하위 폴더 {n}개를 읽지 못해 건너뛰었습니다.",
-	"no_logs":               "Claude Code나 Codex 세션 파일을 찾지 못했습니다. 로그가 다른 곳에 있으면 --claude-dir / --codex-dir을 쓰세요(또는 에이전트처럼 CLAUDE_CONFIG_DIR / CODEX_HOME을 설정).",
+	"no_logs":               "Claude Code, Codex, Antigravity CLI 세션 파일을 찾지 못했습니다. 로그가 다른 곳에 있으면 --claude-dir / --codex-dir / --agy-dir을 쓰세요(또는 에이전트처럼 CLAUDE_CONFIG_DIR / CODEX_HOME을 설정).",
 	"none_in_window":        "이 기간에 바뀐 세션 파일이 없습니다. 가장 최근 것은 {date}입니다. 더 긴 --since를 써 보세요(예: --since 90d).",
 	"claude_retention":      "참고: Claude Code는 기본으로 30일이 지난 대화 기록을 지웁니다(cleanupPeriodDays). 여기서 가장 오래된 것이 {date}이므로, 그 앞 기간(또는 비교 기간)에는 Claude Code 데이터가 없습니다.",
 	"reading":               "로그 파일 {n:,}개를 읽는 중(처음에는 오래 걸리고, 다음부터는 캐시를 씀) ...",

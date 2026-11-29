@@ -464,7 +464,11 @@ func saveCheckRecords(o *driftOpts, tb *pipeline.Tables, since, now time.Time, t
 				raw = append(raw, r)
 			}
 		}
-		recs, _ := report.Records(raw, 0)
+		order := make([]string, 0, len(sel))
+		for _, s := range sel {
+			order = append(order, s.Key)
+		}
+		recs, _ := report.Records(drift.InSessionOrder(raw, order), 0)
 		mine := oneJudge(recs, tier, rb.Version)
 		if len(mine) == 0 {
 			continue

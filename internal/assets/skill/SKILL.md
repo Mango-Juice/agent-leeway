@@ -161,7 +161,7 @@ own. Show the user the install line for their system and ask whether you should 
 - Windows (PowerShell): `{{INSTALL_PS1}}`
 
 Run it only after the user says yes in this conversation. It downloads the release from GitHub, checks it
-against the release's checksums, installs the program and adds this skill for Claude Code and Codex. Then run
+against the release's checksums, installs the program and adds this skill for Claude Code and Codex (the Antigravity CLI reads the Codex copy). Then run
 your command again, with the full path the installer printed if `agent-leeway` is still not found (a new
 terminal picks up the PATH change).
 

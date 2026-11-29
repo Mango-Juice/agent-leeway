@@ -40,7 +40,7 @@ func cmdInstallSkills(args []string, out, errw io.Writer) int {
 	targets := install.Pick(*claude, *codex)
 	if len(targets) == 0 {
 		all := install.Targets()
-		msg := fmt.Sprintf("No Claude Code or Codex found on this computer (no %s or %s folder)", all[0].Root, all[1].Root)
+		msg := fmt.Sprintf("No Claude Code, Codex or Antigravity CLI found on this computer (no %s, %s or %s folder)", all[0].Root, all[1].Root, all[1].AlsoRoot)
 		if *auto {
 			fmt.Fprintf(out, "Skills: not added. %s.\n", msg)
 			return 3 // the installers tell this apart from an error

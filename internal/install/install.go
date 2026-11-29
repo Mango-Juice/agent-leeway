@@ -6,8 +6,8 @@
 //	agy:         the same ~/.agents/skills copy (read by agy 1.5.16 and later)
 //
 // One SKILL.md serves both. It only tells the agent to run `agent-leeway <command>` from PATH; it contains no
-// shell scripts. A SKILL.md that was not written by agent-leeway is backed up before it is replaced and is never
-// removed by uninstall.
+// shell scripts. A SKILL.md that was not written by agent-leeway, or was changed after install, is backed up before
+// it is replaced and is never removed by uninstall.
 package install
 
 import (
@@ -71,7 +71,7 @@ var agyPart = regexp.MustCompile(`(?s)\{\{AGY\}\}.*?\{\{/AGY\}\}`)
 
 // Target is one agent's skill location.
 type Target struct {
-	Agent string // "claude" or "codex"
+	Agent string // "claude", "codex" or "agy"
 	Dir   string // .../skills/agent-leeway
 	Root  string // the agent's own folder; its presence means the agent is installed
 	// AlsoRoot is another agent that reads the same location (the Antigravity CLI for ~/.agents/skills); its folder
@@ -112,7 +112,8 @@ func isDir(p string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// ours: the file carries our marker line and everything above it is exactly what was written.
+// ours: the file carries our marker line, everything above it is exactly what was written, and nothing follows
+// it (notes the user added after it make the file theirs, so it is backed up, not replaced or removed).
 func ours(b []byte) bool {
 	i := bytes.LastIndex(b, []byte(marker))
 	if i < 0 {
@@ -121,6 +122,13 @@ func ours(b []byte) bool {
 	line := string(b[i:])
 	j := strings.Index(line, "sha256:")
 	if j < 0 || len(line) < j+7+64 {
+		return false
+	}
+	end := strings.Index(line, "-->")
+	if end < 0 {
+		return false
+	}
+	if tail := line[end+3:]; tail != "" && tail != "\n" && tail != "\r\n" {
 		return false
 	}
 	sum := sha256.Sum256(b[:i])
@@ -161,7 +169,7 @@ func Install(targets []Target, dryRun bool) ([]string, error) {
 		if fi, err := os.Lstat(t.Dir); err == nil && fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 { // a Windows junction is ModeIrregular
 			dest, _ := os.Readlink(t.Dir)
 			if b, err := os.ReadFile(p); err != nil || !ours(b) {
-				log = append(log, fmt.Sprintf("%s: %s is a link to %s, which holds a skill %s did not write; left as is", name, t.Dir, dest, config.Name))
+				log = append(log, fmt.Sprintf("%s: %s is a link to %s, which holds a skill that was not written by %s, or was changed after install; left as is", name, t.Dir, dest, config.Name))
 				continue
 			}
 			log = append(log, fmt.Sprintf("%s: %s was a link to %s (another copy of this skill); it gets a folder of its own", name, t.Dir, dest))
@@ -179,7 +187,7 @@ func Install(targets []Target, dryRun bool) ([]string, error) {
 			continue
 		case err == nil && !ours(old):
 			bak := p + ".bak-" + time.Now().Format("20060102-150405")
-			log = append(log, fmt.Sprintf("%s: your own %s was not written by %s; backed up to %s", name, p, config.Name, bak))
+			log = append(log, fmt.Sprintf("%s: %s was not written by %s, or was changed after install; backed up to %s", name, p, config.Name, bak))
 			if !dryRun {
 				if err := os.Rename(p, bak); err != nil {
 					return log, err

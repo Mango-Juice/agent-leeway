@@ -113,7 +113,7 @@ func TestSelfUpdateVersionOrder(t *testing.T) {
 func TestInstallSkillsAuto(t *testing.T) {
 	home := skillHome(t)
 	out, _, rc := run(t, "install-skills", "--auto")
-	if rc != 3 || !strings.HasPrefix(out, "Skills: not added. No Claude Code or Codex found") || strings.Count(out, "\n") != 1 {
+	if rc != 3 || !strings.HasPrefix(out, "Skills: not added. No Claude Code, Codex or Antigravity CLI found") || strings.Count(out, "\n") != 1 {
 		t.Errorf("no agent: rc %d %q", rc, out)
 	}
 	if _, _, rc = run(t, "install-skills", "--auto", "--claude"); rc != 2 {

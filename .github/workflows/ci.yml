@@ -1,5 +1,5 @@
 # Continuous integration: on pushes to main and on pull requests.
-# Tests run without Claude Code or Codex: judges are faked by the test binaries (internal/testfake).
+# Tests run without Claude Code, Codex or the Antigravity CLI: judges are faked by the test binaries (internal/testfake).
 name: ci
 on:
   push:

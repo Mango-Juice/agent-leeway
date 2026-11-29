@@ -87,11 +87,8 @@ func (v Value) Has(key string) bool {
 	return ok
 }
 
-// IsNull etc. are small helpers.
+// IsNull says whether v is JSON null.
 func (v Value) IsNull() bool { return v.K == Null }
-func (v Value) IsStr() bool  { return v.K == Str }
-func (v Value) IsObj() bool  { return v.K == Obj }
-func (v Value) IsArr() bool  { return v.K == Arr }
 
 // Truthy is Python's bool(v).
 func (v Value) Truthy() bool {
@@ -250,11 +247,7 @@ func (p *parser) value(depth int) (Value, error) {
 			if err != nil {
 				return Value{}, err
 			}
-			if len(o.Keys) < 16 {
-				o.set(k, v)
-			} else {
-				o.setLarge(k, v)
-			}
+			o.set(k, v)
 			p.ws()
 			if p.i >= len(p.s) {
 				return Value{}, errSyntax
@@ -318,9 +311,6 @@ func (p *parser) value(depth int) (Value, error) {
 	}
 	return Value{}, errSyntax
 }
-
-// setLarge is set() for big objects (duplicate keys are rare; scan from the end first).
-func (o *Object) setLarge(k string, v Value) { o.set(k, v) }
 
 func (p *parser) lit(word string, v Value) (Value, error) {
 	if strings.HasPrefix(p.s[p.i:], word) {

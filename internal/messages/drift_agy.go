@@ -6,8 +6,6 @@ package messages
 // consent text, shown in the plan before the confirmation; judging with agy itself starts it with agy_notice.
 var driftAgy = map[string]map[string]string{
 	"en": {
-		"agy_no_judge": "{n} Antigravity CLI session(s) not judged: no judge is set for them. Choose one with --model agy=agy, --model agy=claude " +
-			"or --model agy=codex (or \"judge\": {{\"agy\": ...}} in settings.json); the plan then says what each choice sends where.",
 		"agy_off":          "{n} Antigravity CLI session(s) were not checked. Judging with agy itself is off by default (to turn it on: --model agy=agy).",
 		"agy_off_why":      "The in-depth check of Antigravity CLI sessions is off by default. This follows Google's usage guidance. If you like, they can be judged with Claude Code or Codex (excerpts of your conversations go to that company), or judging with agy itself can be turned on.",
 		"agy_notice":       "Check: this is outside what Google supports on consumer plans, so it runs on your account only because you chose it. https://antigravity.google/docs/faq",
@@ -57,8 +55,6 @@ var driftAgy = map[string]map[string]string{
 		"grouping_agy":              "Grouping is not available for Antigravity CLI sessions; the agy grouping setting is ignored.",
 	},
 	"ko": {
-		"agy_no_judge": "Antigravity CLI 세션 {n}개는 판정하지 않았습니다: 판정 모델이 정해지지 않았습니다. --model agy=agy, --model agy=claude, " +
-			"--model agy=codex 중 하나(또는 settings.json의 \"judge\": {{\"agy\": ...}})로 고르세요. 고르면 무엇이 어디로 가는지 계획에 나옵니다.",
 		"agy_off":          "Antigravity CLI 세션 {n}개는 점검하지 않았습니다. agy 직접 판정은 기본으로 꺼져 있습니다(켜기: --model agy=agy).",
 		"agy_off_why":      "Antigravity CLI 세션의 정밀 점검은 기본으로 꺼져 있습니다. Google의 이용 안내를 따른 설정입니다. 원하신다면 Claude Code나 Codex로 판정하거나(대화 발췌가 그 회사로 감), agy 직접 판정을 켤 수 있습니다.",
 		"agy_notice":       "확인: 이 방식은 Google 소비자 요금제의 지원 범위 밖이라, 직접 선택한 경우에만 내 계정으로 실행합니다. https://antigravity.google/docs/faq",

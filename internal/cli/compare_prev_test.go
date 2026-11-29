@@ -63,23 +63,6 @@ func claudeSettings(t *testing.T, tmp, body string, changed time.Time) {
 	_ = os.Chtimes(p, changed, changed)
 }
 
-// judgedAll is one judged record (no problems) for every session in the logs.
-func judgedAll(t *testing.T, o *driftOpts, since time.Time) []py.Value {
-	_, tb, err := leakReports(&o.logOpts, since, cmpNow, true, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []py.Value
-	for _, s := range drift.Select(tb, since.Add(-cmpNow.Sub(since)), cmpNow.Add(time.Minute), nil, "", false, 0) {
-		v, err := py.Loads(fmt.Sprintf(`{"key":%q,"tool":%q,"tier":"claude:opus","rubric_version":"v2.1-b636272b+t2","usage":{"model":"claude-opus-5-5"},"derived":"as_intended","out":{"events":[]},"ts":1}`, s.Key, s.Tool))
-		if err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, v)
-	}
-	return out
-}
-
 // runCompare is what `report` does for the comparison, on the made-up logs.
 func runCompare(t *testing.T, sinceDays int, all []py.Value) *report.Compare {
 	t.Helper()

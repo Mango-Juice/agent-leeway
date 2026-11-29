@@ -61,11 +61,17 @@ func agyCache() string {
 }
 
 // AgyJudgeDir is Leeway's judge folder for agy (the runs' workspace).
-func AgyJudgeDir() string { return filepath.Join(agyCache(), "judge-agy") }
+func AgyJudgeDir() string { return AgyJudgeDirIn(agyCache()) }
+
+// AgyJudgeDirIn is the judge folder under a given cache folder.
+func AgyJudgeDirIn(cache string) string { return filepath.Join(cache, "judge-agy") }
 
 // AgyJudgeLog is the record of every agy judge run: one JSON line per call with its conversation id and the
 // safety checks (no prompt or answer text).
-func AgyJudgeLog() string { return filepath.Join(agyCache(), "drift", "agy-judge.jsonl") }
+func AgyJudgeLog() string { return AgyJudgeLogIn(agyCache()) }
+
+// AgyJudgeLogIn is the judge record under a given cache folder (every place that reads or writes one names it so).
+func AgyJudgeLogIn(cache string) string { return filepath.Join(cache, "drift", "agy-judge.jsonl") }
 
 // agyDeny are every permission action agy has, all denied for a judge run: the seven of antigravity.google/docs/permissions
 // and unsandboxed (a command run outside the terminal sandbox), the eight agy 1.5.20 parses
@@ -75,7 +81,7 @@ func AgyJudgeLog() string { return filepath.Join(agyCache(), "drift", "agy-judge
 // them from a judge run, and a step that ran is caught from the stream and the transcript.
 var agyDeny = []string{"read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)", "command(*)", "mcp(*)", "unsandboxed(*)"}
 
-// AgyNeeds are the flags AgyArgs relies on, as `agy --help` spells them.
+// agyNeeds are the flags AgyArgs relies on, as `agy --help` spells them.
 var agyNeeds = [][]string{{"--input-format"}, {"--output-format"}, {"--model"}, {"--agent"}, {"--disable-slash-commands"}, {"--settings"}, {"--print-timeout"}}
 
 const agyAgent = "leeway-judge"
@@ -266,14 +272,11 @@ func parseAgyStream(out []byte) agyRun {
 				} `json:"tool_info"`
 			} `json:"step_update"`
 			Result struct {
-				Conv     string `json:"conversation_id"`
-				Status   string `json:"status"`
-				Response string `json:"response"`
-				Error    string `json:"error"`
-				Finished string `json:"finished_reason"`
-				Usage    struct {
-					In, Out, Thinking, CacheRead float64
-				} `json:"-"`
+				Conv     string             `json:"conversation_id"`
+				Status   string             `json:"status"`
+				Response string             `json:"response"`
+				Error    string             `json:"error"`
+				Finished string             `json:"finished_reason"`
 				RawUsage map[string]float64 `json:"usage"`
 			} `json:"result"`
 		}
@@ -348,8 +351,8 @@ func agyToolDenied(msg string) bool {
 // recognized as a known model or custom model in settings`).
 var agyModelNotTaken = regexp.MustCompile(`invalid model selection`)
 
-// agyCreditText is a credit or quota message (stops the run).
-// A bare "429" or "out of" is not enough ("line 429", "out of memory"): only with words of a limit.
+// agyCreditText is a credit or quota message (stops the run), matched in agy's stderr and its error text only.
+// A bare "429" or "out of" is not enough ("line 429", "out of memory"); the word "credit" or "credits" alone is.
 var agyCreditText = regexp.MustCompile(`(?i)\[429\]|http/\d(\.\d)?\s+429|(\b|_)(ai credits?|credits?|\w*quota\w*|resource[ _-]?exhausted|rate[ _-]?limits?(ed)?|usage[ _-]?limit|429 too many requests|(http|status|code|error)[^\n0-9]{0,6}429|too[ _-]many[ _-]requests|out of (credits?|quota|usage))(\b|_)`)
 
 // AgyCheck is the safety record of one agy judge call (written to AgyJudgeLog).
@@ -416,7 +419,7 @@ func appendAgyLogTo(p string, c AgyCheck) error {
 // another cache, to the default cache's too, so a later run with either cache refuses agy judging.
 func recordRefusal(c AgyCheck) error {
 	err := appendAgyLog(c)
-	if def := filepath.Join(config.CacheDir(), "drift", "agy-judge.jsonl"); def != AgyJudgeLog() {
+	if def := AgyJudgeLogIn(config.CacheDir()); def != AgyJudgeLog() {
 		if e := appendAgyLogTo(def, c); err == nil {
 			err = e
 		}
@@ -434,7 +437,7 @@ func refuses(c AgyCheck) bool {
 func AgyJudgeIDs(caches ...string) map[string]bool {
 	ids := map[string]bool{}
 	for _, c := range append(caches, agyCache(), config.CacheDir()) {
-		b, err := os.ReadFile(filepath.Join(c, "drift", "agy-judge.jsonl"))
+		b, err := os.ReadFile(AgyJudgeLogIn(c))
 		if err != nil {
 			continue
 		}
@@ -453,6 +456,10 @@ func AgyJudgeIDs(caches ...string) map[string]bool {
 // agyBrain is where agy saves conversations (whatever folder Leeway reads logs from).
 func agyBrain() string { return filepath.Join(config.Home(), ".gemini", "antigravity-cli", "brain") }
 
+// AgyTranscriptPoll is the pause between the ten looks for a judge run's transcript after agy ended (3 s in all).
+// Tests shorten it; the product never changes it.
+var AgyTranscriptPoll = 300 * time.Millisecond
+
 // verifyExcluded checks a saved judge run against each sign of logs.AgyJudge on its own (the transcript may be
 // written just after the process ends: a short wait).
 func verifyExcluded(c *AgyCheck, dir string) {
@@ -462,7 +469,7 @@ func verifyExcluded(c *AgyCheck, dir string) {
 		if _, err := os.Stat(p); err == nil {
 			break
 		}
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(AgyTranscriptPoll)
 	}
 	f, err := logs.ParseAgyWith(p, dir)
 	if err != nil {
@@ -542,7 +549,7 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 	if run.conv != "" {
 		verifyExcluded(&c, dir) // waits a little for the transcript
 		// the same function as for a run a killed Leeway left: the transcript and the stream together, however the
-		// run ended (rule 2)
+		// run ended (one function decides, as the judge log rules below say)
 		state, c.ToolsExecuted, c.ToolsBlocked = agyRunTools(agyTranscript(run.conv), &run)
 	}
 	asked := CLIModel(tier)
@@ -593,7 +600,7 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 		}
 	case run.conv != "" && state == AgyUnknown:
 		// cut before agy saved a transcript to read: the run stays open, and the run that closes it after its
-		// Deadline reads the transcript then, with the same function (rule 2); the stream alone does not close it.
+		// Deadline reads the transcript then, with the same function (agyRunTools); the stream alone does not close it.
 		// Until then this Leeway's next calls read it again first (agyLeftOpenRan)
 		agyLeftOpenMu.Lock()
 		agyLeftOpen[AgyJudgeLog()+"\x00"+run.conv] = true
@@ -751,7 +758,7 @@ func AgyUnlock() (AgyUnlockResult, error) {
 		return res, nil
 	}
 	c := AgyCheck{At: now.UTC().Format(time.RFC3339), Outcome: agyUnlocked, Unlocked: ids}
-	def := filepath.Join(config.CacheDir(), "drift", "agy-judge.jsonl")
+	def := AgyJudgeLogIn(config.CacheDir())
 	for _, p := range agyLogFiles() {
 		if err := appendAgyLogTo(p, c); err != nil {
 			if res.Failed == nil {
@@ -777,7 +784,7 @@ type agyLogRec struct {
 // agyLogFiles are the judge logs read: this run's cache and the default one.
 func agyLogFiles() []string {
 	out := []string{AgyJudgeLog()}
-	if def := filepath.Join(config.CacheDir(), "drift", "agy-judge.jsonl"); def != out[0] {
+	if def := AgyJudgeLogIn(config.CacheDir()); def != out[0] {
 		out = append(out, def)
 	}
 	return out
@@ -928,7 +935,7 @@ func CloseCutAgyRuns(now time.Time) error {
 	if err != nil {
 		return nil // nothing is closed or written: AgyBlocked refuses agy judging with agy_log_unreadable, the other tools go on
 	}
-	def := filepath.Join(config.CacheDir(), "drift", "agy-judge.jsonl")
+	def := AgyJudgeLogIn(config.CacheDir())
 	for _, o := range openAgyRuns(recs, now) {
 		if !o.past {
 			continue

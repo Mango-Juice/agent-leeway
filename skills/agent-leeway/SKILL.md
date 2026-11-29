@@ -161,8 +161,8 @@ own. Show the user the install line for their system and ask whether you should 
 - Windows (PowerShell): `irm https://raw.githubusercontent.com/Mango-Juice/agent-leeway/main/install/install.ps1 | iex`
 
 Run it only after the user says yes in this conversation. It downloads the release from GitHub, checks it
-against the release's checksums, installs the program and adds this skill for Claude Code and Codex. Then run
+against the release's checksums, installs the program and adds this skill for Claude Code and Codex (the Antigravity CLI reads the Codex copy). Then run
 your command again, with the full path the installer printed if `agent-leeway` is still not found (a new
 terminal picks up the PATH change).
 
-<!-- agent-leeway skill repository copy sha256:fe1ce83ff263c0811d31cddcd69eaba87bbefd2c81e4d9a9aed0d173d73f5043 (installed by `agent-leeway install-skills`; `agent-leeway uninstall-skills` removes it) -->
+<!-- agent-leeway skill repository copy sha256:b879cffbab1fd9021d71ff6b7103d82bd2aae5b0e36a8c98fd8ceeacfe13980f (installed by `agent-leeway install-skills`; `agent-leeway uninstall-skills` removes it) -->

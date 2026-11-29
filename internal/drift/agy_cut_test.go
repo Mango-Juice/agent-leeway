@@ -353,15 +353,6 @@ func writeCutLog(t *testing.T, recs ...string) {
 	}
 }
 
-func appendCutLog(t *testing.T, recs ...string) {
-	f, err := os.OpenFile(AgyJudgeLog(), os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	_, _ = f.WriteString(strings.Join(recs, "\n") + "\n")
-}
-
 // A model agy does not know: ErrModel marked as not taken (the check stops and the user chooses), not a plain
 // failure counted per session.
 func TestAgyModelNotTaken(t *testing.T) {
@@ -373,9 +364,37 @@ func TestAgyModelNotTaken(t *testing.T) {
 	}
 }
 
-// Rule 2 on the live path: one judge run with the same transcript gets the same answer however it ended: completed,
-// cancelled (Ctrl-C, SIGTERM), its context's time limit, or killed (SIGKILL: a "started" record a later run closes
-// after the Deadline). A call with no result in the transcript may have run, even when the stream said it was
+// deadlineCtx ends with context.DeadlineExceeded, as a context whose time limit ran out does.
+type deadlineCtx struct{ context.Context }
+
+func (c deadlineCtx) Err() error {
+	if c.Context.Err() != nil {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// limitAfterStart is a context whose time limit runs out once the judge run is recorded as started (a slow start
+// under -race still gets there first), instead of after a fixed time.
+func limitAfterStart(t *testing.T) context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() {
+		defer cancel()
+		for i := 0; i < 1000; i++ {
+			if b, _ := os.ReadFile(AgyJudgeLog()); strings.Contains(string(b), `"outcome":"started"`) {
+				time.Sleep(300 * time.Millisecond)
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	return deadlineCtx{ctx}
+}
+
+// On the live path too, one judge run with the same transcript gets the same answer however it ended (one function,
+// agyRunTools, decides): completed, cancelled (Ctrl-C, SIGTERM), its context's time limit, or killed (SIGKILL: a
+// "started" record a later run closes after the Deadline). A call with no result in the transcript may have run, even when the stream said it was
 // stopped; a call whose result says it was stopped is only a try.
 func TestAgySameTranscriptSameAnswer(t *testing.T) {
 	for _, denied := range []bool{false, true} {
@@ -392,8 +411,7 @@ func TestAgySameTranscriptSameAnswer(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				if end == "context time limit" {
-					ctx, cancel = context.WithTimeout(context.Background(), 8*time.Second)
-					defer cancel()
+					ctx = limitAfterStart(t)
 				}
 				if end == "cancelled" {
 					go func() {
@@ -443,8 +461,10 @@ func TestAgyLiveRunWithoutTranscriptStaysOpen(t *testing.T) {
 				if end == "print-timeout" {
 					t.Setenv("LEEWAY_FAKE_AGY_END", "print-timeout")
 				}
-				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-				defer cancel()
+				ctx := context.Background()
+				if end == "context time limit" {
+					ctx = limitAfterStart(t)
+				}
 				_, _, _, err := Call(ctx, "agy:gemini-4-neon-high", Task, "x", time.Minute)
 				if err == nil {
 					t.Fatal("the call succeeded")

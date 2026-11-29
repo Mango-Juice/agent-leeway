@@ -59,17 +59,6 @@ func ParseAgy(path string) (*File, error) { return ParseAgyWith(path, AgyJudge.D
 func ParseAgyWith(path, judgeDir string) (*File, error) {
 	b := &builder{tool: "agy", path: path}
 	var st Stats
-	var lines []py.Value
-	err := ReadLines(path, &st, func(v py.Value) {
-		if v.K != py.Obj {
-			st.NotObject++
-			return
-		}
-		lines = append(lines, v)
-	})
-	if err != nil {
-		return nil, err
-	}
 	conv := AgyConversation(path)
 	b.meta.threadID, b.meta.sessionID = py.String(conv), py.String(conv)
 	b.meta.source = py.String("user")
@@ -78,15 +67,19 @@ func ParseAgyWith(path, judgeDir string) (*File, error) {
 	compaction := false
 	var children []string
 	firstInput, judgeMarker, nInputs := true, false, 0
-	for _, o := range lines {
+	err := ReadLines(path, &st, func(o py.Value) {
+		if o.K != py.Obj {
+			st.NotObject++
+			return
+		}
 		typ := o.Get("type")
 		if typ.K != py.Str {
 			st.unknown("agy:(no type)")
-			continue
+			return
 		}
 		if !agyTypes[typ.S] {
 			st.unknown("agy:" + typ.S)
-			continue
+			return
 		}
 		ts := o.Get("created_at")
 		b.ts(ts)
@@ -100,7 +93,7 @@ func ParseAgyWith(path, judgeDir string) (*File, error) {
 			}
 			text, kind := AgyTurn(content)
 			if text == "" {
-				continue
+				return
 			}
 			b.meta.typedPrompts++
 			b.turns = append(b.turns, Turn{TS: tsOf(ts), Kind: kind, Text: text})
@@ -120,14 +113,14 @@ func ParseAgyWith(path, judgeDir string) (*File, error) {
 			}
 			if typ.S == "CHECKPOINT" {
 				compaction = true // the next response starts from the summary
-				continue
+				return
 			}
 			calls := o.Get("tool_calls")
 			if calls.K != py.Arr {
 				if py.PyStr(o.Get("content").Or(py.String(""))) != "" {
 					b.meta.hasFinalMsg = true
 				}
-				continue
+				return
 			}
 			step := b.lastStep()
 			if !(o.Has("input_tokens") || o.Has("output_tokens")) {
@@ -142,7 +135,7 @@ func ParseAgyWith(path, judgeDir string) (*File, error) {
 			}
 		case "GENERIC":
 			if len(pending) == 0 {
-				continue
+				return
 			}
 			ci := pending[0]
 			pending = pending[1:]
@@ -172,6 +165,9 @@ func ParseAgyWith(path, judgeDir string) (*File, error) {
 		case "ERROR_MESSAGE":
 			b.meta.nAborted++
 		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	f := b.finish()
 	f.Thread.ThreadID = conv

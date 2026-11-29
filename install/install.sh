@@ -90,7 +90,7 @@ main() {
        echo "  export PATH=\"$DEST:\$PATH\"" ;;
   esac
 
-  # The skill for Claude Code and Codex. Never fails the install: the program is in place either way.
+  # The skill for Claude Code and Codex (the Antigravity CLI reads the Codex copy). Never fails the install: the program is in place either way.
   # install-skills --auto: 0 = written or up to date, 3 = no agent folder found (it says so), else an error.
   SKILLS=0
   if [ -n "${LEEWAY_NO_SKILLS:-}" ] && [ "${LEEWAY_NO_SKILLS}" != "0" ]; then
@@ -118,9 +118,9 @@ main() {
   CMD="$NAME"
   [ "$ONPATH" = 1 ] || CMD="$DEST/$NAME"
   if [ "$SKILLS" = 1 ]; then
-    echo "Next: ask Claude Code or Codex for a \"leeway report\". In a terminal instead: $CMD report"
+    echo "Next: ask Claude Code, Codex or the Antigravity CLI for a \"leeway report\". In a terminal instead: $CMD report"
   else
-    echo "Next: run \`$CMD install-skills\` once (after installing Claude Code or Codex, if neither is here), then ask Claude Code or Codex for a \"leeway report\". In a terminal instead: $CMD report"
+    echo "Next: run \`$CMD install-skills\` once (after installing Claude Code, Codex or the Antigravity CLI, if none is here), then ask Claude Code, Codex or the Antigravity CLI for a \"leeway report\". In a terminal instead: $CMD report"
   fi
 }
 

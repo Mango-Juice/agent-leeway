@@ -102,11 +102,6 @@ func (x Text) Title(f *Finding) string {
 	return x.T["K_"+f.Kind]
 }
 
-// RepeatedFrom is "(you said this)" and the like, without the brackets.
-func (x Text) RepeatedFrom(r *Repeated) string {
-	return x.T[map[string]string{"label": "judge_label", "file": "in_file", "chat": "in_chat"}[r.From]]
-}
-
 // Size is the plain size line of a card.
 func (x Text) Size(m *Model, f *Finding) string {
 	if f.Side == "leak" {
@@ -163,11 +158,7 @@ func (x Text) Basis(b string) string { return x.T["basis_"+b] }
 
 // Judge is "Claude Code · judged by opus".
 func (x Text) Judge(v JudgeVerdicts) string {
-	j := v.Tier
-	if _, m, ok := strings.Cut(v.Tier, ":"); ok {
-		j = m
-	}
-	j = drift.ModelName(v.Tier)
+	j := drift.ModelName(v.Tier)
 	switch {
 	case v.Tool == "agy": // the model, not the agy CLI version: that one has its own warning in the plan
 		if !drift.AgyValidated(v.Tier) {
@@ -177,40 +168,6 @@ func (x Text) Judge(v JudgeVerdicts) string {
 		j += x.T["not_validated"]
 	}
 	return x.Tr("judged_by", "tool", x.Tool(v.Tool), "judge", j)
-}
-
-// VerdictLine is "Agent drift 4 · Undeterminable 2".
-func (x Text) VerdictLine(v JudgeVerdicts) string {
-	var parts []string
-	for _, k := range Verdicts {
-		if n := v.Counts[k]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%s %d", x.T["v_"+k], n))
-		}
-	}
-	return strings.Join(parts, " · ")
-}
-
-// Period is "2026-10-23 – 2026-11-22 · 30 days".
-func (x Text) Period(m *Model) string {
-	return x.Tr("period", "a", m.From, "b", m.To, "d", m.Days)
-}
-
-// JudgedFact is "20 Claude Code · 10 Codex" (or "none").
-func (x Text) JudgedFact(m *Model) string {
-	by := map[string]int{}
-	for _, v := range m.Verdicts {
-		by[v.Tool] += v.Total
-	}
-	var parts []string
-	for _, t := range []string{"claude", "codex", "agy"} {
-		if by[t] > 0 {
-			parts = append(parts, x.Tr("h_judges", "n", by[t], "j", x.Tool(t)))
-		}
-	}
-	if len(parts) == 0 {
-		return x.T["h_judged_none"]
-	}
-	return strings.Join(parts, " · ")
 }
 
 // Stale is the old-data warnings (price table, advice catalogue).
@@ -237,67 +194,6 @@ func (x Text) Warnings(m *Model) []string {
 	return w
 }
 
-// Method is the "How this was made" lines.
-func (x Text) Method(m *Model) []string {
-	var tiers []string
-	for _, t := range m.Tiers {
-		tiers = append(tiers, fmt.Sprintf("%s (%d)", t.Tier, t.N))
-	}
-	vers := strings.Join(m.RubricVersions, ", ")
-	if vers == "" {
-		vers = "?"
-	}
-	var out []string
-	if m.J > 0 {
-		out = append(out, x.Tr("m_judges", "x", strings.Join(tiers, ", "), "v", vers))
-		if len(m.CLIs) > 0 {
-			out = append(out, x.Tr("m_cli", "x", strings.Join(m.CLIs, ", ")))
-		}
-		out = append(out, x.Tr("m_cite", "q", m.Quotes, "b", m.Bad, "d", m.Dropped), x.T["m_limits"])
-		if len(m.Custom) > 0 {
-			out = append(out, x.Tr("m_custom", "v", strings.Join(m.Custom, ", "), "b", m.Bundled))
-		}
-		if m.InstrCurrent > 0 {
-			out = append(out, x.Tr("m_instr", "n", m.InstrCurrent))
-		}
-		if m.PartialSessions > 0 {
-			out = append(out, x.Tr("m_partial", "n", m.PartialSessions, "c", Thousands(m.OmittedChars)))
-		}
-	}
-	if m.OriginUncertain > 0 {
-		out = append(out, x.Tr("m_origin", "n", m.OriginUncertain))
-	}
-	if m.Masked > 0 {
-		out = append(out, x.Tr("m_masked", "n", m.Masked))
-	}
-	var conf []string
-	for _, l := range Levels {
-		conf = append(conf, x.T["sure_"+l]+": "+x.T["sure_"+l+"_d"])
-	}
-	out = append(out, x.Tr("m_conf", "x", strings.Join(conf, "; ")))
-	pr := m.PricesRead
-	if pr == "" {
-		pr = "?"
-	}
-	out = append(out, x.Tr("m_price", "d", pr), x.Tr("m_advice", "v", m.AdviceVersion))
-	if m.AdvicePath != "" {
-		out = append(out, x.Tr("m_advice_own", "p", m.AdvicePath))
-	}
-	out = append(out, x.Stale(m)...)
-	return append(out, x.T["m_priv"])
-}
-
-// Resolution is the outcome word of an event.
-func (x Text) Resolution(r string) string {
-	if r == "" {
-		r = "unknown"
-	}
-	if s, ok := x.T["res_"+r]; ok {
-		return s
-	}
-	return x.T["res_unknown"]
-}
-
 // Rule is the plain label of a rule code (the code itself when it has none).
 func (x Text) Rule(r string) string {
 	if s, ok := x.T["rule_"+r]; ok {
@@ -320,17 +216,6 @@ func (x Text) Scope(c CopyScope) string {
 		return x.T["scope_user_"+c.Tool]
 	}
 	return x.Tr("scope_proj_"+c.Tool, "p", c.Project)
-}
-
-// LineLabel says where a copyable line comes from.
-func (x Text) LineLabel(l CopyLine) string {
-	switch l.Kind {
-	case "sourced":
-		return x.T["line_sourced"]
-	case "draft":
-		return x.T["line_draft"]
-	}
-	return x.Tr("line_repeat", "n", l.N)
 }
 
 // ---------------------------------------------------------------- display width

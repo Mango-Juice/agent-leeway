@@ -232,8 +232,6 @@ func ModelName(tierOrModel string) string {
 	switch m {
 	case "opus", "sonnet", "haiku":
 		return "Claude " + strings.ToUpper(m[:1]) + m[1:]
-	case "default":
-		_, _, _ = strings.Cut(tierOrModel, ":")
 	}
 	if rest, ok := strings.CutPrefix(m, "gemini-"); ok { // gemini-4-neon-medium -> Gemini 4 Neon Medium
 		out := "Gemini"

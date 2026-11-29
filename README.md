@@ -17,7 +17,7 @@ See a whole report: [example report](https://mango-juice.github.io/agent-leeway/
 
 ## Install
 
-**Ask Claude Code or Codex:**
+**Ask Claude Code, Codex or the Antigravity CLI:**
 
 ```text
 Install Mango-Juice/agent-leeway
@@ -29,7 +29,7 @@ Install Mango-Juice/agent-leeway
 Update Mango-Juice/agent-leeway to the latest version
 ```
 
-Or run the line for your system. It installs the program and adds a skill to Claude Code and Codex, so you can ask them for a report in plain words.
+Or run the line for your system. It installs the program and adds a skill to Claude Code and Codex (the Antigravity CLI reads the Codex copy), so you can ask them for a report in plain words.
 
 macOS and Linux:
 
@@ -57,7 +57,7 @@ If it is already installed and the person asks to update it, run `agent-leeway s
 
 ## Use
 
-**Ask Claude Code or Codex:**
+**Ask Claude Code, Codex or the Antigravity CLI:**
 
 ```text
 Make a Leeway report.
@@ -74,7 +74,7 @@ agent-leeway drift             # judge them (asks before it starts)
 agent-leeway report            # the report: cost check plus the drift results judged so far
 ```
 
-By default it looks at the last 30 days and judges at most the 50 most recent sessions. Add `--lang ko` for Korean. Every command and option: [docs/commands.md](docs/commands.md).
+By default it looks at the last 30 days and judges at most the 50 most recent sessions not checked yet (30 for Antigravity CLI sessions, when a judge is chosen for them). Add `--lang ko` for Korean. Every command and option: [docs/commands.md](docs/commands.md).
 
 ## What you get
 

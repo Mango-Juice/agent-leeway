@@ -1,6 +1,6 @@
 {
     "version": "0.2.0",
-    "description": "Occasional check-up of Claude Code and Codex logs (cost leaks and intent drift)",
+    "description": "Check-up of Claude Code, Codex and Antigravity CLI logs: cost leaks and drift",
     "homepage": "https://github.com/Mango-Juice/agent-leeway",
     "license": "MIT",
     "architecture": {
@@ -14,7 +14,7 @@
         }
     },
     "bin": "agent-leeway.exe",
-    "notes": "To add the skill to Claude Code and Codex, run once: agent-leeway install-skills. Then ask your agent for a leeway report.",
+    "notes": "To add the skill to Claude Code, Codex and the Antigravity CLI, run once: agent-leeway install-skills. Then ask your agent for a leeway report.",
     "checkver": {
         "github": "https://github.com/Mango-Juice/agent-leeway"
     },

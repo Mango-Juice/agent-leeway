@@ -272,11 +272,10 @@ func warnStats(tb *pipeline.Tables, errw io.Writer) {
 		fmt.Fprintln(errw, py.Format(messages.Cli["broken_lines"], map[string]any{"n": s.Broken + s.NotObject}))
 	}
 	n := 0
-	var kinds []string
-	for k, v := range s.Unknown {
+	for _, v := range s.Unknown {
 		n += v
-		kinds = append(kinds, k)
 	}
+	kinds := s.UnknownKinds()
 	if n > 0 {
 		if len(kinds) > 5 {
 			kinds = append(kinds[:5], "…")
@@ -420,10 +419,16 @@ func cmdPrivacy(args []string, out, errw io.Writer) int {
 	fs.SetOutput(errw)
 	var o logOpts
 	addLogDirs(fs, &o)
+	fs.StringVar(&o.lang, "lang", "", "language: en or ko (default: settings.json \"language\", then LC_ALL / LANG, then en)")
 	if err := fs.Parse(args); err != nil {
 		return helpRC(err)
 	}
-	claude, codex, codexDirs := o.dirs()
+	if !config.ValidLanguage(o.lang) {
+		fmt.Fprintf(errw, "--lang must be en or ko, not %q\n", o.lang)
+		return 2
+	}
+	messages.SetLang(config.Language(o.lang)) // like the other commands: the flag, settings.json, then the system language
+	claude, _, codexDirs := o.dirs()
 	agy := o.agy()
 	agyRead := agy != ""
 	if agy == "" {
@@ -437,8 +442,7 @@ func cmdPrivacy(args []string, out, errw io.Writer) int {
 	printOut(out, py.Format(messages.Cli["privacy_details"], map[string]any{"prices": src}))
 	printOut(out, py.Format(messages.Cli["privacy_paths"], map[string]any{"cache": config.CacheDir(), "reports": config.ReportDir(),
 		"settings": filepath.Join(config.ConfigDir(), "settings.json"), "claude": claude, "codex": strings.Join(codexDirs, ", "), "agy": agy,
-		"agyjudge": filepath.Join(config.CacheDir(), "judge-agy"), "agyhook": filepath.Join(config.CacheDir(), "judge-agy", "hook.log"),
-		"agylog": filepath.Join(config.CacheDir(), "drift", "agy-judge.jsonl")}))
-	_ = codex
+		"agyjudge": drift.AgyJudgeDirIn(config.CacheDir()), "agyhook": drift.AgyHookLog(drift.AgyJudgeDirIn(config.CacheDir())),
+		"agylog": drift.AgyJudgeLogIn(config.CacheDir())}))
 	return 0
 }

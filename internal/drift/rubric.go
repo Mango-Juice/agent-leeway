@@ -17,7 +17,6 @@ import (
 
 	"github.com/Mango-Juice/agent-leeway/internal/assets"
 	"github.com/Mango-Juice/agent-leeway/internal/config"
-	"github.com/Mango-Juice/agent-leeway/internal/messages"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
@@ -270,24 +269,6 @@ func (st Settings) S1Threshold() int {
 		return 1 << 30
 	}
 	return int(n)
-}
-
-// VerdictLabels are the display names of the verdicts: S10 when it lists five names (R11 order), else defaults.
-func (st Settings) VerdictLabels() map[string]string {
-	var names []string
-	for _, x := range strings.Split(st["S10"].Value, "/") {
-		if x = py.Strip(x); x != "" {
-			names = append(names, x)
-		}
-	}
-	if len(names) == 5 {
-		m := map[string]string{}
-		for i, v := range Verdicts {
-			m[v] = names[i]
-		}
-		return m
-	}
-	return messages.Verdict
 }
 
 // TaskV21 is the judging instruction around the rubric exactly as validated with rubric v2.1 (docs/18, docs/23):

@@ -9,49 +9,60 @@ import (
 	"testing"
 )
 
-// A SKILL.md the user edited after install is backed up (not overwritten) by install-skills and left in place
-// by uninstall-skills; uninstalling an unedited copy restores the user's own skill it replaced.
+// A SKILL.md the user edited after install (notes added after our marker line, or a line put before it) is backed
+// up (not overwritten) by install-skills and left in place by uninstall-skills; uninstalling an unedited copy
+// restores the user's own skill it replaced.
 func TestEditedSkillIsKeptAndBackupRestored(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "skills", "agent-leeway")
-	tg := []Target{{Agent: "claude", Dir: dir, Root: filepath.Dir(dir)}}
-	p := filepath.Join(dir, "SKILL.md")
-	if _, err := Install(tg, false); err != nil {
-		t.Fatal(err)
-	}
-	orig, _ := os.ReadFile(p)
-	if !ours(orig) {
-		t.Fatal("a fresh install must be recognized as ours")
-	}
-	edited := append(append([]byte{}, orig...), []byte("\n## My own notes\n")...)
-	edited = append([]byte("# my tweak\n"), orig...)
-	if err := os.WriteFile(p, edited, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if ours(edited) {
-		t.Fatal("an edited copy must not count as ours")
-	}
-	if _, err := Install(tg, false); err != nil {
-		t.Fatal(err)
-	}
-	baks, _ := filepath.Glob(p + ".bak-*")
-	if len(baks) != 1 {
-		t.Fatalf("edited copy not backed up: %v", baks)
-	}
-	// uninstall removes our fresh copy and restores the edited one
-	log, err := Uninstall(tg, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now, _ := os.ReadFile(p)
-	if string(now) != string(edited) || !strings.Contains(strings.Join(log, "\n"), "restored") {
-		t.Fatalf("backup not restored: %q", log)
-	}
-	// and an edited copy is never deleted by uninstall
-	if _, err := Uninstall(tg, false); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(p); string(b) != string(edited) {
-		t.Fatal("uninstall removed a file the user changed")
+	for name, edit := range map[string]func(orig []byte) []byte{
+		"notes after the marker": func(orig []byte) []byte { return append(append([]byte{}, orig...), []byte("\n## My own notes\n")...) },
+		"a line before":          func(orig []byte) []byte { return append([]byte("# my tweak\n"), orig...) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "skills", "agent-leeway")
+			tg := []Target{{Agent: "claude", Dir: dir, Root: filepath.Dir(dir)}}
+			p := filepath.Join(dir, "SKILL.md")
+			if _, err := Install(tg, false); err != nil {
+				t.Fatal(err)
+			}
+			orig, _ := os.ReadFile(p)
+			if !ours(orig) {
+				t.Fatal("a fresh install must be recognized as ours")
+			}
+			edited := edit(orig)
+			if err := os.WriteFile(p, edited, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if ours(edited) {
+				t.Fatal("an edited copy must not count as ours")
+			}
+			log, err := Install(tg, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if l := strings.Join(log, "\n"); !strings.Contains(l, "was not written by agent-leeway, or was changed after install; backed up to") {
+				t.Errorf("install line: %s", l) // the same words as uninstall's
+			}
+			baks, _ := filepath.Glob(p + ".bak-*")
+			if len(baks) != 1 {
+				t.Fatalf("edited copy not backed up: %v", baks)
+			}
+			// uninstall removes our fresh copy and restores the edited one
+			log, err = Uninstall(tg, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now, _ := os.ReadFile(p)
+			if string(now) != string(edited) || !strings.Contains(strings.Join(log, "\n"), "restored") {
+				t.Fatalf("backup not restored: %q", log)
+			}
+			// and an edited copy is never deleted by uninstall
+			if _, err := Uninstall(tg, false); err != nil {
+				t.Fatal(err)
+			}
+			if b, _ := os.ReadFile(p); string(b) != string(edited) {
+				t.Fatal("uninstall removed a file the user changed")
+			}
+		})
 	}
 }
 
@@ -89,7 +100,7 @@ func TestLinkedSkillFolder(t *testing.T) {
 	_ = os.MkdirAll(filepath.Dir(link2), 0o755)
 	_ = os.Symlink(other, link2)
 	log, err = Install([]Target{{Agent: "claude", Dir: link2, Root: root}}, false)
-	if b, _ := os.ReadFile(filepath.Join(other, "SKILL.md")); err != nil || string(b) != "their skill" || !strings.Contains(strings.Join(log, "\n"), "left as is") {
+	if b, _ := os.ReadFile(filepath.Join(other, "SKILL.md")); err != nil || string(b) != "their skill" || !strings.Contains(strings.Join(log, "\n"), "which holds a skill that was not written by agent-leeway, or was changed after install; left as is") {
 		t.Errorf("foreign linked skill changed: %v %q", err, log)
 	}
 }

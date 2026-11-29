@@ -65,6 +65,7 @@ func TestAgyOffCountsUnchecked(t *testing.T) {
 	if n := reportUnjudged(t); n != 0 {
 		t.Fatalf("report: %d not checked, want 0", n)
 	}
+	t.Cleanup(func() { messages.SetLang("en") })
 	for _, lang := range []string{"en", "ko"} {
 		messages.SetLang(lang)
 		why, nothing := messages.Drift["agy_off_why"], messages.Drift["nothing"]

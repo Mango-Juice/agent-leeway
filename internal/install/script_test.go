@@ -184,8 +184,8 @@ func TestInstallShAddsSkills(t *testing.T) {
 			t.Fatalf("%v %s", err, out)
 		}
 		for _, want := range []string{"Claude Code: added the skill: " + claude(h) + " (undo: agent-leeway uninstall-skills --claude)",
-			"Codex: your own " + own + " was not written by agent-leeway; backed up to ", "Codex: added the skill: " + own,
-			`Next: ask Claude Code or Codex for a "leeway report". In a terminal instead: `} {
+			"Codex: " + own + " was not written by agent-leeway, or was changed after install; backed up to ", "Codex: added the skill: " + own,
+			`Next: ask Claude Code, Codex or the Antigravity CLI for a "leeway report". In a terminal instead: `} {
 			if !strings.Contains(out, want) {
 				t.Errorf("missing %q in:\n%s", want, out)
 			}
@@ -217,7 +217,7 @@ func TestInstallShAddsSkills(t *testing.T) {
 	t.Run("no agent", func(t *testing.T) {
 		h := newHome()
 		out, err := install(t, good, h)
-		if err != nil || !strings.Contains(out, "Skills: not added. No Claude Code or Codex found on this computer") || strings.Contains(out, "see the message above") {
+		if err != nil || !strings.Contains(out, "Skills: not added. No Claude Code, Codex or Antigravity CLI found on this computer") || strings.Contains(out, "see the message above") {
 			t.Errorf("%v\n%s", err, out)
 		}
 		if _, err := os.Stat(filepath.Join(h, "bin dir", "agent-leeway")); err != nil {
@@ -229,7 +229,7 @@ func TestInstallShAddsSkills(t *testing.T) {
 		h := newHome(".claude", ".codex")
 		out, err := install(t, old, h)
 		if err != nil || strings.Contains(out, "flag provided but not defined") || strings.Contains(out, "see the message above") ||
-			!strings.Contains(out, "claude: write "+claude(h)) || !strings.Contains(out, `Next: ask Claude Code or Codex for a "leeway report"`) {
+			!strings.Contains(out, "claude: write "+claude(h)) || !strings.Contains(out, `Next: ask Claude Code, Codex or the Antigravity CLI for a "leeway report"`) {
 			t.Errorf("%v\n%s", err, out)
 		}
 		if _, err := os.Stat(codex(h)); err != nil {

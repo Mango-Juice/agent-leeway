@@ -114,62 +114,6 @@ type barRow struct {
 	Approx bool // an estimate (screenshots): shown as "about $X"
 }
 
-// hbars is labelled horizontal bars with the value at the bar end.
-func hbars(rows []barRow, width float64, format func(float64) string, cls string) string {
-	if len(rows) == 0 {
-		return ""
-	}
-	mx := 0.0
-	for _, r := range rows {
-		mx = math.Max(mx, r.Value)
-	}
-	if mx == 0 {
-		mx = 1
-	}
-	var b strings.Builder
-	var aria []string
-	for i, r := range rows {
-		y := float64(i * 30)
-		w := math.Max((width-70)*r.Value/mx, 2)
-		lab := r.Label
-		if utf8.RuneCountInString(lab) > 62 {
-			lab = string([]rune(lab)[:61]) + "…"
-		}
-		fmt.Fprintf(&b, `<text class="lbl" x="0" y="%s">%s</text><rect class="f-track" x="0" y="%s" width="%s" height="8" rx="2"/><rect class="%s" x="0" y="%s" width="%s" height="8" rx="2"/><text class="lbl-s" x="%s" y="%s">%s</text>`,
-			trimF(y+10), E(lab), trimF(y+15), trimF(width-70), cls, trimF(y+15), fmt1(w), trimF(width-64), trimF(y+23), E(format(r.Value)))
-		aria = append(aria, r.Label+" "+format(r.Value))
-	}
-	return fmt.Sprintf(`<svg class="chart" viewBox="0 0 %s %d" role="img" aria-label="%s">%s</svg>`, trimF(width), len(rows)*30, E(strings.Join(aria, "; ")), b.String())
-}
-
-func (s *Story) verdictChart(v JudgeVerdicts, width float64) string {
-	n := float64(v.Total)
-	if n == 0 {
-		n = 1
-	}
-	x := 0.0
-	var segs strings.Builder
-	var aria, leg []string
-	for _, k := range Verdicts {
-		c := v.Counts[k]
-		if c == 0 {
-			continue
-		}
-		w := width * float64(c) / n
-		fmt.Fprintf(&segs, `<rect class="f-%s" x="%s" y="0" width="%s" height="18" rx="2"/>`, k, fmt1(x), fmt1(math.Max(w-2, 1)))
-		if w > 22 {
-			fmt.Fprintf(&segs, `<text class="lbl-w" x="%s" y="13" text-anchor="middle">%d</text>`, fmt1(x+w/2-1), c)
-		}
-		x += w
-		word := s.T("leg.v_" + k)
-		aria = append(aria, fmt.Sprintf("%s %d", word, c))
-		leg = append(leg, fmt.Sprintf(`<li><span class="sw f-%s"></span>%s %d</li>`, k, E(word), c))
-	}
-	lab := s.X.Judge(v)
-	return fmt.Sprintf(`<figure class="vchart"><figcaption class="sm t2">%s <span class="t3">· %d</span></figcaption><svg class="chart" viewBox="0 0 %s 18" role="img" aria-label="%s">%s</svg><ul class="legend">%s</ul></figure>`,
-		E(lab), v.Total, trimF(width), E(lab+": "+strings.Join(aria, " · ")), segs.String(), strings.Join(leg, ""))
-}
-
 func (s *Story) badge(level string) string {
 	return fmt.Sprintf(`<span class="badge %s" title="%s"><i></i>%s</span>`, level, E(s.X.T["sure_"+level+"_d"]), E(s.X.T["sure_"+level]))
 }
@@ -350,35 +294,6 @@ func (s *Story) evidenceBody(f *Finding, evs []*Event, wrap bool) string {
 		iconChev, E(s.T("more")), E(s.T("how_often")), E(s.sizeLine(f)), E(s.T("how_sure")), s.badge(f.Level)+notesHTML(s.X.Notes(f)), srcs)
 	if wrap {
 		return `<div class="evb">` + b.String() + `</div>`
-	}
-	return b.String()
-}
-
-// sessionsHTML is every session with problems, worst first.
-func (s *Story) sessionsHTML() string {
-	x := s.X
-	var b strings.Builder
-	fmt.Fprintf(&b, `<p class="sm t2">%s · %s</p>`, E(x.Tr("sess_ok", "n", countVerdict(s.M, "as_intended"))), E(x.Tr("sess_unclear", "n", countVerdict(s.M, "undeterminable"))))
-	for _, r := range sessionsWorstFirst(s.M) {
-		tags := ""
-		if r.Partial {
-			tags += ` <span class="badge">` + E(x.T["partial"]) + `</span>`
-		}
-		if r.Origin == "uncertain" {
-			tags += ` <span class="badge">` + E(x.T["origin_uncertain"]) + `</span>`
-		}
-		var ev strings.Builder
-		for _, e := range r.Events {
-			fmt.Fprintf(&ev, `<li><span class="evmeta">%s · %s · %s</span><blockquote><span class="who">%s</span>%s</blockquote><p class="xs t3">%s: %s</p></li>`,
-				E(e.Loc), E(x.Rule(e.Rule)), E(x.SizeWord(e.Size)), E(x.T["you"]), E(e.Quote), E(x.T["judge_note"]), E(e.Summary))
-		}
-		for _, l := range []string{map[bool]string{true: x.Tr("defects", "n", r.Defects)}[r.Defects > 0], map[bool]string{true: x.Tr("weak", "n", r.Weak)}[r.Weak > 0]} {
-			if l != "" {
-				fmt.Fprintf(&ev, `<li class="xs t3">%s</li>`, E(l))
-			}
-		}
-		fmt.Fprintf(&b, `<details data-fold class="sess" id="s-%s"><summary>%s<span class="dot f-%s"></span><span class="sname">%s · %s%s</span><span class="sside t3 xs"><span class="mono">%s</span> · %s · %d</span></summary><ul class="ev sbody">%s</ul></details>`,
-			E(r.Short()), iconChev, E(r.Verdict), E(s.T("leg.v_"+r.Verdict)), E(orQ(r.Project)), tags, E(r.Short()), E(s.X.Tool(r.Tool)), len(r.Events), ev.String())
 	}
 	return b.String()
 }
@@ -742,13 +657,6 @@ func (s *Story) HTML() string {
 		`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">` +
 		`<meta name="referrer" content="no-referrer"><meta name="color-scheme" content="light dark"><title>` + E(s.T("kicker")+" · "+m.To) + `</title><style>` + pageCSS + css8 + cmpCSS +
 		setupCSS + `</style></head><body>` + body + `<script>(function(){` + pageJS + `})();</script></body></html>`
-}
-
-func firstLabel(rows []barRow) string {
-	if len(rows) == 0 {
-		return "-"
-	}
-	return rows[0].Label
 }
 
 // PictureRows are the whole-picture bars: sessions affected per problem, and money lost per habit with an

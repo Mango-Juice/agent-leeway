@@ -1,4 +1,4 @@
-// Code generated from the report copy of the final design (docs/mockups/round7, docs/24 §17-§18); edit here, keep en and ko in step.
+// The report's copy (headings, cards, plain-language lines) in English and Korean; edit here, keep en and ko in step.
 
 package messages
 
