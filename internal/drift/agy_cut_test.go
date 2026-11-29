@@ -374,22 +374,44 @@ func (c deadlineCtx) Err() error {
 	return nil
 }
 
-// limitAfterStart is a context whose time limit runs out once the judge run is recorded as started (a slow start
-// under -race still gets there first), instead of after a fixed time.
+// limitAfterStart is a context whose time limit runs out once the judge run has started (runStarted), however
+// slowly it got there, instead of after a fixed time.
 func limitAfterStart(t *testing.T) context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() {
 		defer cancel()
-		for i := 0; i < 1000; i++ {
-			if b, _ := os.ReadFile(AgyJudgeLog()); strings.Contains(string(b), `"outcome":"started"`) {
-				time.Sleep(300 * time.Millisecond)
-				return
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
+		<-runStarted(t)
 	}()
 	return deadlineCtx{ctx}
+}
+
+// runStarted is closed once the fake agy run is where these tests end it: Leeway recorded it as started, and the
+// fake saved its transcript (unless the test told it to save none). It waits for those two facts, not for a time,
+// so a slow runner or a race build gets the same run; after a minute it gives up and the test fails on what it sees.
+func runStarted(t *testing.T) <-chan struct{} {
+	done := make(chan struct{})
+	none := os.Getenv("LEEWAY_FAKE_AGY_NOTRANSCRIPT") != ""
+	go func() {
+		defer close(done)
+		for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			b, _ := os.ReadFile(AgyJudgeLog())
+			for _, line := range strings.Split(string(b), "\n") {
+				var c AgyCheck
+				if json.Unmarshal([]byte(line), &c) != nil || c.Outcome != "started" || c.Conversation == "" {
+					continue
+				}
+				if none {
+					return
+				}
+				p := filepath.Join(agyBrain(), c.Conversation, ".system_generated", "logs", "transcript_full.jsonl")
+				if fi, err := os.Stat(p); err == nil && fi.Size() > 0 {
+					return
+				}
+			}
+		}
+	}()
+	return done
 }
 
 // On the live path too, one judge run with the same transcript gets the same answer however it ended (one function,
@@ -414,15 +436,10 @@ func TestAgySameTranscriptSameAnswer(t *testing.T) {
 					ctx = limitAfterStart(t)
 				}
 				if end == "cancelled" {
+					started := runStarted(t)
 					go func() {
-						for i := 0; i < 200; i++ {
-							if b, _ := os.ReadFile(AgyJudgeLog()); strings.Contains(string(b), `"outcome":"started"`) {
-								time.Sleep(300 * time.Millisecond)
-								cancel()
-								return
-							}
-							time.Sleep(20 * time.Millisecond)
-						}
+						<-started
+						cancel()
 					}()
 				}
 				later := time.Now().Add(3 * time.Hour) // past any deadline

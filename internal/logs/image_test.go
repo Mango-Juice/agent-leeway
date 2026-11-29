@@ -10,7 +10,6 @@ import (
 	"image/jpeg"
 	"image/png"
 	"testing"
-	"time"
 )
 
 // Sizes come from the header bytes alone; a JPEG's frame header is found past a large metadata block.
@@ -108,19 +107,25 @@ func TestImagesInResults(t *testing.T) {
 	}
 }
 
-// B9: a crafted JPEG with endless empty segments is given up on quickly.
+// B9: a crafted JPEG with endless empty segments is given up on quickly: the scan follows at most maxJPEGSegments
+// segment headers, so its work is bounded by a count, not by how fast the runner is. A frame header right inside
+// the cap is read, one just past it is not, and 200,000 empty segments are not read through.
 func TestJPEGSegmentCap(t *testing.T) {
-	raw := []byte{0xFF, 0xD8}
-	for i := 0; i < 200000; i++ {
-		raw = append(raw, 0xFF, 0xE2, 0x00, 0x02)
+	jpeg := func(empty int) string {
+		raw := []byte{0xFF, 0xD8}
+		for i := 0; i < empty; i++ {
+			raw = append(raw, 0xFF, 0xE2, 0x00, 0x02)
+		}
+		raw = append(raw, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x02, 0x00, 0x03, 0x00)
+		return base64.StdEncoding.EncodeToString(raw)
 	}
-	raw = append(raw, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x02, 0x00, 0x03, 0x00)
-	start := time.Now()
-	if _, _, ok := ImageSize(base64.StdEncoding.EncodeToString(raw)); ok {
-		t.Error("read past the segment cap")
+	if _, _, ok := ImageSize(jpeg(maxJPEGSegments - 1)); !ok {
+		t.Error("a frame header inside the segment cap was not read")
 	}
-	if d := time.Since(start); !raceOn && d > 500*time.Millisecond { // generous: a slow CI runner took 25 ms; the cap itself is checked above
-		t.Errorf("took %v", d)
+	for _, n := range []int{maxJPEGSegments, 200000} {
+		if _, _, ok := ImageSize(jpeg(n)); ok {
+			t.Errorf("%d empty segments: read past the segment cap", n)
+		}
 	}
 }
 
