@@ -6,23 +6,23 @@ class AgentLeeway < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/Mango-Juice/agent-leeway/releases/download/v0.1.14/agent-leeway_darwin_arm64.tar.gz"
-      sha256 "87369378b6122dc37c82c691be1e08f2d49b2c734d5fc76e293a4f0ec4d05b4c"
+      url "https://github.com/Mango-Juice/agent-leeway/releases/download/v0.2.0/agent-leeway_darwin_arm64.tar.gz"
+      sha256 "c4fe896f2cd1c7cfc1c01b67410748e4fbee42017f9a87654370e26b8320bdb0"
     end
     on_intel do
-      url "https://github.com/Mango-Juice/agent-leeway/releases/download/v0.1.14/agent-leeway_darwin_amd64.tar.gz"
-      sha256 "42a69904924a45d302c661e09c6dcb75e28a9026461da6868f6d2b0a8e402b34"
+      url "https://github.com/Mango-Juice/agent-leeway/releases/download/v0.2.0/agent-leeway_darwin_amd64.tar.gz"
+      sha256 "e93609bc56d4253893a928f6271de56545caef74412958ba9b5ba693cf05252d"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/Mango-Juice/agent-leeway/releases/download/v0.1.14/agent-leeway_linux_arm64.tar.gz"
-      sha256 "36c13b54d11cc53c2ff4639155dff45feaec740998dc6cde5a98dc3d77796fb9"
+      url "https://github.com/Mango-Juice/agent-leeway/releases/download/v0.2.0/agent-leeway_linux_arm64.tar.gz"
+      sha256 "5cb3e546028f487068b43fb71131b6a41a26fda689837e0fcc044c05ae4f5b57"
     end
     on_intel do
-      url "https://github.com/Mango-Juice/agent-leeway/releases/download/v0.1.14/agent-leeway_linux_amd64.tar.gz"
-      sha256 "e71d0dbd2f88994eac0cfca4f7824579189067c91ea84a6a5f7048a668eb51bf"
+      url "https://github.com/Mango-Juice/agent-leeway/releases/download/v0.2.0/agent-leeway_linux_amd64.tar.gz"
+      sha256 "a24ee60ef708a3a3fdd6f5c0c1ededd05e2490a5c574664695006c557f65e334"
     end
   end
 
