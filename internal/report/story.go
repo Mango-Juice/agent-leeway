@@ -80,8 +80,15 @@ type Plain struct {
 	Both                     [][2]string // a finding of both tools: each tool's source (name, link) for text output
 }
 
-// SrcMD is the source as Markdown links: one link, or one per tool for a finding of both tools.
+// NoSrc says the card names no source: its one tool has no text in the advice catalogue, so neither a reason nor a
+// source from another tool's docs is shown.
+func (x Plain) NoSrc() bool { return x.SrcName == "" && len(x.Both) == 0 }
+
+// SrcMD is the source as Markdown links: one link, or one per tool for a finding of both tools ("" without one).
 func (x Plain) SrcMD(label string) string {
+	if x.NoSrc() {
+		return ""
+	}
 	if len(x.Both) == 0 {
 		return "[" + label + "](" + x.SrcURL + ")"
 	}
@@ -92,8 +99,12 @@ func (x Plain) SrcMD(label string) string {
 	return strings.Join(l, " · ")
 }
 
-// SrcText is the source for the terminal: the link, or "<label>: <link> · <link>" for a finding of both tools.
+// SrcText is the source for the terminal: the link, or "<label>: <link> · <link>" for a finding of both tools ("" without
+// one).
 func (x Plain) SrcText() string {
+	if x.NoSrc() {
+		return ""
+	}
 	if len(x.Both) == 0 {
 		return x.SrcURL
 	}
@@ -411,19 +422,23 @@ func (s *Story) Plain(f *Finding) Plain {
 		x.SrcName, x.SrcURL = s.T("src_ours"), docsURL()
 	}
 	switch {
-	case len(f.Tools) == 1 && f.Tools[0] == "codex":
-		// a Codex finding: the why line and the short label come from the Codex sources in the advice catalogue
-		// (the ones the detail panel lists), never from the Claude Code docs
-		if _, ok := s.S["pl."+k+".why.codex"]; ok {
-			x.Why = s.T("pl."+k+".why.codex", kv...)
+	case len(f.Tools) == 1 && (f.Tools[0] == "codex" || f.Tools[0] == "agy"):
+		// a Codex or Antigravity CLI finding: the why line comes from that tool's sources in the advice catalogue
+		// (the ones the detail panel lists), never from the Claude Code docs; so do the action and the short label
+		// where the shared ones name a step the tool does not have
+		t := f.Tools[0]
+		for _, p := range []struct {
+			part string
+			dst  *string
+		}{{"why", &x.Why}, {"action", &x.Action}, {"short", &x.Short}} {
+			if _, ok := s.S["pl."+k+"."+p.part+"."+t]; ok {
+				*p.dst = s.T("pl."+k+"."+p.part+"."+t, kv...)
+			}
 		}
-		x.SrcName, x.SrcURL = s.codexSource(f, k)
-	case len(f.Tools) == 1 && f.Tools[0] == "agy":
-		// an Antigravity CLI finding: the same, from its own docs (a card without them is not shown for agy)
-		if _, ok := s.S["pl."+k+".why.agy"]; ok {
-			x.Why = s.T("pl."+k+".why.agy", kv...)
+		x.SrcName, x.SrcURL = s.toolSource(f, k, t, toolSrcs[t])
+		if x.NoSrc() {
+			x.Why = "" // the catalogue has no text for this tool: no reason taken from another tool's docs
 		}
-		x.SrcName, x.SrcURL = s.toolSource(f, k, "agy", agySrc)
 	case len(f.Tools) > 1 && src != "ours":
 		// both tools contributed: a neutral label ("Official docs" only when both tools' advice rests on official
 		// docs); the detail panel lists each tool's sources
@@ -438,13 +453,14 @@ func (s *Story) Plain(f *Finding) Plain {
 			switch t {
 			case "claude":
 				x.Both = append(x.Both, [2]string{srcs[src][0], srcs[src][1]})
-			case "codex":
-				cn, cu := s.codexSource(f, k)
-				x.Both = append(x.Both, [2]string{cn, cu})
-			case "agy":
-				an, au := s.toolSource(f, k, "agy", agySrc)
-				x.Both = append(x.Both, [2]string{an, au})
+			case "codex", "agy":
+				if n, u := s.toolSource(f, k, t, toolSrcs[t]); n != "" { // a tool without catalogue text names no source
+					x.Both = append(x.Both, [2]string{n, u})
+				}
 			}
+		}
+		if len(x.Both) > 0 {
+			x.SrcURL = x.Both[0][1] // the one link of the HTML card: the first tool's own page, not Claude Code's for a card without it
 		}
 	}
 	if f.Side == "leak" {
@@ -466,23 +482,33 @@ var codexSrc = map[string]string{
 	"mid_switch": "ours", "big_output": "Context Rot", "let_repeat": "ours", "no_map": "Pricing", "screenshots": "Conversation state",
 }
 
-// codexSource is the short name and link of the Codex source behind a Codex finding's why line: "Codex docs",
-// "OpenAI docs", a study's name, or our own measurement.
-func (s *Story) codexSource(f *Finding, k string) (string, string) {
-	return s.toolSource(f, k, "codex", codexSrc)
+// agySrc names, per plain key, the Antigravity CLI source behind its why line (as codexSrc). mid_switch has none:
+// the Antigravity docs say nothing about a model switch and the cache, and the catalogue has no agy text for it.
+var agySrc = map[string]string{
+	"ASKED_ONLY": "execution mode", "BROKE_CHAT": "Prompting", "BROKE_CHAT_TH": "Prompting", "BROKE_SAID": "Prompting",
+	"BROKE_FILE": "Rules", "PROMPT": "Prompting", "BROKE_CHAT_EX": "ours", "FALSE_DONE": "Prompting",
+	"MISTAKE": "Prompting", "RESERVED": "Agent permissions", "automation": "Headless", "long_break": "Context windows",
+	"big_output": "Context windows", "let_repeat": "ours", "no_map": "Context windows", "screenshots": "Compact command",
 }
 
-// agySrc names, per card, the Antigravity CLI source behind its why line (as codexSrc).
-var agySrc = map[string]string{"let_repeat": "ours", "no_map": "Context and tokens", "big_output": "Conversations"}
+// toolSrcs are the per-tool maps of the source behind a why line.
+var toolSrcs = map[string]map[string]string{"codex": codexSrc, "agy": agySrc}
 
-// toolSource is codexSource for any tool: the short name and link of the tool's source named in want.
+// toolSource is the short name and link of the tool's source named in want, behind a Codex or Antigravity CLI why
+// line: "Codex docs", "OpenAI docs", "Antigravity docs", "Gemini API docs", a study's name, or "Leeway
+// measurement" only where want says the why line is our own measurement or rule of thumb; nothing ("", "") when the
+// catalogue has no text for the tool on this card, or the text lists no source.
 func (s *Story) toolSource(f *Finding, k, tool string, wants map[string]string) (string, string) {
 	want := wants[k]
 	var srcs []advice.Source
+	found := false
 	for _, a := range f.Advice {
 		if a.Tool == tool {
-			srcs = a.A.Sources
+			srcs, found = a.A.Sources, true
 		}
+	}
+	if !found {
+		return "", ""
 	}
 	if want != "ours" {
 		for _, x := range srcs {
@@ -493,6 +519,7 @@ func (s *Story) toolSource(f *Finding, k, tool string, wants map[string]string) 
 		if len(srcs) > 0 {
 			return s.shortSource(srcs[0].Title), srcs[0].URL
 		}
+		return "", ""
 	}
 	return s.T("src_ours"), docsURL()
 }

@@ -121,7 +121,9 @@ func Terminal(m *Model, md, html string) string {
 				out = append(out, Wrap(l, TermWidth, "     ")...)
 			}
 		}
-		out = append(out, "     "+s.T("source")+": "+q.SrcText())
+		if !q.NoSrc() {
+			out = append(out, "     "+s.T("source")+": "+q.SrcText())
+		}
 		for i, f := range s.Top[1:] {
 			out = append(out, Wrap(itoa(i+2)+". "+s.Plain(f).Short+" · "+s.unit(f), TermWidth, "  ")...)
 		}
@@ -218,7 +220,11 @@ func Markdown(m *Model) string {
 		default:
 			md = append(md, x.Hook, "")
 		}
-		md = append(md, x.SrcMD(s.T("source"))+" · **→ ["+s.T("show_ev")+"](#"+f0.ID+")**", "")
+		lead := ""
+		if sm := x.SrcMD(s.T("source")); sm != "" {
+			lead = sm + " · "
+		}
+		md = append(md, lead+"**→ ["+s.T("show_ev")+"](#"+f0.ID+")**", "")
 		if len(s.Top) > 1 {
 			var l []string
 			for _, f := range s.Top[1:] {

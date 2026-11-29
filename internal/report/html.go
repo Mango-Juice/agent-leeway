@@ -178,6 +178,14 @@ func (s *Story) copyButton() string {
 	return fmt.Sprintf(`<button type="button" hidden data-copy data-done="%s">%s<span>%s</span></button>`, E(s.X.T["copied"]), iconCopy, E(s.X.T["copy_btn"]))
 }
 
+// srcA is a card's source link ("Source: <name>"), or nothing for a card that names no source.
+func (s *Story) srcA(p Plain) string {
+	if p.NoSrc() {
+		return ""
+	}
+	return aLink(p.SrcURL, s.T("source")+": "+p.SrcName)
+}
+
 func aLink(url, text string) string {
 	if strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") {
 		return fmt.Sprintf(`<a href="%s" rel="noreferrer">%s</a>`, E(url), E(text))
@@ -334,8 +342,12 @@ func (s *Story) evidenceBody(f *Finding, evs []*Event, wrap bool) string {
 		b.WriteString(`</p>`)
 	}
 	b.WriteString(s.draftBox(s.Draft(f, th)))
-	fmt.Fprintf(&b, `<details class="more5" data-fold><summary>%s %s</summary><dl class="facts5"><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd></dl><h3>%s</h3>%s</details>`,
-		iconChev, E(s.T("more")), E(s.T("how_often")), E(s.sizeLine(f)), E(s.T("how_sure")), s.badge(f.Level)+notesHTML(s.X.Notes(f)), E(s.T("all_sources")), s.sourcesHTML(f))
+	srcs := s.sourcesHTML(f)
+	if srcs != "" { // a card whose tool has no text in the catalogue lists no sources, and no heading for them
+		srcs = "<h3>" + E(s.T("all_sources")) + "</h3>" + srcs
+	}
+	fmt.Fprintf(&b, `<details class="more5" data-fold><summary>%s %s</summary><dl class="facts5"><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd></dl>%s</details>`,
+		iconChev, E(s.T("more")), E(s.T("how_often")), E(s.sizeLine(f)), E(s.T("how_sure")), s.badge(f.Level)+notesHTML(s.X.Notes(f)), srcs)
 	if wrap {
 		return `<div class="evb">` + b.String() + `</div>`
 	}
@@ -513,7 +525,9 @@ func (s *Story) FirstAction() (action, why, label string, p Plain) {
 func (s *Story) firstPanel() string {
 	act, why, label, p := s.FirstAction()
 	src := E(s.T("source"))
-	if strings.HasPrefix(p.SrcURL, "https://") {
+	if p.NoSrc() {
+		src = ""
+	} else if strings.HasPrefix(p.SrcURL, "https://") {
 		src = fmt.Sprintf(`<a href="%s" rel="noreferrer" title="%s">%s</a>`, E(p.SrcURL), E(p.SrcName), E(s.T("source")))
 	}
 	whyH := E(why)
@@ -679,7 +693,7 @@ func (s *Story) HTML() string {
 		}
 		inner := fmt.Sprintf(`<p class="step">%s</p><div class="fix"><div><p class="%s">%s</p><p class="hk">%s</p>%s</div><div>%s<div class="act6"><p class="lab">%s</p><h2 id="%s-h">%s</h2>%s<p class="why">%s %s</p><a class="btn5" href="#%s" data-ev="%s">%s <span aria-hidden="true">→</span></a></div></div></div><div class="ev6" id="%s" data-title="%s" data-kick="%s">%s</div>`,
 			E(secs[i+1].name), big, E(s.BigNum(f)), E(ctx), viz, qhtml, E(s.T("do")), sid, E(q.Action), s.draftBox(dr), E(q.Why),
-			aLink(q.SrcURL, s.T("source")+": "+q.SrcName), evid, evid, E(btn), evid, E(q.Action), E(secs[i+1].name), body)
+			s.srcA(q), evid, evid, E(btn), evid, E(q.Action), E(secs[i+1].name), body)
 		h := ""
 		if i+2 < N {
 			txt := secs[i+2].name

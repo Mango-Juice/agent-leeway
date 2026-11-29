@@ -12,8 +12,8 @@ import (
 )
 
 // The short source label and the why line follow the finding's tool: a Codex-only report never names the Claude
-// Code docs (or Claude) in them, and a Claude-only report never names Codex or OpenAI docs; leak findings of both
-// tools get a neutral label. Checked on every finding and on the rendered HTML, Markdown and terminal text, in
+// Code docs (or Claude) in them, a Claude-only report never names Codex or OpenAI docs, and an Antigravity CLI-only
+// report names neither; leak findings of two or three tools get a neutral label. Checked on every finding and on the rendered HTML, Markdown and terminal text, in
 // English and Korean.
 func TestSourceLabelFollowsTool(t *testing.T) {
 	kinds := func(tool string) []py.Value {
@@ -32,8 +32,9 @@ func TestSourceLabelFollowsTool(t *testing.T) {
 		}
 		return rs
 	}
-	other := map[string][]string{"codex": {"Claude", "code.claude.com", "CLAUDE.md"}, "claude": {"Codex", "OpenAI", "openai.com", "AGENTS.md"}}
-	for _, tool := range []string{"codex", "claude"} {
+	other := map[string][]string{"codex": {"Claude", "code.claude.com", "CLAUDE.md"}, "claude": {"Codex", "OpenAI", "openai.com", "AGENTS.md"},
+		"agy": {"Claude", "code.claude.com", "CLAUDE.md", "Codex", "OpenAI", "openai.com", "chatgpt.com", "Chroma", "trychroma"}}
+	for _, tool := range []string{"codex", "claude", "agy"} {
 		for _, lang := range []string{"en", "ko"} {
 			s := NewStory(NewModel(Input{Records: kinds(tool), Advice: advice.Builtin(), Lang: lang, Now: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC),
 				Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)}))
@@ -74,13 +75,13 @@ func TestSourceLabelFollowsTool(t *testing.T) {
 	}
 	// leak findings: one tool gets that tool's source; both get the neutral label
 	s := storyOf(t, nil, nil)
-	for _, h := range []string{"long_break", "mid_switch", "let_repeat", "no_map", "big_output", "automation"} {
-		for _, tools := range [][]string{{"codex"}, {"claude"}, {"claude", "codex"}} {
+	for _, h := range []string{"long_break", "mid_switch", "let_repeat", "no_map", "big_output", "automation", "screenshots"} {
+		for _, tools := range [][]string{{"codex"}, {"claude"}, {"agy"}, {"claude", "codex"}, {"claude", "agy"}, {"codex", "agy"}, {"claude", "codex", "agy"}} {
 			f := &Finding{Side: "leak", Habit: h, Tools: tools}
 			Advise(f, advice.Builtin())
 			p := s.Plain(f)
 			switch {
-			case len(tools) == 2 && p.SrcName != s.T("src_both") && p.SrcName != s.T("src_mixed") && p.SrcName != s.T("src_ours"):
+			case len(tools) >= 2 && p.SrcName != s.T("src_both") && p.SrcName != s.T("src_mixed") && p.SrcName != s.T("src_ours"):
 				t.Errorf("%s, both tools: label %q", h, p.SrcName)
 			case len(tools) == 1:
 				for _, bad := range other[tools[0]] {

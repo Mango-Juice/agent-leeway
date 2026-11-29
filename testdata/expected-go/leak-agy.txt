@@ -42,6 +42,6 @@ Cost leaks: what to fix first
    → ~/.gemini/GEMINI.md
 2. Not telling the agent where the key files are
    1 time · $0.01 of the $0.22 spent (4.5%) · Measured
-   Do: In each request, name the file and the result you want, and keep your rule files short. →
-   GEMINI.md
+   Do: In each request, name the file and the result you want, and keep your instruction file
+   short. → GEMINI.md
 More in the report: `agent-leeway report`

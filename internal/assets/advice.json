@@ -1,6 +1,6 @@
 {
- "about": "Advice catalogue for the report (docs/24 section 6). One entry per finding id, with per-tool text (claude, codex, agy): 'action' is one plain sentence a person can act on without knowing setting names, 'how' lists the exact command or setting shown after it, 'instruction' is a standing rule that may be copied into an instruction file. Each tool has a basis (official | study | ours | heuristic) and sources with the date read and the exact claim. A copy named advice.json in the settings folder replaces the built-in one; the report flags it when the oldest 'read' date is older than stale_after_days. An Antigravity CLI (agy) text exists only where its own docs back it; a card without one is not shown for agy.",
- "version": "2026-11-25-r8",
+ "about": "Advice catalogue for the report (docs/24 section 6). One entry per finding id, with per-tool text (claude, codex, agy): 'action' is one plain sentence a person can act on without knowing setting names, 'how' lists the exact command or setting shown after it, 'instruction' is a standing rule that may be copied into an instruction file. Each tool has a basis (official | study | ours | heuristic) and sources with the date read and the exact claim. A copy named advice.json in the settings folder replaces the built-in one; the report flags it when the oldest 'read' date is older than stale_after_days. An Antigravity CLI (agy) text exists only where its own docs back it, with basis heuristic where the step itself is our rule of thumb; sources titled 'Gemini API docs' are Google's general model guide, not the agy product docs. A cost card without an agy text (leak.mid_switch) is not shown for agy, and a card never names a source for a tool that has no text here.",
+ "version": "2026-11-30-r9",
  "stale_after_days": 180,
  "entries": [
   {
@@ -52,6 +52,36 @@
      ],
      "how": [
       "/new"
+     ]
+    },
+    "agy": {
+     "basis": "heuristic",
+     "action": {
+      "en": "After a long break, start a new conversation with a short summary instead of continuing the old one.",
+      "ko": "오래 쉬었다면 이전 대화를 이어 가지 말고 짧은 요약으로 새 대화를 시작하세요."
+     },
+     "sources": [
+      {
+       "title": "Antigravity docs: Context windows and tokens",
+       "url": "https://antigravity.google/docs/learn/context-and-tokens/",
+       "read": "2026-11-30",
+       "claim": "Stale assumptions: Long threads accumulate outdated file snapshots and abandoned ideas that can confuse later turns."
+      },
+      {
+       "title": "Antigravity docs: Context command (/context)",
+       "url": "https://antigravity.google/docs/cli/commands/context/",
+       "read": "2026-11-30",
+       "claim": "Reset between unrelated tasks: run /clear (alias /new) when switching to a new task that doesn’t require prior conversation context."
+      },
+      {
+       "title": "Gemini API docs: Context caching",
+       "url": "https://aistudio.google.com/docs/caching",
+       "read": "2026-11-30",
+       "claim": "To increase the chance of an implicit cache hit: ... Try to send requests with similar prefix in a short amount of time"
+      }
+     ],
+     "how": [
+      "/clear"
      ]
     }
    },
@@ -173,14 +203,20 @@
       {
        "title": "Leeway validation (our measurement)",
        "url": "docs/validation.md",
-       "read": "2026-11-26",
+       "read": "2026-11-30",
        "claim": "The leak check counts these calls and their cost from your logs; the sentence itself is our rule of thumb."
       },
       {
        "title": "Antigravity docs: Rules",
        "url": "https://antigravity.google/docs/rules/",
-       "read": "2026-11-26",
+       "read": "2026-11-30",
        "claim": "Antigravity automatically discovers rules from your filesystem and injects them into the agent’s context."
+      },
+      {
+       "title": "Gemini API docs: Prompt design strategies",
+       "url": "https://aistudio.google.com/docs/prompting-strategies",
+       "read": "2026-11-30",
+       "claim": "Persistence and Recovery: The degree to which the model attempts to self-correct errors. High persistence increases success rates but risks higher token costs or loops."
       }
      ],
      "instruction": {
@@ -233,21 +269,33 @@
     "agy": {
      "basis": "official",
      "action": {
-      "en": "In each request, name the file and the result you want, and keep your rule files short.",
-      "ko": "요청할 때마다 파일과 원하는 결과를 적고, 규칙 파일은 짧게 유지하세요."
+      "en": "In each request, name the file and the result you want, and keep your instruction file short.",
+      "ko": "요청할 때마다 파일과 원하는 결과를 적고, 지시 파일은 짧게 유지하세요."
      },
      "sources": [
       {
-       "title": "Antigravity docs: Context and tokens",
+       "title": "Antigravity docs: Context windows and tokens",
        "url": "https://antigravity.google/docs/learn/context-and-tokens/",
-       "read": "2026-11-26",
+       "read": "2026-11-30",
        "claim": "Irrelevant logs, old stack traces, and unrelated files compete with the lines that matter for your edit."
+      },
+      {
+       "title": "Antigravity docs: Prompting and instructions",
+       "url": "https://antigravity.google/docs/learn/prompting/",
+       "read": "2026-11-30",
+       "claim": "State the goal, constraints, and definition of done up front."
       },
       {
        "title": "Antigravity docs: Rules",
        "url": "https://antigravity.google/docs/rules/",
-       "read": "2026-11-26",
-       "claim": "Antigravity injects the full content into the system prompt on every turn."
+       "read": "2026-11-30",
+       "claim": "AGENTS.md and GEMINI.md do not use frontmatter. Antigravity treats its entire content as plain Markdown and keeps it continuously active (always_on)."
+      },
+      {
+       "title": "Antigravity docs: Rules",
+       "url": "https://antigravity.google/docs/rules/",
+       "read": "2026-11-30",
+       "claim": "always_on (always active in scope): Antigravity injects the full content into the system prompt on every turn."
       }
      ],
      "how": [
@@ -321,21 +369,21 @@
     "agy": {
      "basis": "official",
      "action": {
-      "en": "Ask the agent to read only the failing lines or the end of long output, and compact the conversation after long runs.",
-      "ko": "긴 출력은 실패한 줄이나 끝부분만 읽게 하고, 긴 작업 뒤에는 대화를 압축하세요."
+      "en": "Ask the agent to run only the tests you need or to stop at the first failure, and compact the conversation after long runs.",
+      "ko": "필요한 테스트만 돌리거나 첫 실패에서 멈추게 하고, 긴 작업 뒤에는 대화를 압축하세요."
      },
      "sources": [
       {
-       "title": "Antigravity docs: Conversations",
-       "url": "https://antigravity.google/docs/cli/conversations/",
-       "read": "2026-11-26",
-       "claim": "When a long session accumulates large search outputs or completed milestones, run /compact"
+       "title": "Antigravity docs: Context windows and tokens",
+       "url": "https://antigravity.google/docs/learn/context-and-tokens/",
+       "read": "2026-11-30",
+       "claim": "Run targeted tests (one test file or --bail) so passing logs do not flood your context."
       },
       {
-       "title": "Antigravity docs: Context and tokens",
-       "url": "https://antigravity.google/docs/learn/context-and-tokens/",
-       "read": "2026-11-26",
-       "claim": "Irrelevant logs, old stack traces, and unrelated files compete with the lines that matter for your edit."
+       "title": "Antigravity docs: Managing conversations",
+       "url": "https://antigravity.google/docs/cli/conversations/",
+       "read": "2026-11-30",
+       "claim": "When a long session accumulates large search outputs or completed milestones, run /compact to summarize the conversation so far into a checkpoint without starting over"
       }
      ],
      "how": [
@@ -378,6 +426,36 @@
       }
      ],
      "how": []
+    },
+    "agy": {
+     "basis": "heuristic",
+     "action": {
+      "en": "Make each automated run start a new conversation from a short summary file and stop after a failure until the next run.",
+      "ko": "자동화는 실행마다 짧은 요약 파일로 새 대화를 시작하고, 실패하면 다음 실행까지 멈추게 하세요."
+     },
+     "sources": [
+      {
+       "title": "Antigravity docs: Headless mode",
+       "url": "https://antigravity.google/docs/cli/headless/",
+       "read": "2026-11-30",
+       "claim": "Headless runs are stateless by default. Resume prior context with --continue (-c) for the most recent conversation"
+      },
+      {
+       "title": "Antigravity docs: Automation command (/automation)",
+       "url": "https://antigravity.google/docs/commands/automation/",
+       "read": "2026-11-30",
+       "claim": "Each run starts a fresh agent conversation with no memory of previous runs."
+      },
+      {
+       "title": "Antigravity docs: Automation command (/automation)",
+       "url": "https://antigravity.google/docs/commands/automation/",
+       "read": "2026-11-30",
+       "claim": "Unattended runs automatically deny anything that would normally ask for your approval"
+      }
+     ],
+     "how": [
+      "agy -p"
+     ]
     }
    }
   },
@@ -450,6 +528,46 @@
       "prefix_rule(decision = \"prompt\") (~/.codex/rules/default.rules)",
       "approval_policy = \"on-request\""
      ]
+    },
+    "agy": {
+     "basis": "official",
+     "action": {
+      "en": "Make the agent ask you before that command with a permission rule, because a written instruction alone is not enforced.",
+      "ko": "지시 문장만으로는 강제되지 않으니, 그 명령 전에는 반드시 묻도록 권한 규칙을 추가하세요."
+     },
+     "sources": [
+      {
+       "title": "Antigravity docs: Agent permissions",
+       "url": "https://antigravity.google/docs/permissions/",
+       "read": "2026-11-30",
+       "claim": "Permissions are evaluated across three distinct access lists configured inside your global settings (~/.gemini/antigravity-cli/settings.json): ... ask: The agent pauses and prompts for your explicit approval before proceeding."
+      },
+      {
+       "title": "Antigravity docs: Agent permissions",
+       "url": "https://antigravity.google/docs/permissions/",
+       "read": "2026-11-30",
+       "claim": "Precedence rule: Conflicting rules are strictly evaluated in priority order: Deny > Ask > Allow."
+      },
+      {
+       "title": "Antigravity docs: Verification and guardrails",
+       "url": "https://antigravity.google/docs/learn/verification-and-guardrails/",
+       "read": "2026-11-30",
+       "claim": "Unlike prompt instructions, hooks run every time and can block unsafe commands or run linters automatically."
+      }
+     ],
+     "setting": {
+      "label": {
+       "en": "Ask before git push",
+       "ko": "git push 전에 묻기"
+      },
+      "file": "~/.gemini/antigravity-cli/settings.json",
+      "syntax": "json",
+      "text": "{\n  \"permissions\": {\n    \"ask\": [\"command(git push)\"]\n  }\n}"
+     },
+     "how": [
+      "permissions.ask (~/.gemini/antigravity-cli/settings.json)",
+      "/permissions"
+     ]
     }
    }
   },
@@ -488,6 +606,32 @@
        "url": "https://learn.chatgpt.com/docs/prompting",
        "read": "2026-11-22",
        "claim": "Codex should re-run the repro steps after the fix."
+      }
+     ],
+     "instruction": {
+      "en": "When you say something is verified or tests pass, show the exact command you ran and its output.",
+      "ko": "확인했다거나 테스트가 통과했다고 말할 때는 실행한 명령과 그 출력을 그대로 보여 준다."
+     },
+     "how": []
+    },
+    "agy": {
+     "basis": "official",
+     "action": {
+      "en": "End your request with a test it can run, and ask it to show the output whenever it says something is verified.",
+      "ko": "요청 끝에 돌려 볼 테스트를 적고, 확인했다고 할 때마다 출력을 보여 달라고 하세요."
+     },
+     "sources": [
+      {
+       "title": "Antigravity docs: Prompting and instructions",
+       "url": "https://antigravity.google/docs/learn/prompting/",
+       "read": "2026-11-30",
+       "claim": "Agent reports done while broken | Missing verification step | End the prompt with a runnable test command or /browser check."
+      },
+      {
+       "title": "Antigravity docs: CLI best practices",
+       "url": "https://antigravity.google/docs/cli/best-practices/",
+       "read": "2026-11-30",
+       "claim": "Once the agent proposes code, instruct it to run the local test command to verify its work."
       }
      ],
      "instruction": {
@@ -543,6 +687,31 @@
      "how": [
       "/plan"
      ]
+    },
+    "agy": {
+     "basis": "official",
+     "action": {
+      "en": "When you want only an answer or a plan, switch the agent to plan mode before you ask.",
+      "ko": "답이나 계획만 원할 때는 묻기 전에 계획 모드로 바꾸세요."
+     },
+     "sources": [
+      {
+       "title": "Antigravity docs: Choose an execution mode",
+       "url": "https://antigravity.google/docs/cli/modes/",
+       "read": "2026-11-30",
+       "claim": "When plan mode is active through Shift + Tab cycling or the --mode flag, the CLI automatically prepends the /plan instruction prefix to your prompts. The agent investigates relevant files using read-only search and file-viewing tools and presents a structured execution outline for your approval before writing code."
+      },
+      {
+       "title": "Antigravity docs: Verification and guardrails",
+       "url": "https://antigravity.google/docs/learn/verification-and-guardrails/",
+       "read": "2026-11-30",
+       "claim": "Invoking /plan always pauses for your approval before code edits begin."
+      }
+     ],
+     "how": [
+      "Shift+Tab",
+      "/plan"
+     ]
     }
    }
   },
@@ -583,6 +752,37 @@
      ],
      "how": [
       "AGENTS.md"
+     ]
+    },
+    "agy": {
+     "basis": "official",
+     "action": {
+      "en": "Write what you had to repeat as one specific line in your instruction file, which the agent reads on every turn.",
+      "ko": "반복해서 말해야 했던 것을 에이전트가 매 턴 읽는 지시 파일에 구체적인 한 줄로 적으세요."
+     },
+     "sources": [
+      {
+       "title": "Antigravity docs: Prompting and instructions",
+       "url": "https://antigravity.google/docs/learn/prompting/",
+       "read": "2026-11-30",
+       "claim": "You repeat the same correction | Standing convention stuck in chat | Move it to AGENTS.md or run /learn to save it."
+      },
+      {
+       "title": "Antigravity docs: Rules",
+       "url": "https://antigravity.google/docs/rules/",
+       "read": "2026-11-30",
+       "claim": "AGENTS.md and GEMINI.md do not use frontmatter. Antigravity treats its entire content as plain Markdown and keeps it continuously active (always_on)."
+      },
+      {
+       "title": "Antigravity docs: Learn command (/learn)",
+       "url": "https://antigravity.google/docs/commands/learn/",
+       "read": "2026-11-30",
+       "claim": "the agent never edits configuration files immediately. It drafts a proposal artifact for your review first."
+      }
+     ],
+     "how": [
+      "GEMINI.md",
+      "/learn"
      ]
     }
    },
@@ -664,6 +864,45 @@
       "project_doc_max_bytes",
       "~/.codex/rules/"
      ]
+    },
+    "agy": {
+     "basis": "official",
+     "action": {
+      "en": "The rule was already in your instruction file, so make it checkable, keep each file under 24,000 bytes, confirm it loads, and turn must-never-break rules into deny rules or hooks.",
+      "ko": "이미 지시 파일에 있던 규칙이니, 확인할 수 있게 고쳐 쓰고, 파일마다 24,000바이트 아래로 유지하고, 파일이 읽히는지 확인하고, 절대 어기면 안 되는 규칙은 deny 규칙이나 훅으로 바꾸세요."
+     },
+     "sources": [
+      {
+       "title": "Antigravity docs: Rules",
+       "url": "https://antigravity.google/docs/rules/",
+       "read": "2026-11-30",
+       "claim": "24 KB (24,000 bytes) per-file limit: Antigravity truncates any single rule file that exceeds 24,000 bytes (after expanding @[label](path) includes)."
+      },
+      {
+       "title": "Antigravity docs: Rules",
+       "url": "https://antigravity.google/docs/rules/",
+       "read": "2026-11-30",
+       "claim": "If the total exceeds 20,000 tokens, Antigravity automatically demotes the largest rule files from inline text to lightweight pointers"
+      },
+      {
+       "title": "Antigravity docs: Context command (/context)",
+       "url": "https://antigravity.google/docs/cli/commands/context/",
+       "read": "2026-11-30",
+       "claim": "followed by auto-detected System files (such as ~/.gemini/GEMINI.md or .agents/rules/), which are listed by path only."
+      },
+      {
+       "title": "Antigravity docs: Verification and guardrails",
+       "url": "https://antigravity.google/docs/learn/verification-and-guardrails/",
+       "read": "2026-11-30",
+       "claim": "Unlike prompt instructions, hooks run every time and can block unsafe commands or run linters automatically."
+      }
+     ],
+     "how": [
+      "GEMINI.md",
+      "/context",
+      "permissions.deny (~/.gemini/antigravity-cli/settings.json)",
+      ".agents/hooks.json"
+     ]
     }
    }
   },
@@ -712,6 +951,31 @@
      "how": [
       "Enter",
       "/new"
+     ]
+    },
+    "agy": {
+     "basis": "official",
+     "action": {
+      "en": "Interrupt as soon as it goes wrong, and roll the conversation back to before the mistake.",
+      "ko": "잘못되는 순간 바로 끊고, 실수 전으로 대화를 되돌리세요."
+     },
+     "sources": [
+      {
+       "title": "Antigravity docs: Prompting and instructions",
+       "url": "https://antigravity.google/docs/learn/prompting/",
+       "read": "2026-11-30",
+       "claim": "Course-correct early. Stop a drifting turn rather than waiting for it to finish. In the Antigravity CLI, press Esc and run /rewind."
+      },
+      {
+       "title": "Antigravity docs: Compact command (/compact)",
+       "url": "https://antigravity.google/docs/commands/compact/",
+       "read": "2026-11-30",
+       "claim": "Undo a wrong turn or failed tangent | /rewind (CLI) or Revert on an earlier prompt (App) | Rolls the conversation back to an earlier message instead of keeping failed attempts in context."
+      }
+     ],
+     "how": [
+      "Esc",
+      "/rewind"
      ]
     }
    }
@@ -766,6 +1030,36 @@
      "how": [
       "AGENTS.md"
      ]
+    },
+    "agy": {
+     "basis": "official",
+     "action": {
+      "en": "Add what you expected as one specific line that someone could check, starting from the drafts below and editing them first.",
+      "ko": "기대한 것을 누가 봐도 확인할 수 있는 구체적인 한 줄로 추가하되, 아래 초안을 먼저 고쳐서 쓰세요."
+     },
+     "sources": [
+      {
+       "title": "Antigravity docs: Prompting and instructions",
+       "url": "https://antigravity.google/docs/learn/prompting/",
+       "read": "2026-11-30",
+       "claim": "Good prompting is clear technical writing. State the goal, constraints, and definition of done up front."
+      },
+      {
+       "title": "Antigravity docs: Prompting and instructions",
+       "url": "https://antigravity.google/docs/learn/prompting/",
+       "read": "2026-11-30",
+       "claim": "Workspace rules (AGENTS.md, GEMINI.md, or .agents/rules/*.md): Team conventions, test commands, banned dependencies, and architecture notes."
+      },
+      {
+       "title": "Leeway validation (our measurement)",
+       "url": "docs/validation.md",
+       "read": "2026-11-30",
+       "claim": "'Missing or ambiguous instruction' is the cause the judges detect least: recall 0.33 (Opus) and 0.23 (astra), on 6 and 13 episodes."
+      }
+     ],
+     "how": [
+      "GEMINI.md"
+     ]
     }
    },
    "against": [
@@ -812,6 +1106,43 @@
      "how": [
       "disable-model-invocation: true",
       "/skill-doctor"
+     ]
+    },
+    "agy": {
+     "basis": "official",
+     "action": {
+      "en": "Hide the skills you no longer use from the list.",
+      "ko": "더 안 쓰는 스킬은 목록에서 숨기세요."
+     },
+     "sources": [
+      {
+       "title": "Antigravity docs: Agent skills",
+       "url": "https://antigravity.google/docs/skills/",
+       "read": "2026-11-30",
+       "claim": "On every turn, the agent sees a list of available skills with their names and descriptions."
+      },
+      {
+       "title": "Antigravity docs: Customization discovery",
+       "url": "https://antigravity.google/docs/customization-discovery/",
+       "read": "2026-11-30",
+       "claim": "exclude | Array of strings | Customizations to hide. Antigravity skips matching items in every location, including your personal folder."
+      },
+      {
+       "title": "Antigravity docs: Customization discovery",
+       "url": "https://antigravity.google/docs/customization-discovery/",
+       "read": "2026-11-30",
+       "claim": "In the Antigravity CLI, skills in ~/.gemini/antigravity-cli/skills/ and ~/.gemini/skills/ take priority over all of these, and manifest exclude lists don’t hide them."
+      },
+      {
+       "title": "Antigravity docs: Context command (/context)",
+       "url": "https://antigravity.google/docs/cli/commands/context/",
+       "read": "2026-11-30",
+       "claim": "Rules, Skills, Subagents, Workflows, and Plugins: tokens used by each kind of loaded customization."
+      }
+     ],
+     "how": [
+      "exclude (.agents/skills.json)",
+      "/context"
      ]
     }
    },
@@ -910,6 +1241,43 @@
       "[[skills.config]]",
       "enabled = false"
      ]
+    },
+    "agy": {
+     "basis": "official",
+     "action": {
+      "en": "Hide the skills you have not used, and turn off a plugin whose skills you never use.",
+      "ko": "쓰지 않은 스킬은 숨기고, 스킬을 하나도 쓰지 않는 플러그인은 꺼 두세요."
+     },
+     "sources": [
+      {
+       "title": "Antigravity docs: Agent skills",
+       "url": "https://antigravity.google/docs/skills/",
+       "read": "2026-11-30",
+       "claim": "On every turn, the agent sees a list of available skills with their names and descriptions."
+      },
+      {
+       "title": "Antigravity docs: Customization discovery",
+       "url": "https://antigravity.google/docs/customization-discovery/",
+       "read": "2026-11-30",
+       "claim": "exclude | Array of strings | Customizations to hide. Antigravity skips matching items in every location, including your personal folder."
+      },
+      {
+       "title": "Antigravity docs: Customization discovery",
+       "url": "https://antigravity.google/docs/customization-discovery/",
+       "read": "2026-11-30",
+       "claim": "In the Antigravity CLI, skills in ~/.gemini/antigravity-cli/skills/ and ~/.gemini/skills/ take priority over all of these, and manifest exclude lists don’t hide them."
+      },
+      {
+       "title": "Antigravity docs: Plugins",
+       "url": "https://antigravity.google/docs/plugins/",
+       "read": "2026-11-30",
+       "claim": "You can also manage and install plugins directly from the prompt using inline subcommands (install, uninstall, enable, disable, and list)."
+      }
+     ],
+     "how": [
+      "exclude (.agents/skills.json)",
+      "/plugin disable"
+     ]
     }
    },
    "against": []
@@ -975,6 +1343,43 @@
      ],
      "how": [
       "project_doc_max_bytes"
+     ]
+    },
+    "agy": {
+     "basis": "official",
+     "action": {
+      "en": "Move multi-step procedures into skills, and rules for one part of the code into rule files with paths.",
+      "ko": "여러 단계로 된 절차는 스킬로, 코드 일부에만 해당하는 규칙은 경로를 지정한 규칙 파일로 옮기세요."
+     },
+     "sources": [
+      {
+       "title": "Antigravity docs: Rules",
+       "url": "https://antigravity.google/docs/rules/",
+       "read": "2026-11-30",
+       "claim": "Rule vs. Skill: Write a rule for constraints and invariants ... Write a skill for multi-step workflows"
+      },
+      {
+       "title": "Antigravity docs: Rules",
+       "url": "https://antigravity.google/docs/rules/",
+       "read": "2026-11-30",
+       "claim": "glob (file-pattern scoped): Automatically activates when the agent interacts with files matching any comma-separated pattern in globs"
+      },
+      {
+       "title": "Antigravity docs: Rules",
+       "url": "https://antigravity.google/docs/rules/",
+       "read": "2026-11-30",
+       "claim": "@[label](path): Inlines the target file’s contents directly into the rule before prompt evaluation and size-limit checks."
+      },
+      {
+       "title": "Antigravity docs: Rules",
+       "url": "https://antigravity.google/docs/rules/",
+       "read": "2026-11-30",
+       "claim": "All active global and always_on rules share a 20,000-token budget separate from the customization budget (plugins such as skills and MCP)."
+      }
+     ],
+     "how": [
+      ".agents/rules/ (trigger: glob)",
+      ".agents/skills/"
      ]
     }
    }
@@ -1048,6 +1453,43 @@
      "how": [
       "/compact",
       "/new"
+     ]
+    },
+    "agy": {
+     "basis": "official",
+     "action": {
+      "en": "Once a visual check is done, start a new conversation, so old screenshots stop being sent with every request.",
+      "ko": "화면 확인이 끝나면 새 대화를 열어, 지난 스크린샷이 요청마다 다시 실리지 않게 하세요."
+     },
+     "sources": [
+      {
+       "title": "Antigravity docs: Context windows and tokens",
+       "url": "https://antigravity.google/docs/learn/context-and-tokens/",
+       "read": "2026-11-30",
+       "claim": "Higher latency and quota use: Larger prompts take longer to process on every turn and consume more model quota."
+      },
+      {
+       "title": "Antigravity docs: Browser use",
+       "url": "https://antigravity.google/docs/browser/",
+       "read": "2026-11-30",
+       "claim": "Each browser subagent runs in its own isolated context window so page snapshots and screenshots don’t crowd your main conversation"
+      },
+      {
+       "title": "Antigravity docs: Compact command (/compact)",
+       "url": "https://antigravity.google/docs/commands/compact/",
+       "read": "2026-11-30",
+       "claim": "Deterministic session snapshots: preserves recent user requests and attached images, PDFs, and files"
+      },
+      {
+       "title": "Antigravity docs: Compact command (/compact)",
+       "url": "https://antigravity.google/docs/commands/compact/",
+       "read": "2026-11-30",
+       "claim": "Switch to a completely unrelated task | /clear / /new (CLI) or New Conversation (App) | Starts a fresh conversation with an empty history."
+      }
+     ],
+     "how": [
+      "/clear",
+      "/browser"
      ]
     }
    }

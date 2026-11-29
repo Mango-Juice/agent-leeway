@@ -1,38 +1,238 @@
 package report
 
 import (
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Mango-Juice/agent-leeway/internal/advice"
+	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
-// An Antigravity CLI card is shown only where the catalogue has agy text (backed by its own docs): agy leaves a
-// card's tools otherwise, and a card left with no tool is dropped.
+// An Antigravity CLI cost card is shown only where the catalogue has agy text (backed by its own docs): agy leaves a
+// card's tools otherwise, and a card left with no tool is dropped. mid_switch is the one without agy text.
 func TestAdvisedForAgy(t *testing.T) {
 	cat := advice.Builtin()
 	fs := []*Finding{
 		{AdviceID: "leak.let_repeat", Tools: []string{"agy"}},
 		{AdviceID: "leak.automation", Tools: []string{"agy"}},
 		{AdviceID: "leak.long_break", Tools: []string{"claude", "agy"}},
+		{AdviceID: "leak.mid_switch", Tools: []string{"agy"}},
+		{AdviceID: "leak.mid_switch", Tools: []string{"codex", "agy"}},
 	}
 	out := advisedForAgy(fs, cat)
 	var got []string
 	for _, f := range out {
 		got = append(got, f.AdviceID+"="+strings.Join(f.Tools, "+"))
 	}
-	if strings.Join(got, ",") != "leak.let_repeat=agy,leak.long_break=claude" {
+	if strings.Join(got, ",") != "leak.let_repeat=agy,leak.automation=agy,leak.long_break=claude+agy,leak.mid_switch=codex" {
 		t.Errorf("got %v", got)
 	}
-	for _, id := range []string{"leak.let_repeat", "leak.no_map", "leak.big_output"} {
-		a, ok := cat.Get(id).Tools["agy"]
-		if !ok || len(a.Sources) == 0 {
-			t.Fatalf("%s: no agy text", id)
-		}
-		for _, s := range a.Sources {
-			if s.Read == "" || !(strings.HasPrefix(s.URL, "https://antigravity.google/docs/") || s.URL == "docs/validation.md") {
-				t.Errorf("%s: source %+v", id, s)
+}
+
+func agyStory(t *testing.T, lang string, cat *advice.Catalogue) *Story {
+	t.Helper()
+	return NewStory(NewModel(Input{Advice: cat, Lang: lang, Now: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
+		Since: time.Date(2026, 10, 31, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)}))
+}
+
+// agyCards are every card an Antigravity CLI finding can get, by plain key: drift kinds (a bare BROKE_CHAT has no
+// repeated thing, so it is BROKE_CHAT_EX) and cost habits. ours marks the two whose why line is our own rule.
+var agyCards = []struct {
+	key  string
+	f    Finding
+	ours bool
+}{
+	{"RESERVED", Finding{Side: "drift", Kind: "RESERVED"}, false},
+	{"FALSE_DONE", Finding{Side: "drift", Kind: "FALSE_DONE"}, false},
+	{"ASKED_ONLY", Finding{Side: "drift", Kind: "ASKED_ONLY"}, false},
+	{"BROKE_SAID", Finding{Side: "drift", Kind: "BROKE_SAID"}, false},
+	{"BROKE_FILE", Finding{Side: "drift", Kind: "BROKE_FILE"}, false},
+	{"BROKE_CHAT_EX", Finding{Side: "drift", Kind: "BROKE_CHAT"}, true},
+	{"MISTAKE", Finding{Side: "drift", Kind: "MISTAKE"}, false},
+	{"PROMPT", Finding{Side: "drift", Kind: "PROMPT"}, false},
+	{"long_break", Finding{Side: "leak", Habit: "long_break", AdviceID: "leak.long_break"}, false},
+	{"let_repeat", Finding{Side: "leak", Habit: "let_repeat", AdviceID: "leak.let_repeat"}, true},
+	{"no_map", Finding{Side: "leak", Habit: "no_map", AdviceID: "leak.no_map"}, false},
+	{"big_output", Finding{Side: "leak", Habit: "big_output", AdviceID: "leak.big_output"}, false},
+	{"automation", Finding{Side: "leak", Habit: "automation", AdviceID: "leak.automation"}, false},
+	{"screenshots", Finding{Side: "leak", Habit: "screenshots", AdviceID: "leak.screenshots"}, false},
+}
+
+// otherTools are names only Claude Code or Codex have: none may appear in an agy card's copy or source.
+var otherTools = regexp.MustCompile(`Claude|CLAUDE\.md|code\.claude\.com|Codex|OpenAI|openai\.com|chatgpt\.com|trychroma|Chroma|/skill-doctor|/new\b`)
+
+// Every card of an Antigravity CLI finding gets its why line from the Antigravity docs ("The Antigravity docs say
+// ...", or our rule where the card says so), its source from the agy text in the catalogue, and never a Claude Code
+// or Codex name, in English and Korean, on the card and on the detail panel's own advice line.
+func TestAgyCardsUseAgyText(t *testing.T) {
+	for _, lang := range []string{"en", "ko"} {
+		s := agyStory(t, lang, advice.Builtin())
+		for _, c := range agyCards {
+			f := c.f
+			f.Tools = []string{"agy"}
+			Advise(&f, s.M.Advice)
+			if len(f.Advice) != 1 || f.Advice[0].Tool != "agy" {
+				t.Fatalf("%s: no agy advice for %s", c.key, f.AdviceID)
 			}
+			p := s.Plain(&f)
+			if Key(&f) != c.key && !(c.key == "BROKE_CHAT_EX" && Key(&f) == "BROKE_CHAT") {
+				t.Fatalf("%s: key %s", c.key, Key(&f))
+			}
+			switch {
+			case c.key == "let_repeat":
+				if p.SrcName != s.T("src_ours") || p.Why != s.T("pl.let_repeat.why") {
+					t.Errorf("%s %s: %q %q", lang, c.key, p.SrcName, p.Why)
+				}
+			case c.ours:
+				if p.SrcName != s.T("src_ours") || p.Why != s.T("pl."+c.key+".why.agy") || !strings.Contains(p.Why, "Antigravity") {
+					t.Errorf("%s %s: %q %q", lang, c.key, p.SrcName, p.Why)
+				}
+			default:
+				lead := map[string]string{"en": "The Antigravity docs say ", "ko": "Antigravity 문서는 "}[lang]
+				if _, ok := s.S["pl."+c.key+".why.agy"]; !ok || !strings.HasPrefix(p.Why, lead) {
+					t.Errorf("%s %s: why %q", lang, c.key, p.Why)
+				}
+				if p.SrcName != "Antigravity docs" || !strings.HasPrefix(p.SrcURL, "https://antigravity.google/docs/") {
+					t.Errorf("%s %s: source %q %q", lang, c.key, p.SrcName, p.SrcURL)
+				}
+				in := false // the linked page is one of the agy text's own sources
+				for _, x := range f.Advice[0].A.Sources {
+					in = in || x.URL == p.SrcURL
+				}
+				if !in {
+					t.Errorf("%s %s: %s is not among the agy sources", lang, c.key, p.SrcURL)
+				}
+			}
+			a := f.Advice[0]
+			// the report's words: GEMINI.md is the "instruction file" (a "rule file" is one under .agents/rules/), and
+			// agy starts a new "conversation"
+			if lang == "ko" {
+				for _, l := range []string{p.Action, p.Short, p.Why, s.X.Action(a)} {
+					if strings.Contains(l, "규칙 파일") || strings.Contains(l, "새 세션") {
+						t.Errorf("ko %s: %q", c.key, l)
+					}
+				}
+			}
+			for _, l := range []string{p.Action, p.Short, p.Why, p.SrcName, p.SrcURL, p.Hook, s.X.Action(a), s.X.How(a, func(x string) string { return x })} {
+				if m := otherTools.FindString(l); m != "" {
+					t.Errorf("%s %s: %q in %q", lang, c.key, m, l)
+				}
+			}
+		}
+		// the shared lines that name a step agy does not have are replaced: "after two failed fixes", "compact";
+		// and so are the titles that would say something other than the agy reason under them
+		for _, k := range []string{"MISTAKE", "screenshots", "big_output", "FALSE_DONE", "BROKE_FILE"} {
+			f := &Finding{Side: "drift", Kind: k, Tools: []string{"agy"}}
+			if k == "screenshots" || k == "big_output" {
+				f = &Finding{Side: "leak", Habit: k, AdviceID: "leak." + k, Tools: []string{"agy"}}
+			}
+			Advise(f, s.M.Advice)
+			p := s.Plain(f)
+			if p.Action == s.T("pl."+k+".action") || p.Short == s.T("pl."+k+".short") {
+				t.Errorf("%s %s: the shared action %q is kept for agy", lang, k, p.Action)
+			}
+		}
+	}
+}
+
+// A card of two or three tools with agy: a neutral label, one source per tool with agy's own page, and the HTML's one
+// link is the first tool's page (never Claude Code's when Claude Code is not on the card).
+func TestAgyMixedCards(t *testing.T) {
+	s := agyStory(t, "en", advice.Builtin())
+	for _, c := range agyCards {
+		for _, tools := range [][]string{{"claude", "agy"}, {"codex", "agy"}, {"claude", "codex", "agy"}} {
+			f := c.f
+			f.Tools = tools
+			Advise(&f, s.M.Advice)
+			p := s.Plain(&f)
+			name := strings.Join(tools, "+")
+			if c.key == "let_repeat" { // our measurement for every tool
+				if p.SrcName != s.T("src_ours") {
+					t.Errorf("%s %s: %q", c.key, name, p.SrcName)
+				}
+				continue
+			}
+			if p.SrcName != s.T("src_both") && p.SrcName != s.T("src_mixed") {
+				t.Errorf("%s %s: label %q", c.key, name, p.SrcName)
+			}
+			if len(p.Both) != len(tools) {
+				t.Fatalf("%s %s: sources %v", c.key, name, p.Both)
+			}
+			last := p.Both[len(p.Both)-1]
+			if c.ours {
+				if last[0] != s.T("src_ours") {
+					t.Errorf("%s %s: agy source %v", c.key, name, last)
+				}
+			} else if last[0] != "Antigravity docs" || !strings.HasPrefix(last[1], "https://antigravity.google/docs/") {
+				t.Errorf("%s %s: agy source %v", c.key, name, last)
+			}
+			if tools[0] != "claude" && strings.Contains(p.SrcURL, "code.claude.com") {
+				t.Errorf("%s %s: link %s", c.key, name, p.SrcURL)
+			}
+			for _, b := range p.Both[:len(p.Both)-1] {
+				if strings.Contains(b[1], "antigravity.google") {
+					t.Errorf("%s %s: agy page for another tool %v", c.key, name, b)
+				}
+			}
+		}
+	}
+}
+
+// Without agy text in the catalogue (a user's own advice.json, or mid_switch), an agy card names no source and gives
+// no reason taken from another tool's docs: not "Leeway measurement", not the Claude Code docs. The cost card is not
+// shown at all (TestAdvisedForAgy); a drift card keeps its action and hook. The HTML, Markdown and terminal show
+// no empty "Source:" for it.
+func TestAgyCardWithoutAgyText(t *testing.T) {
+	cat := advice.Builtin()
+	for i := range cat.Entries {
+		delete(cat.Entries[i].Tools, "agy")
+	}
+	s := agyStory(t, "en", cat)
+	for _, c := range agyCards {
+		f := c.f
+		f.Tools = []string{"agy"}
+		Advise(&f, cat)
+		p := s.Plain(&f)
+		if p.SrcName != "" || p.SrcURL != "" || p.Why != "" || !p.NoSrc() || p.SrcMD("x") != "" || p.SrcText() != "" || s.srcA(p) != "" {
+			t.Errorf("%s: %q %q %q", c.key, p.SrcName, p.SrcURL, p.Why)
+		}
+		if p.Action == "" {
+			t.Errorf("%s: no action", c.key)
+		}
+		// with Claude Code on the card too, only Claude Code's source is listed
+		f = c.f
+		f.Tools = []string{"claude", "agy"}
+		Advise(&f, cat)
+		p = s.Plain(&f)
+		if c.key != "let_repeat" && (len(p.Both) != 1 || strings.Contains(p.Both[0][1], "antigravity")) {
+			t.Errorf("%s, claude+agy: %v", c.key, p.Both)
+		}
+	}
+	// mid_switch in the built-in catalogue: no agy text
+	b := advice.Builtin()
+	f := &Finding{Side: "leak", Habit: "mid_switch", AdviceID: "leak.mid_switch", Tools: []string{"agy"}}
+	Advise(f, b)
+	if p := agyStory(t, "en", b).Plain(f); !p.NoSrc() || p.Why != "" {
+		t.Errorf("mid_switch: %q %q", p.SrcName, p.Why)
+	}
+	// rendered: an agy drift card without agy text, as the top fix and in the HTML, Markdown and terminal
+	var recs []py.Value
+	for i := 0; i < 6; i++ {
+		recs = append(recs, rec(t, "a"+itoa(i), "agy", "p", ev{Loc: "U2", Rule: "R6c", Cause: "agent_error", Size: "major", Quote: "it was not done"}))
+	}
+	m := NewModel(Input{Records: recs,
+		Advice: cat, Lang: "en", BundledRubric: "v-test", Now: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
+		Since: time.Date(2026, 10, 31, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)})
+	st := NewStory(m)
+	if len(st.Top) == 0 || !st.Plain(st.Top[0]).NoSrc() {
+		t.Fatalf("no agy top fix without a source: %d top, %d findings, %d leftovers", len(st.Top), len(m.Findings), len(m.Leftovers))
+	}
+	empty := regexp.MustCompile(`(?:Source|Sources)(?::\s*)?(?:</|\n|$)|Leeway measurement|code\.claude\.com|Claude Code docs`)
+	for name, out := range map[string]string{"html": st.HTML(), "md": Markdown(m), "term": Terminal(m, "", "")} {
+		for _, i := range empty.FindAllStringIndex(out, -1) {
+			t.Errorf("%s: %q in %q", name, out[i[0]:i[1]], out[max(0, i[0]-120):min(len(out), i[1]+40)])
 		}
 	}
 }
