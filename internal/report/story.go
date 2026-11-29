@@ -978,7 +978,9 @@ func (s *Story) AskLine() string {
 		return ""
 	}
 	q := s.T("ask_none")
-	if s.M.J > 0 {
+	if s.M.Tool == "agy" && s.M.AgyOff {
+		q = s.T("ask_agy_off")
+	} else if s.M.J > 0 {
 		q = s.T("ask_some")
 	}
 	return q + " " + s.T("ask_time")
@@ -1002,12 +1004,18 @@ func (s *Story) PartialLine() string {
 
 // noneCmd is the line that says how to run the in-depth check, the command wrapped by wrap (escaped first by esc).
 func (s *Story) noneCmd(esc, wrap func(string) string) string {
-	c := s.DriftCmd()
-	return strings.Replace(esc(s.T("drift_none_cmd", "cmd", c)), esc(c), wrap(c), 1)
+	c, key := s.DriftCmd(), "drift_none_cmd"
+	if s.M.Tool == "agy" && s.M.AgyOff { // no judge chosen for Antigravity CLI sessions: the command chooses one
+		key = "drift_none_cmd_agy"
+	}
+	return strings.Replace(esc(s.T(key, "cmd", c)), esc(c), wrap(c), 1)
 }
 
 // DriftCmd is the command that runs the drift check for this report's period.
 func (s *Story) DriftCmd() string {
+	if s.M.Tool == "agy" && s.M.AgyOff {
+		return fmt.Sprintf("agent-leeway drift --tool agy --since %dd --model agy=claude", s.days())
+	}
 	if s.M.Tool != "" {
 		return fmt.Sprintf("agent-leeway drift --tool %s --since %dd", s.M.Tool, s.days())
 	}

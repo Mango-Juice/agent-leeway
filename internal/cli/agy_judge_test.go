@@ -12,19 +12,24 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/drift"
 )
 
-// Judging Antigravity CLI sessions: by default agy judges them itself (Gemini 4 Neon Medium, at most 30 sessions,
-// with its consent text); --model agy=claude sends them to the Claude judge with its own consent text. Records keep the session's
+// Judging Antigravity CLI sessions: off by default (said, exit 0); --model agy=agy has agy judge them itself
+// (Gemini 4 Neon Medium, at most 30 sessions, with Google's notice and its consent text); --model agy=claude sends them to the Claude judge with its own consent text. Records keep the session's
 // tool (agy) and the judge's tier. With agy as the judge (a fake agy on PATH), its run is recorded and left out of
 // the next log reading.
 func TestAgyDriftRouting(t *testing.T) {
 	fixtureEnv(t)
 	t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
 	_, errs, rc := run(t, "drift", "--tool", "agy", "--dry-run")
+	if rc != 0 || !strings.Contains(errs, "1 Antigravity CLI session(s) were not checked") || strings.Contains(errs, "judged by agy itself") ||
+		strings.Contains(errs, "In-depth check ·") {
+		t.Fatalf("default: rc %d %s", rc, errs)
+	}
+	_, errs, rc = run(t, "drift", "--tool", "agy", "--dry-run", "--model", "agy=agy")
 	if rc != 0 || !strings.Contains(errs, "judged by agy itself") || !strings.Contains(errs, "at most 30") ||
 		!strings.Contains(errs, "Sessions in the window: Antigravity CLI 1") || strings.Contains(errs, "Anthropic") {
 		t.Fatalf("default judge: rc %d %s", rc, errs)
 	}
-	_, errs, _ = run(t, "drift", "--tool", "agy", "--dry-run", "--max-sessions", "5")
+	_, errs, _ = run(t, "drift", "--tool", "agy", "--dry-run", "--max-sessions", "5", "--model", "agy=agy")
 	if !strings.Contains(errs, "at most 5") {
 		t.Errorf("--max-sessions not kept: %s", errs)
 	}

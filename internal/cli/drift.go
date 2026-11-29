@@ -56,7 +56,7 @@ func addDrift(fs *flag.FlagSet, o *driftOpts) {
 	fs.BoolVar(&o.includeAuto, "include-auto", false, "also judge automation sessions (default: direct conversations only)")
 	fs.IntVar(&o.maxSessions, "max-sessions", drift.DefaultMaxSessions, "judge at most this many sessions not judged yet, most recent first (0 = all sessions in the window; default 50, and 30 for Antigravity CLI sessions)")
 	fs.Float64Var(&o.budget, "budget", 0, "optional spending cap for this run (USD at list prices), checked before each call starts; unset = no dollar limit")
-	fs.StringVar(&o.model, "model", "", "judging models, e.g. claude=opus,codex=gpt-6.2-astra (a session is judged only by its own provider; Antigravity CLI sessions by agy itself, or agy=claude / agy=codex)")
+	fs.StringVar(&o.model, "model", "", "judging models, e.g. claude=opus,codex=gpt-6.2-astra (a session is judged only by its own provider; Antigravity CLI sessions only when a judge is chosen for them: agy=agy for agy itself, or agy=claude / agy=codex)")
 	fs.StringVar(&o.rubric, "rubric", "", "rubric file (default: settings.json \"rubric\", else the bundled rubric)")
 	fs.StringVar(&o.settings, "settings", "", "JSON file overriding S1..S10")
 	fs.BoolVar(&o.noCurrent, "no-current-instructions", false, "do not add the current instruction files to Claude sessions")
@@ -209,14 +209,19 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	tiers := map[string]string{}
 	userSet := map[string]bool{} // --model or settings.json "judge" chose the model: no automatic choice
 	agyNoModel := false          // "agy=" names no model: agy's own default would be used unnamed, so it is not
+	agyOff := false              // no judge chosen for Antigravity CLI sessions: judging them is off by default
 	for _, t := range tools {
 		tiers[t] = drift.JudgeTier(t, ov)
 		userSet[t] = ov[t] != "" || config.UserSettings().Judge[t] != ""
+		if t == "agy" && !userSet[t] {
+			tiers[t], agyOff = "", true
+		}
 		if t == "agy" && (tiers[t] == "agy:" || tiers[t] == "agy:default") {
 			tiers[t], agyNoModel = "", true
 		}
 		if t == "agy" && tiers[t] == "" {
-			continue // no judge chosen for Antigravity CLI sessions: said below when there are any
+			delete(tiers, t) // not judged in this run: said below when there are any
+			continue
 		}
 		if p := judgeProvider(tiers[t]); !drift.Available(p) {
 			say(errw, fmtT(T["no_cli"], "tool", p))
@@ -286,9 +291,18 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	all, callers := drift.WithoutCaller(all, drift.CallerKeys(tb, drift.CallerIDs(os.Getenv)))
 	var sel []drift.Selected
 	missing := map[string]int{}
-	noAgyJudge, nAgyBlocked := 0, 0
+	noAgyJudge, nAgyBlocked, agyOffDone := 0, 0, 0
+	// with judging off, an Antigravity CLI session already checked (by 0.2.0's agy judge, or by a judge chosen
+	// before) is not counted as not checked: the same rule as the sessions a run skips (--recheck: none is skipped,
+	// since no model is chosen to check them again)
+	offDone := drift.DoneIDs(drift.LoadResults(cache))
+	if o.recheck {
+		offDone = map[string]bool{}
+	}
 	for _, s := range all {
 		switch {
+		case s.Tool == "agy" && tiers["agy"] == "" && agyOff && drift.IsDone(offDone, s.Key, "agy:", rb.Version, rb.Settings):
+			agyOffDone++
 		case s.Tool == "agy" && tiers["agy"] == "":
 			noAgyJudge++ // no judge for Antigravity CLI sessions: the user picks one (with its consent text)
 		case s.Tool == "agy" && agyBlocked != "":
@@ -305,10 +319,28 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 		}
 	}
 	if noAgyJudge > 0 {
-		say(errw, fmtT(T[map[bool]string{true: "agy_no_judge_model", false: "agy_no_judge"}[agyNoModel]], "n", noAgyJudge))
-		if len(sel) == 0 {
+		switch {
+		case agyOff: // not an error: the same lines in a dry run and a real run, and the run goes on with the others
+			say(errw, fmtT(T["agy_off"], "n", noAgyJudge))
+			if o.tool == "agy" {
+				say(errw, T["agy_off_why"])
+			}
+		case agyNoModel:
+			say(errw, fmtT(T["agy_no_judge_model"], "n", noAgyJudge))
+		default:
+			say(errw, fmtT(T["agy_no_judge"], "n", noAgyJudge))
+		}
+		if len(sel) == 0 && !agyOff {
 			return 2
 		}
+	}
+	// judging is off for the agy sessions and nothing else is left to judge: not an error, unless other sessions
+	// are there without their judge CLI (said below with exit code 1, as before)
+	if len(sel) == 0 && agyOff && noAgyJudge+agyOffDone > 0 && nAgyBlocked == 0 && len(missing) == 0 {
+		if noAgyJudge == 0 {
+			say(errw, T["nothing"])
+		}
+		return 0
 	}
 	if nAgyBlocked > 0 {
 		say(errw, agyBlocked)
@@ -322,7 +354,11 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 		return 0
 	}
 	if len(sel) == 0 {
-		say(errw, fmtT(T["no_cli_any"], "n", len(all)))
+		n := len(all)
+		if agyOff { // the agy sessions do not wait for a judge CLI
+			n -= noAgyJudge + agyOffDone
+		}
+		say(errw, fmtT(T["no_cli_any"], "n", n))
 		return 1
 	}
 	if os.Getenv("LEEWAY_JUDGE_CMD") != "" {
@@ -485,8 +521,8 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 		say(errw, fmtT(T[key], "tool", messages.Tool[t], "name", modelLabel(judgeProvider(tier), tier, expected[t])))
 	}
 	if n := countTool(todo, "agy"); n > 0 { // where Antigravity CLI sessions go, and what that means (consent text)
-		if p := judgeProvider(tiers["agy"]); p == "agy" {
-			say(errw, fmtT(T["agy_consent_agy"], "n", n))
+		if p := judgeProvider(tiers["agy"]); p == "agy" { // chosen by the user: Google's notice first, every time
+			say(errw, T["agy_notice"]+" "+fmtT(T["agy_consent_agy"], "n", n))
 		} else {
 			say(errw, fmtT(T["agy_consent_ext"], "n", n, "provider", map[string]string{"claude": "Anthropic", "codex": "OpenAI"}[p], "cli", messages.Tool[p]))
 		}
@@ -881,6 +917,13 @@ func cmdReport(args []string, out, errw io.Writer) int {
 	}
 	m := newModel(x.R, recs, config.Language(o.lang), now, since, *quoteChars, shownGroups(drift.LoadGroups(o.cacheDir()), groupOn), nil, errw)
 	m.Tool, m.Unjudged, m.OtherJudged = o.tool, unjudged, otherJudged
+	agyJudge := ""
+	for _, t := range reportTools(&lo) {
+		if t == "agy" && (o.tool == "" || o.tool == "agy") {
+			agyJudge = agyJudgeChoice(&o)
+		}
+	}
+	m.AgyOff = agyJudge == "off"
 	m.Setup = setupItems(&o, tb, since, now)
 	m.Compare = compareWithPrevious(&o, tb, x, m, since, now, tools, inWin, keys, all)
 	md, html, err := report.Build(m)
@@ -895,7 +938,7 @@ func cmdReport(args []string, out, errw io.Writer) int {
 	}
 	if *asJSON {
 		st := report.NewStory(m)
-		return reportJSON(out, o.tool, reportTools(&lo), pm, ph, m.From, m.To, inWin, judged, st.NotJudgedLine(), st.PartsLine(), st.AskLine())
+		return reportJSON(out, o.tool, reportTools(&lo), pm, ph, m.From, m.To, inWin, judged, st.NotJudgedLine(), st.PartsLine(), st.AskLine(), agyJudge)
 	}
 	fmt.Fprint(out, py.ReplaceSurrogates(report.Terminal(m, pm, ph), "�"))
 	return 0
@@ -903,7 +946,7 @@ func cmdReport(args []string, out, errw io.Writer) int {
 
 // reportJSON is `report --json`: the report files and, per asked-for tool, the sessions in the window, judged and
 // not judged, so an agent can tell "nothing judged for this tool" from "judged" without reading the summary.
-func reportJSON(out io.Writer, tool string, read []string, md, html, from, to string, inWin, judged map[string]int, next, parts, ask string) int {
+func reportJSON(out io.Writer, tool string, read []string, md, html, from, to string, inWin, judged map[string]int, next, parts, ask, agyJudge string) int {
 	type counts struct {
 		Sessions int `json:"sessions"`
 		Judged   int `json:"judged"`
@@ -939,7 +982,10 @@ func reportJSON(out io.Writer, tool string, read []string, md, html, from, to st
 		NotJudged string            `json:"not_judged,omitempty"`
 		First     string            `json:"message_first,omitempty"` // line ①: relay word for word
 		Last      string            `json:"message_last,omitempty"`  // line ⑤: the last line of the message
-	}{md, html, from, to, map[string]string{"cost": "done", "asked": asked}, parts, tools, next, parts, ask}
+		// the judge of Antigravity CLI sessions when they are in the report: "off" (none chosen, the default),
+		// "agy", "claude" or "codex"
+		AgyJudge string `json:"agy_judge,omitempty"`
+	}{md, html, from, to, map[string]string{"cost": "done", "asked": asked}, parts, tools, next, parts, ask, agyJudge}
 	b, _ := json.MarshalIndent(v, "", "  ")
 	fmt.Fprintln(out, string(b))
 	return 0
@@ -1143,6 +1189,19 @@ func followUp(o *driftOpts, model string) string {
 		}
 	}
 	return strings.Join(append(a, "--model", model), " ")
+}
+
+// agyJudgeChoice is the judge chosen for Antigravity CLI sessions, by --model agy=... or settings.json "judge":
+// "agy", "claude" or "codex", or "off" when none is chosen (judging them is off by default).
+func agyJudgeChoice(o *driftOpts) string {
+	tier := parseModels(o.model)["agy"]
+	if tier == "" {
+		tier = config.UserSettings().Judge["agy"]
+	}
+	if tier == "" || tier == "agy:" || tier == "agy:default" { // "agy=" names no model: drift does not judge with it
+		return "off"
+	}
+	return judgeProvider(tier)
 }
 
 // judgeProvider is the CLI that runs a judge tier ("claude:opus" -> claude; a bare "claude" for agy sessions).

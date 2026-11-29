@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -55,10 +56,18 @@ func SkillFor(version, agent string) []byte {
 	r := strings.NewReplacer("{{INSTALL_SH}}", meta.InstallSh(), "{{INSTALL_PS1}}", meta.InstallPs1(), "{{VERSION}}", version,
 		"{{AGENT}}", tool, "{{AGENT_NAME}}", name, "{{AGENT_CLI}}", cli, "{{AGENT_NOTE}}", note)
 	text := r.Replace(string(assets.SkillTemplate))
+	// {{AGY}}...{{/AGY}}: what only the Antigravity CLI does (in-depth check off by default for its sessions); the
+	// Claude Code copy is never read by agy, so it leaves these parts out
+	if agent == "claude" {
+		text = agyPart.ReplaceAllString(text, "")
+	}
+	text = strings.NewReplacer("{{AGY}}", "", "{{/AGY}}", "").Replace(text)
 	i := strings.LastIndex(text, marker)
 	sum := sha256.Sum256([]byte(text[:i]))
 	return []byte(strings.Replace(text, "{{HASH}}", hex.EncodeToString(sum[:]), 1))
 }
+
+var agyPart = regexp.MustCompile(`(?s)\{\{AGY\}\}.*?\{\{/AGY\}\}`)
 
 // Target is one agent's skill location.
 type Target struct {

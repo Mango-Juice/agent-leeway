@@ -4,7 +4,7 @@
 
 | | 등급 (좋음 · 보통 · 나쁨) | 내용 |
 |:--|:--|:--|
-| 요청대로 했는지 | 점검 전 | 이 기간의 Antigravity CLI 세션 1개는 아직 정밀 점검하지 않았습니다. 실행하려면: `agent-leeway drift --tool agy --since 30d` (보낼 내용을 먼저 보여 주고 묻습니다) |
+| 요청대로 했는지 | 점검 전 | 이 기간의 Antigravity CLI 세션 1개는 아직 정밀 점검하지 않았습니다. 실행하려면: `agent-leeway drift --tool agy --since 30d --model agy=claude` (또는 agy=codex, agy=agy) |
 | 습관으로 샌 비용 | 아직 판단하기엔 적음 | $0.22 중 $0.02 (9.1%) · 비용 등급은 사용액 $5, 세션 10개부터 매깁니다. 이 기간 세션은 1개입니다. |
 
 > **!** Antigravity CLI는 실험적으로 읽습니다. 로그 형식이 공개되지 않았고, 캐시 재처리는 새는 비용과 등급에 넣지 않고 직전 응답과의 간격별 참고 표로만 보여 줍니다.
@@ -58,7 +58,7 @@ _막대는 습관으로 샌 $0.02 중 비중입니다. 기타는 로그에 원�
 
 ### 에이전트가 엇나간 곳
 
-이 기간의 Antigravity CLI 세션 1개는 아직 정밀 점검하지 않았습니다. 정밀 점검은 세션마다 대화를 읽고, 에이전트가 요청과 다르게 한 곳과 그 이유를 찾습니다. 실행하려면: `agent-leeway drift --tool agy --since 30d` (보낼 내용을 먼저 보여 주고 묻습니다)
+이 기간의 Antigravity CLI 세션 1개는 아직 정밀 점검하지 않았습니다. 정밀 점검은 세션마다 대화를 읽고, 에이전트가 요청과 다르게 한 곳과 그 이유를 찾습니다. 실행하려면: `agent-leeway drift --tool agy --since 30d --model agy=claude` (또는 agy=codex, agy=agy)
 
 
 아직 정밀 점검하지 않음: 이 기간의 Antigravity CLI 세션 1개. 무엇을 점검할지 보려면(아무것도 보내지 않음): agent-leeway drift --dry-run --tool agy --since 30d

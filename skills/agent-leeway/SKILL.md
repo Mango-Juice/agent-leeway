@@ -31,9 +31,10 @@ Run the commands exactly as written; they work the same in bash, zsh and PowerSh
   other provider's plan. If the user asks for both tools, use `--tool all` (it runs the other provider's CLI too,
   which needs that CLI installed and logged in). The cost check (`leak`) and the report's cost side always read
   every tool's logs found on this computer (Claude Code, Codex, and Antigravity CLI when its folder exists).
-- Antigravity CLI (`--tool agy`): agy judges its own sessions by default, on the user's agy login and plan
-  usage, and the report's cost side covers only its logs. With `--model agy=claude` or `--model agy=codex` the
-  excerpts of the user's agy conversations go to Anthropic or OpenAI instead, through that CLI's login: only when
+- Antigravity CLI (`--tool agy`): its sessions are not checked in depth by default, and the report's cost side
+  covers only its logs. They are checked only in a way the user chooses: `--model agy=claude` or
+  `--model agy=codex` (excerpts of the user's agy conversations go to Anthropic or OpenAI, through that CLI's
+  login) or `--model agy=agy` (agy judges them itself, on the user's agy login and plan usage). Use one only when
   the user asks for it, and only after the user has read the dry run's line that says so (step 2) and said yes to
   it in this conversation.
 - `agent-leeway idle` - recent sessions whose prompt cache has probably expired, and what resuming costs.
@@ -86,6 +87,10 @@ Two words are fixed, toward the user: the **basic report** ("기본 리포트": 
      agy plan's usage (about ${usd} converted at API list prices)." When the plan says the Antigravity CLI
      sessions go to Anthropic or OpenAI (`--model agy=claude` or `agy=codex`), add that plan line word for word
      as the last sentence of ④.
+     If you are Antigravity CLI (agy) and the dry run checks nothing because the in-depth check of Antigravity CLI
+     sessions is off by default, ④ is instead the dry run's line that says so and why ("Antigravity CLI 세션의 정밀
+     점검은 기본으로 꺼져 있습니다. ..." / "The in-depth check of Antigravity CLI sessions is off by default, ..."),
+     word for word, and nothing else.
    - ⑤ The summary's last line, word for word, as the very last line of the message: its question in bold,
      then its second sentence as it is. Nothing after it.
 3. If they answer with a different scope, run the dry run again with it and send ④ and ⑤ again. Run
@@ -93,6 +98,16 @@ Two words are fixed, toward the user: the **basic report** ("기본 리포트": 
    clear yes in this conversation, then run the report again and present it. If they decline, say:
    "기본 리포트는 그대로 쓰시면 됩니다. 정밀 점검은 언제든 '정밀 점검 해줘'라고 하면 됩니다." / "You can use
    the basic report as it is. Ask for the in-depth check any time."
+   If you are Antigravity CLI (agy) and ④ said the check is off by default, the user answers with a way. If the
+   answer names no way (such as "네" or "해줘" / "yes" or "do it"), ask again which of the three ways below; do not
+   choose one for them. For a way, run `agent-leeway drift --dry-run --tool agy --model agy=claude` (Claude Code), `--model agy=codex` (Codex) or
+   `--model agy=agy` (agy itself), and send ④ again from that dry run. When they chose agy itself, its plan has a
+   line that starts with a note about Google ("확인: 이 방식은 ..." / "Check: this is outside ..."): put that
+   whole line, word for word, as the last sentence of ④, every time. End with "**이 방법으로 정밀 점검을
+   실행할까요?** 기본 리포트보다 시간이 더 걸립니다." / "**Run the in-depth check this way?** It takes longer than
+   the basic report." as the very last line. Only after a clear yes, run `agent-leeway drift --yes --tool agy`
+   with the same options as that dry run (its `--model` included), then run the report again with the same
+   `--model`. If they want neither way, say the sentence above about the basic report.
 4. If `drift` exits with code 4, the CLI did not accept the model. Tell the user, in one short paragraph: the
    CLI did not accept {model}, so the check stopped; the {done} sessions already checked are kept. Run the dry
    run it prints (with its `--model`), send ④ with the new model, and end with "남은 세션을 {next} 모델로 정밀
@@ -150,4 +165,4 @@ against the release's checksums, installs the program and adds this skill for Cl
 your command again, with the full path the installer printed if `agent-leeway` is still not found (a new
 terminal picks up the PATH change).
 
-<!-- agent-leeway skill repository copy sha256:ea6fff9d9e7cc800d64cf525df63c6a25ff0d601c3b038419c416aed584a6975 (installed by `agent-leeway install-skills`; `agent-leeway uninstall-skills` removes it) -->
+<!-- agent-leeway skill repository copy sha256:fe1ce83ff263c0811d31cddcd69eaba87bbefd2c81e4d9a9aed0d173d73f5043 (installed by `agent-leeway install-skills`; `agent-leeway uninstall-skills` removes it) -->

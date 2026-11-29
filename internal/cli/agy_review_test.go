@@ -116,6 +116,7 @@ func TestAgyBlockedPlan(t *testing.T) {
 	fixtureEnv(t)
 	t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
 	agyFake(t)
+	agyOptIn(t)
 	cache := filepath.Join(t.TempDir(), "c")
 	t.Setenv("LEEWAY_FAKE_AGY", "tool-done")
 	if _, _, rc := run(t, "drift", "--tool", "agy", "--yes", "--no-grouping", "--cache", cache); rc == 0 {
@@ -153,6 +154,7 @@ func TestAgyOtherModelStops(t *testing.T) {
 	fixtureEnv(t)
 	t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
 	agyFake(t)
+	agyOptIn(t)
 	t.Setenv("LEEWAY_FAKE_AGY_MODEL", "gemini-3-flash")
 	out, errs, rc := run(t, "drift", "--tool", "agy", "--yes", "--no-grouping", "--cache", filepath.Join(t.TempDir(), "c"))
 	if rc != 4 || !strings.Contains(errs, "agy answered with another model than the one asked for") || !strings.Contains(errs, "--model agy=agy:<model>") {
@@ -207,6 +209,7 @@ func TestDriftAgyJudgeLogOrders(t *testing.T) {
 		fixtureEnv(t)
 		t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
 		home := agyFake(t)
+		agyOptIn(t)
 		cache = filepath.Join(t.TempDir(), "c")
 		log = filepath.Join(cache, "drift", "agy-judge.jsonl")
 		start = func(id string, at, deadline time.Time, p string) {
@@ -397,13 +400,21 @@ func TestDriftAgyJudgeLogUnreadable(t *testing.T) {
 	}
 	fixtureEnv(t)
 	t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
+	agyOptIn(t)
 	exe, _ := os.Executable()
 	bin := filepath.Join(t.TempDir(), "bin")
 	_ = os.MkdirAll(bin, 0o755)
-	// the three CLIs are the fakes of their protocols (and nothing else is on PATH)
-	for _, c := range []string{"agy", "claude", "codex"} {
-		_ = os.WriteFile(filepath.Join(bin, c), []byte("#!/bin/sh\nLEEWAY_FAKE_MODE="+c+"-cli exec "+exe+" \"$@\"\n"), 0o755)
+	// agy and codex are the fakes of their protocols, and nothing else is on PATH: with no claude, the Claude Code
+	// sessions are left out, so the Codex and agy sessions are judged whatever their order
+	calls := filepath.Join(t.TempDir(), "agy-calls") // one line per judge call of the fake agy (not --version, --help)
+	for _, c := range []string{"agy", "codex"} {
+		count := ""
+		if c == "agy" {
+			count = "case \"$*\" in *--output-format*) echo x >> " + calls + ";; esac\n"
+		}
+		_ = os.WriteFile(filepath.Join(bin, c), []byte("#!/bin/sh\n"+count+"LEEWAY_FAKE_MODE="+c+"-cli exec "+exe+" \"$@\"\n"), 0o755)
 	}
+	agyCalls := func() int { b, _ := os.ReadFile(calls); return strings.Count(string(b), "x") }
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin:/bin")
 	t.Setenv("LEEWAY_JUDGE_CMD", "")
 	t.Setenv("LEEWAY_FAKE_TEXT", `{"events": [], "verdict": "as_intended", "verdict_reason": "ok", "summary": "ok"}`)
@@ -416,14 +427,24 @@ func TestDriftAgyJudgeLogUnreadable(t *testing.T) {
 		t.Skip("this user can read a mode 0 file")
 	}
 	const line = "a judge log cannot be read"
+	// every session is picked (--max-sessions 0), the agy one included
 	for _, args := range [][]string{{"--dry-run"}, {"--yes", "--no-grouping"}} {
 		driftpkg.ResetPreflight()
-		out, errs, rc := run(t, append([]string{"drift", "--since", "400d", "--max-sessions", "3"}, args...)...)
+		out, errs, rc := run(t, append([]string{"drift", "--since", "400d", "--max-sessions", "0"}, args...)...)
 		if rc != 0 || !strings.Contains(errs, line) || !strings.Contains(errs, "Fix its permissions or move it away") || strings.Contains(errs, "could not be recorded") {
 			t.Errorf("%v: rc %d\n%s", args, rc, errs)
 		}
-		if args[0] == "--yes" && (!strings.Contains(errs, "/3 codex proyecto: As intended") || strings.Contains(errs, "agy proyecto")) {
+		if args[0] == "--yes" && !strings.Contains(errs, " codex proyecto: As intended") {
 			t.Errorf("the other tools were not judged:\n%s\n%s", out, errs)
 		}
+		if n := agyCalls(); n != 0 {
+			t.Errorf("%v: agy judged %d time(s)", args, n)
+		}
+	}
+	// the same check with the judge log readable judges the agy session: the count above can see one
+	_ = os.Chmod(log, 0o600)
+	driftpkg.ResetPreflight()
+	if _, errs, rc := run(t, "drift", "--since", "400d", "--max-sessions", "0", "--yes", "--no-grouping"); rc != 0 || agyCalls() != 1 || !strings.Contains(errs, " agy trail-planner: As intended") {
+		t.Errorf("agy did not judge with a readable judge log (%d calls):\n%s", agyCalls(), errs)
 	}
 }

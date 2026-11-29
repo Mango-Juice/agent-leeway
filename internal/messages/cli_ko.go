@@ -139,7 +139,7 @@ var cliKO = map[string]string{
 		"  - LEEWAY_JUDGE_CMD를 설정하면 점검 CLI 대신 로컬 프로그램을 씁니다(drift가 알려 줌). LEEWAY_RELEASE_API는 `self-update --check`가 묻는 곳을 바꿉니다.\n" +
 		"  - 가격은 로컬 가격표({prices})에서 가져오며 아무것도 내려받지 않습니다.",
 	"privacy_agy_off":       "{dir} (읽지 않음: 폴더가 없거나 settings.json에 \"agy\": false. --tool agy면 읽음)",
-	"privacy_paths":         "캐시: {cache}\n리포트: {reports}\n설정: {settings}\nClaude Code 로그: {claude}\nCodex 로그: {codex}\nAntigravity CLI 로그(실험): {agy}\nagy 판정(--model agy=나 settings.json의 \"judge\"로 다른 판정 모델을 고르지 않으면 agy가 자기 세션을 판정): 실행 폴더 {agyjudge}(도구 없는 에이전트와 모든 도구를 거부하는 훅, 막힌 도구 시도는 {agyhook}), 실행마다의 검사 기록 {agylog}(id와 개수만, 글 없음). 판정 실행은 agy 자체의 대화 목록에도 저장됩니다",
+	"privacy_paths":         "캐시: {cache}\n리포트: {reports}\n설정: {settings}\nClaude Code 로그: {claude}\nCodex 로그: {codex}\nAntigravity CLI 로그(실험): {agy}\nagy 판정(--model agy=agy나 settings.json의 \"judge\"로 agy를 판정 모델로 고른 경우에만): 실행 폴더 {agyjudge}(도구 없는 에이전트와 모든 도구를 거부하는 훅, 막힌 도구 시도는 {agyhook}), 실행마다의 검사 기록 {agylog}(id와 개수만, 글 없음). 판정 실행은 agy 자체의 대화 목록에도 저장됩니다",
 	"folder_read":           "{tool} 로그를 읽음: {dir} (세션 파일 {n:,}개, 이 기간에 바뀐 것 {w:,}개)",
 	"folder_absent":         "{dir}에 {tool} 로그가 없습니다(폴더 없음, {tool}은(는) 건너뜀).",
 	"folder_missing":        "{tool} 로그 폴더 {dir}이(가) 없습니다. --claude-dir / --codex-dir, settings.json, CLAUDE_CONFIG_DIR / CODEX_HOME을 확인하세요.",

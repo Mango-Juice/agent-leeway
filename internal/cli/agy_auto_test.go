@@ -33,6 +33,13 @@ func writeSettings(t *testing.T, body string) {
 	}
 }
 
+// agyOptIn chooses agy as the judge of Antigravity CLI sessions in settings.json (judging them is off by default),
+// for the tests of agy's own judging.
+func agyOptIn(t *testing.T) {
+	t.Helper()
+	writeSettings(t, `{"judge": {"agy": "agy"}}`)
+}
+
 // The Antigravity CLI logs are read whenever their default folder exists, like the other tools' logs, and not at
 // all without it; settings.json "agy": false turns that off, and LEEWAY_AGY_DIR and --tool agy still read them.
 func TestAgyReadWhenFound(t *testing.T) {
@@ -60,7 +67,8 @@ func TestAgyReadWhenFound(t *testing.T) {
 }
 
 // With the folder found: a check asked for one tool (as the skill does) leaves the agy sessions out and says how
-// many; a check with no --tool takes all three tools, agy at most 30 of the 50, with agy's consent line.
+// many; a check with no --tool judges Claude Code and Codex and says the agy sessions are not checked (off by
+// default); with agy chosen as their judge it takes all three tools, agy at most 30 of the 50, with agy's consent line.
 func TestAgyFoundDriftScope(t *testing.T) {
 	fixtureEnv(t)
 	agyHome(t, 32)
@@ -69,6 +77,7 @@ func TestAgyFoundDriftScope(t *testing.T) {
 		strings.Contains(errs, "judged by agy itself") || strings.Contains(errs, "Antigravity CLI trail-planner") {
 		t.Fatalf("--tool claude: rc %d %s", rc, errs)
 	}
+	agyOptIn(t)
 	_, errs, rc = run(t, "drift", "--dry-run")
 	if rc != 0 || !strings.Contains(errs, "at most 50)") || !strings.Contains(errs, "Antigravity CLI sessions: only the 30 most recent of the 32") ||
 		!strings.Contains(errs, "The 30 Antigravity CLI session(s) are judged by agy itself") || !strings.Contains(errs, "use your agy plan's usage") ||
@@ -91,6 +100,7 @@ func TestAgyFoundDriftScope(t *testing.T) {
 func TestAgyFoundLeavesJudgeRunsOut(t *testing.T) {
 	fixtureEnv(t)
 	agyFake(t) // a new home: the fake agy saves its run under it
+	agyOptIn(t)
 	cache := filepath.Join(t.TempDir(), "c")
 	t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
 	if _, errs, rc := run(t, "drift", "--tool", "agy", "--yes", "--no-grouping", "--cache", cache); rc != 0 {

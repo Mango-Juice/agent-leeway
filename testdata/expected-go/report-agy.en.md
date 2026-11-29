@@ -4,7 +4,7 @@
 
 | | Rating (good · fair · poor) | Details |
 |:--|:--|:--|
-| Did what you asked | not checked yet | The in-depth check has not been run for 1 Antigravity CLI sessions in this period. To run it: `agent-leeway drift --tool agy --since 30d` (it shows what it would send and asks first) |
+| Did what you asked | not checked yet | The in-depth check has not been run for 1 Antigravity CLI sessions in this period. To run it: `agent-leeway drift --tool agy --since 30d --model agy=claude` (or agy=codex, agy=agy) |
 | Money wasted by habits | too little to judge yet | $0.02 of $0.22 (9.1%) · Cost is rated from $5 of spend and 10 sessions; this period has 1 session. |
 
 > **!** Antigravity CLI is read experimentally: its log format is not documented, and its cache re-processing is shown as a reference by the time since the previous response, outside the leak and the rating.
@@ -58,7 +58,7 @@ _Each bar is a share of the $0.02 lost to habits. Other is cost whose cause the 
 
 ### Where the agent went off
 
-The in-depth check has not been run for 1 Antigravity CLI sessions in this period. The in-depth check reads each session and finds where the agent did something other than what you asked, and why. To run it: `agent-leeway drift --tool agy --since 30d` (it shows what it would send and asks first)
+The in-depth check has not been run for 1 Antigravity CLI sessions in this period. The in-depth check reads each session and finds where the agent did something other than what you asked, and why. To run it: `agent-leeway drift --tool agy --since 30d --model agy=claude` (or agy=codex, agy=agy)
 
 
 Not checked in depth yet: 1 Antigravity CLI sessions in this period. To see what would be checked (nothing is sent): agent-leeway drift --dry-run --tool agy --since 30d

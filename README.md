@@ -63,7 +63,7 @@ If it is already installed and the person asks to update it, run `agent-leeway s
 Make a Leeway report.
 ```
 
-The cost part needs no approval. For the drift part, the agent first shows you which sessions it would send to be judged, and asks. Started from Claude Code it judges only Claude Code sessions, from Codex only Codex sessions, and from the Antigravity CLI only its own. To judge more than one tool, say so.
+The cost part needs no approval. For the drift part, the agent first shows you which sessions it would send to be judged, and asks. Started from Claude Code it judges only Claude Code sessions, from Codex only Codex sessions. Started from the Antigravity CLI, the in-depth check is off by default and the agent asks which way you want it run. To judge more than one tool, say so.
 
 Or run it in a terminal, where it covers every tool whose logs it finds:
 
@@ -97,7 +97,7 @@ How the checks work: [docs/how-it-works.md](docs/how-it-works.md).
 ## What leaves your computer, and what it costs
 
 - The cost check and `report` send nothing and cost nothing.
-- The in-depth check sends excerpts of the sessions you approve to Anthropic or OpenAI, through your own `claude` or `codex` CLI and login. Antigravity CLI sessions are judged by your own `agy` (Google), on your agy plan, unless you pick another judge.
+- The in-depth check sends excerpts of the sessions you approve to Anthropic or OpenAI, through your own `claude` or `codex` CLI and login. The in-depth check of Antigravity CLI sessions is off by default, following Google's usage guidance; you can choose to judge them with `claude`, `codex` or your own `agy` (`--model agy=...`, see [docs/privacy.md](docs/privacy.md#antigravity-cli-sessions-experimental-log-reading)).
 - It makes one call per session, plus one for Claude Code and one for Codex to group the results.
 - On a subscription, this uses your plan. With an API key, it costs about $0.15 to $0.35 per session (about $8 to $18 for the default 50).
 

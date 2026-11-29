@@ -445,8 +445,12 @@ func TestAgyLiveRunWithoutTranscriptStaysOpen(t *testing.T) {
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 				defer cancel()
-				if _, _, _, err := Call(ctx, "agy:gemini-4-neon-high", Task, "x", time.Minute); err == nil {
+				_, _, _, err := Call(ctx, "agy:gemini-4-neon-high", Task, "x", time.Minute)
+				if err == nil {
 					t.Fatal("the call succeeded")
+				}
+				if end == "print-timeout" && !strings.Contains(err.Error(), "print_timeout") { // the fake ended as agy does there
+					t.Errorf("not agy's --print-timeout end: %v", err)
 				}
 				b, _ := os.ReadFile(AgyJudgeLog())
 				if strings.Count(string(b), "\n") != 1 || !strings.Contains(string(b), `"outcome":"started"`) {
@@ -476,6 +480,69 @@ func TestAgyLiveRunWithoutTranscriptStaysOpen(t *testing.T) {
 	}
 }
 
+// A run this Leeway left open (no transcript when agy ended, here at agy's --print-timeout) whose transcript then
+// shows a call with no result stops this Leeway's next agy call before agy starts, though it is not past its
+// Deadline yet; nothing is written, so a later check skips agy until then and refuses after. A transcript with only
+// blocked calls or none yet goes on, and so does an open run of another check (that check records it; at the start
+// of a check AgyStillGoing leaves agy out).
+func TestAgyLeftOpenRunStopsTheNextCall(t *testing.T) {
+	const first, next = "7a9e0000-0000-4000-8000-00000000f001", "7a9e0000-0000-4000-8000-00000000f002"
+	denied := `{"step_index":2,"type":"GENERIC","status":"ERROR","error":"tool call denied by pre-tool hook: Leeway judge: tools are off"}`
+	for _, c := range []struct {
+		name       string
+		ours       bool
+		transcript []string
+		stop       bool
+	}{
+		{"a call with no result", true, []string{cutUser, cutCall}, true},
+		{"only a blocked call", true, []string{cutUser, cutCall, denied}, false},
+		{"no transcript yet", true, nil, false},
+		{"another check's run with a call with no result", false, []string{cutUser, cutCall}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home, _ := fakeAgy(t)
+			if c.ours {
+				t.Setenv("LEEWAY_FAKE_AGY", "tool-partial-wait")
+				t.Setenv("LEEWAY_FAKE_AGY_END", "print-timeout")
+				t.Setenv("LEEWAY_FAKE_AGY_NOTRANSCRIPT", "1")
+				t.Setenv("LEEWAY_FAKE_AGY_WAIT", "0s")
+				var ec *ErrConfig
+				if _, _, _, err := Call(context.Background(), "agy:gemini-4-neon-high", Task, "x", time.Minute); err == nil || errors.As(err, &ec) {
+					t.Fatalf("first call: %v", err)
+				}
+			} else {
+				writeCutLog(t, cutRec(first, "started", time.Now().UTC().Format(time.RFC3339), time.Now().Add(time.Hour).UTC().Format(time.RFC3339)))
+			}
+			if c.transcript != nil {
+				cutSaver(t, home)(first, c.transcript...)
+			}
+			if why := AgyBlocked("1.5.19"); why != "" {
+				t.Fatalf("refused before its Deadline: %q", why)
+			}
+			if pending := AgyStillGoing(time.Now()) != ""; pending != strings.HasSuffix(c.name, "no result") {
+				t.Errorf("AgyStillGoing %v", pending)
+			}
+			before, _ := os.ReadFile(AgyJudgeLog())
+			for _, k := range []string{"LEEWAY_FAKE_AGY", "LEEWAY_FAKE_AGY_END", "LEEWAY_FAKE_AGY_NOTRANSCRIPT", "LEEWAY_FAKE_AGY_WAIT"} {
+				t.Setenv(k, "")
+			}
+			t.Setenv("LEEWAY_FAKE_AGY_CONV", next)
+			_, _, _, err := Call(context.Background(), "agy:gemini-4-neon-high", Task, "x", time.Minute)
+			after, _ := os.ReadFile(AgyJudgeLog())
+			var ec *ErrConfig
+			if stopped := errors.As(err, &ec); stopped != c.stop || (!c.stop && err != nil) {
+				t.Fatalf("next call: %v", err)
+			}
+			if c.stop && (strings.Contains(string(after), next) || string(after) != string(before)) {
+				t.Errorf("agy ran or something was written:\n%s", after)
+			}
+			if c.stop && agyBlockedAt("1.5.19", time.Now().Add(3*time.Hour)) == "" {
+				t.Error("not refused after its Deadline")
+			}
+		})
+	}
+}
+
 // The stream's tool steps follow the transcript's rule: a step is blocked only when every end state it has says agy
 // stopped it; another end state, or none (left ACTIVE when the run ended), may have run.
 func TestAgyStreamToolSteps(t *testing.T) {
@@ -488,6 +555,7 @@ func TestAgyStreamToolSteps(t *testing.T) {
 	}
 	hook := "tool call denied by pre-tool hook: Leeway judge: tools are off"
 	perm := "permission check failed for read_file \\\"/x\\\": Permission denied"
+	noIndex := func(state, msg string) string { return strings.Replace(step(0, state, msg), `"step_index":0,`, "", 1) }
 	for _, c := range []struct {
 		name         string
 		lines        []string
@@ -502,6 +570,15 @@ func TestAgyStreamToolSteps(t *testing.T) {
 		{"the hook twice in the same place", []string{step(1, "ERROR", hook), step(1, "ERROR", hook)}, 0, 1},
 		{"a failed tool", []string{step(1, "ERROR", "file does not exist")}, 1, 0},
 		{"two places, one left ACTIVE", []string{step(1, "ERROR", hook), step(2, "ACTIVE", "")}, 1, 1},
+		// a line without a step_index is a step of its own, as a transcript call without one
+		{"no index: the hook, and another tool left ACTIVE", []string{noIndex("ERROR", hook), noIndex("ACTIVE", "")}, 1, 1},
+		{"no index: the hook alone", []string{noIndex("ERROR", hook)}, 0, 1},
+		// agy 1.5.20's own lines (2026-11-29, a test agent with tools in Leeway's judge folder): ACTIVE, then the
+		// result in the same place, with the conversation id and the tool's arguments
+		{"agy 1.5.20 at the deny hook", []string{
+			`{"event":"step_update","step_update":{"conversation_id":"c","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"/etc/hosts"}}}}`,
+			`{"event":"step_update","step_update":{"conversation_id":"c","step_index":2,"state":"ERROR","step_type":"tool","tool_name":"read_file","duration_seconds":0.215764,"tool_info":{"name":"read_file","parameters":{"Path":"/etc/hosts"},"error":{"type":"TOOL_ERROR","message":"` + hook + `"}}}}`,
+			`{"event":"step_update","step_update":{"conversation_id":"c","step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"DONE"}}`}, 0, 1},
 	} {
 		r := parseAgyStream([]byte(strings.Join(c.lines, "\n")))
 		if r.toolsDone != c.ran || r.toolsBlocked != c.blocked {

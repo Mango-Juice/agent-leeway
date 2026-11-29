@@ -78,8 +78,8 @@ var LegacyCacheTTL = map[string]time.Duration{"codex": 10 * time.Minute, "claude
 
 // JudgeDefault is the judging model per provider ("<provider>:<model alias for that provider's CLI>").
 // A session is judged only by its own provider. Fable-class models are never a default. Antigravity CLI sessions
-// are judged by agy itself with Gemini 4 Neon Medium, the model validated for them; --model agy=claude or
-// agy=codex sends them to that provider instead.
+// are not judged unless a judge is chosen for them (--model agy=... or settings.json "judge"); "agy" here is the
+// model --model agy=agy uses, Gemini 4 Neon Medium, the one validated for them.
 var JudgeDefault = map[string]string{"claude": "claude:opus", "codex": "codex:gpt-6.2-astra", "agy": "agy:gemini-4-neon-medium"}
 
 // JudgeLower are lower tiers that invent citations more often (a warning is shown).

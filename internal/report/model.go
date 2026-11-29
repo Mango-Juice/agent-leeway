@@ -226,6 +226,9 @@ type Model struct {
 	AdviceDays                int
 	AdviceStale               bool
 	AdviceVersion, AdvicePath string
+	// AgyOff: no judge was chosen for Antigravity CLI sessions (judging them is off by default), so a report asked
+	// for them ends with the question of which way to check them (set by the caller)
+	AgyOff bool
 }
 
 // JudgeVerdicts is one judge's verdict counts (one strip per judge; never on a shared axis).

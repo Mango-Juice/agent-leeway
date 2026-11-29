@@ -230,7 +230,9 @@ type agyRun struct {
 // parseAgyStream reads --output-format stream-json: init (conversation id, permission mode), step_update (tool
 // steps), result (status, response, usage, error, finished_reason). A tool step counts as blocked only when every
 // end state it has (ERROR or DONE) says agy stopped it (agyToolDenied), as in the transcript; any other end state, or
-// none (a step left ACTIVE when the run ended), counts as a step that may have run.
+// none (a step left ACTIVE when the run ended), counts as a step that may have run. The lines of one step share its
+// step_index (agy 1.5.19 and 1.5.20: ACTIVE, then ERROR at the deny hook or a denied permission); a line without one
+// is a step of its own.
 func parseAgyStream(out []byte) agyRun {
 	var r agyRun
 	type place struct {
@@ -239,7 +241,7 @@ func parseAgyStream(out []byte) agyRun {
 	}
 	places := map[string]*place{}
 	var order []string
-	for _, line := range strings.Split(string(out), "\n") {
+	for n, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "{") {
 			continue
@@ -290,6 +292,9 @@ func parseAgyStream(out []byte) agyRun {
 				continue
 			}
 			k := fmt.Sprint(s.Index)
+			if s.Index == nil { // no place named: its own place (as a transcript call with no index may have run)
+				k = fmt.Sprintf("line %d", n)
+			}
 			p := places[k]
 			if p == nil {
 				p = &place{name: s.ToolName}
@@ -502,6 +507,9 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 	if why := AgyBlocked(preflightVersion("agy")); why != "" {
 		return "", config.Usage{}, &ErrConfig{Msg: why}
 	}
+	if why := agyLeftOpenRan(time.Now()); why != "" {
+		return "", config.Usage{}, &ErrConfig{Msg: why}
+	}
 	exe, err := Resolve("agy")
 	if err != nil {
 		return "", config.Usage{}, fmt.Errorf("agy CLI not found")
@@ -585,7 +593,11 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 		}
 	case run.conv != "" && state == AgyUnknown:
 		// cut before agy saved a transcript to read: the run stays open, and the run that closes it after its
-		// Deadline reads the transcript then, with the same function (rule 2); the stream alone does not close it
+		// Deadline reads the transcript then, with the same function (rule 2); the stream alone does not close it.
+		// Until then this Leeway's next calls read it again first (agyLeftOpenRan)
+		agyLeftOpenMu.Lock()
+		agyLeftOpen[AgyJudgeLog()+"\x00"+run.conv] = true
+		agyLeftOpenMu.Unlock()
 	case run.conv != "" || out != nil:
 		_ = appendAgyLog(c)
 	}
@@ -607,8 +619,9 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 //     and, while Leeway still has it, its stream: the same transcript gives the same answer however the run ended
 //     (completed, at agy's --print-timeout, cancelled, SIGTERM, a time limit, or SIGKILL and closed by a later run).
 //     A live run with no transcript yet stays open however it ended; one whose stream already shows a tool step that
-//     may have run (one left ACTIVE included) is refused then. A run closed later with neither (Leeway ended and agy
-//     saved no transcript) is closed as cut. The last assumption: a live run is decided by its transcript just after
+//     may have run (one left ACTIVE included) is refused then, and one whose transcript shows such a step later stops
+//     this Leeway's next agy call. A run closed later with neither (for example Leeway ended and agy saved no
+//     transcript) is closed as cut. The last assumption: a live run is decided by its transcript just after
 //     it ended, as agy does not change the transcript once its process tree has ended.
 //  3. A refusal (a run whose tools may have run, or that ran in another permission mode) is named by its judge run's
 //     conversation id (or, without one, by its own record line) and applies to the agy version it happened on; it is
@@ -638,7 +651,7 @@ func agyBlockedAt(version string, now time.Time) string {
 	return ""
 }
 
-// AgyRefusal is one refusal: the judge run it comes from (its conversation id, or its record's time when it has
+// AgyRefusal is one refusal: the judge run it comes from (its conversation id, or its own record line when it has
 // none), when it happened (a cut run: when it could no longer be going), its kind and the agy version.
 type AgyRefusal struct {
 	ID, At, Kind, Version, Permission string
@@ -758,6 +771,7 @@ type agyLogRec struct {
 	AgyCheck
 	file string
 	name string // a record without a conversation id: named by its own line (a hash and which copy of that line in its file)
+	// Known limit: the copy is counted in each file alone, so the same line can be a different copy in two logs
 }
 
 // agyLogFiles are the judge logs read: this run's cache and the default one.
@@ -935,13 +949,46 @@ func CloseCutAgyRuns(now time.Time) error {
 // AgyStillGoing is the line for a judge run that may still be going in another Leeway and whose transcript already
 // has a tool step not shown as blocked: this check does not judge with agy ("" when there is none).
 func AgyStillGoing(now time.Time) string {
+	if p := agyPendingTools(now); len(p) > 0 {
+		return fmtMsg(messages.Drift["agy_pending_tool"], "at", p[0].s.At, "deadline", p[0].deadline)
+	}
+	return ""
+}
+
+// agyPendingTools are the open judge runs before their Deadline whose transcript has a tool step not shown as
+// blocked (none when the judge log cannot be read: AgyBlocked says so). Past its Deadline such a run is a refusal.
+func agyPendingTools(now time.Time) []agyOpen {
 	recs, err := readAgyLogs()
 	if err != nil {
-		return "" // AgyBlocked says so
+		return nil
 	}
+	var out []agyOpen
 	for _, o := range openAgyRuns(recs, now) {
 		if !o.past && o.state == AgyMayHaveRun {
-			return fmtMsg(messages.Drift["agy_pending_tool"], "at", o.s.At, "deadline", o.deadline)
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// agyLeftOpen are the judge runs this Leeway ran and left open (agy had saved no transcript when it ended), by judge
+// log and conversation id. Their agy has ended, so a tool step their transcript shows later is not one of a run still
+// going in another check (agy_pending_tool, which only leaves agy out of that check).
+var (
+	agyLeftOpenMu sync.Mutex
+	agyLeftOpen   = map[string]bool{}
+)
+
+// agyLeftOpenRan is why this Leeway's next agy call must not start ("" when it may): a run it left open whose
+// transcript now has a tool step not shown as blocked (agyPendingTools, the same reading as AgyStillGoing). It stops
+// the check and writes nothing: the run stays open, and a later check skips agy until its Deadline and then refuses.
+func agyLeftOpenRan(now time.Time) string {
+	for _, o := range agyPendingTools(now) {
+		agyLeftOpenMu.Lock()
+		ours := agyLeftOpen[o.file+"\x00"+o.s.Conversation]
+		agyLeftOpenMu.Unlock()
+		if ours {
+			return fmt.Sprintf("the agy judge run %s of this check, left open as agy had saved no transcript when it ended, now has %d tool step(s) in its transcript not shown as blocked; agy judging is stopped (a check after %s refuses it until --agy-unlock)", o.s.Conversation, o.ran, o.deadline)
 		}
 	}
 	return ""

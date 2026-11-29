@@ -1,12 +1,16 @@
 package messages
 
-// Antigravity CLI (agy) judging. By default agy judges its own sessions (Gemini 4 Neon Medium, on the user's agy
-// plan); --model agy=claude or agy=codex sends them to that provider instead. Each choice has its consent text,
-// shown in the plan before the confirmation.
+// Antigravity CLI (agy) judging. It is off by default: Antigravity CLI sessions are judged only when the user
+// chooses a judge for them, --model agy=agy (agy itself, Gemini 4 Neon Medium, on the user's agy plan) or
+// agy=claude / agy=codex (that provider), on the command line or in settings.json "judge". Each choice has its
+// consent text, shown in the plan before the confirmation; judging with agy itself starts it with agy_notice.
 var driftAgy = map[string]map[string]string{
 	"en": {
 		"agy_no_judge": "{n} Antigravity CLI session(s) not judged: no judge is set for them. Choose one with --model agy=agy, --model agy=claude " +
 			"or --model agy=codex (or \"judge\": {{\"agy\": ...}} in settings.json); the plan then says what each choice sends where.",
+		"agy_off":          "{n} Antigravity CLI session(s) were not checked. Judging with agy itself is off by default (to turn it on: --model agy=agy).",
+		"agy_off_why":      "The in-depth check of Antigravity CLI sessions is off by default. This follows Google's usage guidance. If you like, they can be judged with Claude Code or Codex (excerpts of your conversations go to that company), or judging with agy itself can be turned on.",
+		"agy_notice":       "Check: this is outside what Google supports on consumer plans, so it runs on your account only because you chose it. https://antigravity.google/docs/faq",
 		"agy_untested":     "agy {v} is not the version the judge lock-down was checked on ({tested}); its tool blocking may differ. Every call is still checked, and a tool that runs stops the check.",
 		"by_tool_agy":      "Sessions in the window: Claude Code {claude} · Codex {codex} · Antigravity CLI {agy}",
 		"by_tool_agy_only": "Sessions in the window: Antigravity CLI {agy}",
@@ -16,7 +20,7 @@ var driftAgy = map[string]map[string]string{
 			"Leeway leaves it out when it reads your logs.",
 		"agy_consent_ext": "The {n} Antigravity CLI session(s) go to {provider}: to be judged, excerpts of your Gemini conversations (your " +
 			"requests, the agent's last replies, counts of its commands and edited file names) are sent to {provider} through your {cli} " +
-			"login, under that company's terms. Without that choice, agy judges them itself (--model agy=agy).",
+			"login, under that company's terms.",
 		"plan_line_agy": "{n} sessions in the window; the {m} most recent not checked yet will be checked (one judge call per session). " +
 			"They use your agy plan's usage; at API list prices that is about ${usd:.2f}.",
 		"plan_line_mixed": "{n} sessions in the window; the {m} most recent not checked yet will be checked (one judge call per session). " +
@@ -55,6 +59,9 @@ var driftAgy = map[string]map[string]string{
 	"ko": {
 		"agy_no_judge": "Antigravity CLI 세션 {n}개는 판정하지 않았습니다: 판정 모델이 정해지지 않았습니다. --model agy=agy, --model agy=claude, " +
 			"--model agy=codex 중 하나(또는 settings.json의 \"judge\": {{\"agy\": ...}})로 고르세요. 고르면 무엇이 어디로 가는지 계획에 나옵니다.",
+		"agy_off":          "Antigravity CLI 세션 {n}개는 점검하지 않았습니다. agy 직접 판정은 기본으로 꺼져 있습니다(켜기: --model agy=agy).",
+		"agy_off_why":      "Antigravity CLI 세션의 정밀 점검은 기본으로 꺼져 있습니다. Google의 이용 안내를 따른 설정입니다. 원하신다면 Claude Code나 Codex로 판정하거나(대화 발췌가 그 회사로 감), agy 직접 판정을 켤 수 있습니다.",
+		"agy_notice":       "확인: 이 방식은 Google 소비자 요금제의 지원 범위 밖이라, 직접 선택한 경우에만 내 계정으로 실행합니다. https://antigravity.google/docs/faq",
 		"agy_untested":     "agy {v}는 판정 잠금을 확인한 버전({tested})이 아닙니다. 도구 차단이 다를 수 있습니다. 호출마다 여전히 확인하며, 도구가 실행되면 점검을 멈춥니다.",
 		"by_tool_agy":      "이 기간 세션: Claude Code {claude}개 · Codex {codex}개 · Antigravity CLI {agy}개",
 		"by_tool_agy_only": "이 기간 세션: Antigravity CLI {agy}개",
@@ -62,8 +69,7 @@ var driftAgy = map[string]map[string]string{
 			"AI 크레딧은 끄도록 요청하고, 크레딧이나 한도 문구가 나오면 멈춥니다. 도구는 막도록 설정하고, 도구가 실행된 흔적이 있으면 " +
 			"그 결과를 버리고 멈춥니다. 판정 실행은 agy 대화 목록에 남으며, Leeway는 로그를 읽을 때 이를 건너뜁니다.",
 		"agy_consent_ext": "Antigravity CLI 세션 {n}개를 {provider}에 보냅니다: 판정을 위해 Gemini 대화의 발췌(내 요청, 에이전트의 마지막 답, " +
-			"실행한 명령 수와 고친 파일 이름)가 내 {cli} 로그인을 거쳐 {provider}에 가며, 그 회사의 약관을 따릅니다. 이렇게 고르지 않으면 " +
-			"agy가 직접 판정합니다(--model agy=agy).",
+			"실행한 명령 수와 고친 파일 이름)가 내 {cli} 로그인을 거쳐 {provider}에 가며, 그 회사의 약관을 따릅니다.",
 		"plan_line_agy": "이 기간 세션 {n}개 중 아직 점검하지 않은 최근 {m}개를 점검합니다(세션마다 점검 호출 한 번). " +
 			"agy 요금제 사용량을 쓰며, API 정가로 환산하면 약 ${usd:.2f}입니다.",
 		"plan_line_mixed": "이 기간 세션 {n}개 중 아직 점검하지 않은 최근 {m}개를 점검합니다(세션마다 점검 호출 한 번). " +

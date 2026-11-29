@@ -63,7 +63,7 @@ Homebrew, Scoop, `npx skills`, 직접 내려받기, 체크섬 확인, Windows �
 Leeway 리포트 만들어줘
 ```
 
-비용 점검은 따로 묻지 않고 바로 진행합니다. 정밀 점검은 세션을 판정 모델(내 `claude`, `codex`, `agy` CLI)에 보내기 전에 어떤 세션을 보낼지 보여 주고 먼저 묻습니다. Claude Code에서 부르면 Claude Code 세션만, Codex에서 부르면 Codex 세션만, Antigravity CLI에서 부르면 그 세션만 판정합니다. 여러 도구를 함께 보고 싶으면 그렇게 말하면 됩니다.
+비용 점검은 따로 묻지 않고 바로 진행합니다. 정밀 점검은 세션을 판정 모델(내 `claude`, `codex`, `agy` CLI)에 보내기 전에 어떤 세션을 보낼지 보여 주고 먼저 묻습니다. Claude Code에서 부르면 Claude Code 세션만, Codex에서 부르면 Codex 세션만 판정합니다. Antigravity CLI에서 부르면 정밀 점검이 기본으로 꺼져 있어서, 어느 방법으로 실행할지 먼저 묻습니다. 여러 도구를 함께 보고 싶으면 그렇게 말하면 됩니다.
 
 터미널에서 직접 실행해도 됩니다. 이때는 로그가 있는 도구의 세션을 모두 봅니다.
 
@@ -97,7 +97,7 @@ agent-leeway report --lang ko            # 리포트: 비용 점검 + 지금까�
 ## 밖으로 나가는 것과 비용
 
 - 비용 점검과 `report`는 아무것도 보내지 않고, 비용도 들지 않습니다.
-- 정밀 점검은 내가 승인한 세션의 일부 내용을 Anthropic이나 OpenAI로 보냅니다. 내 `claude`나 `codex` CLI와 그 로그인을 그대로 씁니다. Antigravity CLI 세션은 다른 판정 모델을 고르지 않으면 내 `agy`(Google)가 agy 요금제 사용량으로 판정합니다.
+- 정밀 점검은 내가 승인한 세션의 일부 내용을 Anthropic이나 OpenAI로 보냅니다. 내 `claude`나 `codex` CLI와 그 로그인을 그대로 씁니다. Antigravity CLI 세션의 정밀 점검은 Google의 이용 안내에 따라 기본으로 꺼져 있습니다. 원하면 `claude`, `codex` 또는 내 `agy`로 판정하도록 고를 수 있습니다(`--model agy=...`, [docs/privacy.md](docs/privacy.md#antigravity-cli-sessions-experimental-log-reading)).
 - 세션마다 한 번 호출하고, 결과를 주제별로 정리할 때 Claude Code와 Codex에 한 번씩 더 호출합니다.
 - 구독 요금제를 쓰면 사용량 한도에서 차감됩니다. API 키를 쓰면 세션당 약 $0.15~$0.35입니다(기본값 50개 세션이면 약 $8~$18).
 

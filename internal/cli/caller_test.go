@@ -51,6 +51,7 @@ func planned(t *testing.T, args ...string) ([]string, string) {
 func TestCallerLeftOut(t *testing.T) {
 	fixtureEnv(t)
 	t.Setenv("LEEWAY_AGY_DIR", agyBrain(t, 3))
+	agyOptIn(t)
 	for _, c := range []struct{ tool, env string }{{"claude", "CLAUDE_CODE_SESSION_ID"}, {"codex", "CODEX_THREAD_ID"}, {"agy", "ANTIGRAVITY_CONVERSATION_ID"}} {
 		all, errs := planned(t, "--tool", c.tool, "--max-sessions", "0")
 		if len(all) < 2 || strings.Contains(errs, "still going") {
@@ -108,6 +109,7 @@ func TestCallerNotRecorded(t *testing.T) {
 func TestCallerUnderAgyDefault(t *testing.T) {
 	fixtureEnv(t)
 	t.Setenv("LEEWAY_AGY_DIR", agyBrain(t, 31))
+	agyOptIn(t)
 	all, _ := planned(t, "--tool", "agy", "--max-sessions", "0")
 	first, _ := planned(t, "--tool", "agy")
 	if len(all) != 31 || len(first) != 30 {

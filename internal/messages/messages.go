@@ -93,7 +93,7 @@ var Cli = map[string]string{
 		"  - LEEWAY_JUDGE_CMD, when set, replaces the judge CLIs with a local program (drift says so); LEEWAY_RELEASE_API changes where `self-update --check` asks.\n" +
 		"  - Prices come from a local table ({prices}); nothing is fetched.",
 	"privacy_agy_off":       "{dir} (not read: the folder does not exist, or settings.json says \"agy\": false; --tool agy reads it)",
-	"privacy_paths":         "Cache: {cache}\nReports: {reports}\nSettings: {settings}\nClaude Code logs: {claude}\nCodex logs: {codex}\nAntigravity CLI logs (experimental): {agy}\nagy judging (agy judges its own sessions unless --model agy= or settings.json \"judge\" names another judge): its run folder {agyjudge} (an agent with no tools and a deny-all hook; blocked tool attempts in {agyhook}), each run's checks in {agylog} (ids and counts, no text); every judge run is also saved in agy's own conversation list",
+	"privacy_paths":         "Cache: {cache}\nReports: {reports}\nSettings: {settings}\nClaude Code logs: {claude}\nCodex logs: {codex}\nAntigravity CLI logs (experimental): {agy}\nagy judging (only when agy is chosen as the judge, --model agy=agy or settings.json \"judge\"): its run folder {agyjudge} (an agent with no tools and a deny-all hook; blocked tool attempts in {agyhook}), each run's checks in {agylog} (ids and counts, no text); every judge run is also saved in agy's own conversation list",
 	"folder_read":           "Read {tool} logs: {dir} ({n:,} session files, {w:,} touched in this window)",
 	"folder_absent":         "No {tool} logs at {dir} (folder not found; {tool} is skipped).",
 	"folder_missing":        "The {tool} log folder {dir} does not exist. Check --claude-dir / --codex-dir, settings.json and CLAUDE_CONFIG_DIR / CODEX_HOME.",

@@ -37,6 +37,7 @@ func agyBrain(t *testing.T, n int) string {
 func TestAgyDefaultLimit(t *testing.T) {
 	fixtureEnv(t)
 	t.Setenv("LEEWAY_AGY_DIR", agyBrain(t, 32))
+	agyOptIn(t)
 	_, errs, rc := run(t, "drift", "--tool", "agy", "--dry-run")
 	if rc != 0 || !strings.Contains(errs, "at most 30)") || !strings.Contains(errs, "Only the 30 most recent of the 32 sessions") ||
 		!strings.Contains(errs, "the 30 most recent not checked yet will be checked") || !strings.Contains(errs, "They use your agy plan's usage") ||
@@ -88,6 +89,7 @@ func TestAgyLimitStops(t *testing.T) {
 	fixtureEnv(t)
 	t.Setenv("LEEWAY_AGY_DIR", agyBrain(t, 3))
 	agyFake(t)
+	agyOptIn(t)
 	t.Setenv("LEEWAY_FAKE_AGY_VERSION", drift.AgyTested) // the version the lock-down was checked on: no warning
 	if _, errs, _ := run(t, "drift", "--tool", "agy", "--dry-run", "--cache", t.TempDir()); !strings.Contains(errs, "Expected judging model: Gemini 4 Neon Medium\n") ||
 		strings.Contains(errs, "is not the version") {
@@ -117,7 +119,7 @@ func TestAgyReport(t *testing.T) {
 	if rc != 0 || !strings.Contains(out, "Antigravity CLI") || !strings.Contains(out, "agent-leeway drift --dry-run --since 30d") {
 		t.Fatalf("report before judging: rc %d %s", rc, out)
 	}
-	if _, errs, rc := run(t, "drift", "--tool", "all", "--yes", "--no-grouping"); rc != 0 {
+	if _, errs, rc := run(t, "drift", "--tool", "all", "--yes", "--no-grouping", "--model", "agy=agy"); rc != 0 {
 		t.Fatalf("drift: rc %d %s", rc, errs)
 	}
 	dir := t.TempDir()
@@ -133,7 +135,7 @@ func TestAgyReport(t *testing.T) {
 	md, _ := filepath.Glob(filepath.Join(dir, "*.md"))
 	b, _ := os.ReadFile(md[0])
 	if !strings.Contains(string(b), "Claude Code, Codex and Antigravity CLI logs on this computer") ||
-		!strings.Contains(string(b), "for Antigravity CLI sessions agy itself") || !strings.Contains(string(b), "Each judge is calibrated differently") {
+		!strings.Contains(string(b), "for Antigravity CLI sessions the judge chosen for them (agy itself") || !strings.Contains(string(b), "Each judge is calibrated differently") {
 		t.Errorf("method notes:\n%s", b)
 	}
 	dir = t.TempDir()
