@@ -23,7 +23,7 @@ func TestSameLogsSameOutput(t *testing.T) {
 			t.Setenv("LEEWAY_CACHE", filepath.Join(tmp, "cache"))
 			t.Setenv("LEEWAY_REPORTS", filepath.Join(tmp, "reports"))
 			out, errs, rc := run(t, args...)
-			got := strings.ReplaceAll(out+"\x00"+errs, tmp, "<tmp>")
+			got := scrubPaths(out+"\n\x00\n"+errs, tmp, "<tmp>")
 			if i == 0 {
 				first = got
 				if rc != 0 || !strings.Contains(errs, "(codex:mystery_record, agy:NEW_STEP_KIND)") {
@@ -32,7 +32,7 @@ func TestSameLogsSameOutput(t *testing.T) {
 				continue
 			}
 			if got != first {
-				t.Fatalf("%v: run %d differs from the first", args, i+1)
+				t.Fatalf("%v: run %d differs from the first:\n%s", args, i+1, firstLineDiff(first, got))
 			}
 		}
 	}

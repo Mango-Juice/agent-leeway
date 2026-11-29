@@ -41,10 +41,12 @@ func LoadResults(cache string) []py.Value {
 }
 
 // InSessionOrder puts judged records in the order of the sessions they judge (keys: the window's sessions, most
-// recent first, as Select gives them), then by tier, then by key for a session not in keys. That is the order a
-// check judging one session at a time writes them in, so what a report shows (counts in first-seen order, the
-// example quotes, ties between cards) does not depend on which of several judge calls running at once ended first.
-// Records of the same session and tier keep their file order (latest picks among them). The file is not changed.
+// recent first, as Select gives them; a session not in keys after them, by key). Within one session the records
+// keep their file order, which is the order they were judged in (one check judges a session with one tier; a later
+// check appends after it), so whoever takes a session's last record still gets its most recent judgment. Within
+// one check this is the order judging one session at a time writes, so what a report shows (counts in first-seen
+// order, the example quotes, ties between cards) does not depend on which of several judge calls running at once
+// ended first. The file is not changed.
 func InSessionOrder(recs []py.Value, keys []string) []py.Value {
 	pos := make(map[string]int, len(keys))
 	for i, k := range keys {
@@ -63,10 +65,7 @@ func InSessionOrder(recs []py.Value, keys []string) []py.Value {
 		if pa, pb := at(out[a]), at(out[b]); pa != pb {
 			return pa < pb
 		}
-		if ka, kb := out[a].Get("key").S, out[b].Get("key").S; ka != kb {
-			return ka < kb
-		}
-		return out[a].Get("tier").S < out[b].Get("tier").S
+		return out[a].Get("key").S < out[b].Get("key").S // equal for one session: SliceStable keeps the file order
 	})
 	return out
 }

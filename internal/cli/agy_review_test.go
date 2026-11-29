@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -395,56 +394,58 @@ func TestDriftAgyJudgeLogOrders(t *testing.T) {
 // and how to fix it; the other tools' sessions are still judged (a Codex one here). Only a record that cannot be written stops the
 // check.
 func TestDriftAgyJudgeLogUnreadable(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("a shell script stands in for agy")
-	}
-	fixtureEnv(t)
-	t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
-	agyOptIn(t)
-	exe, _ := os.Executable()
-	bin := filepath.Join(t.TempDir(), "bin")
-	_ = os.MkdirAll(bin, 0o755)
-	// agy and codex are the fakes of their protocols, and nothing else is on PATH: with no claude, the Claude Code
-	// sessions are left out, so the Codex and agy sessions are judged whatever their order
-	calls := filepath.Join(t.TempDir(), "agy-calls") // one line per judge call of the fake agy (not --version, --help)
-	for _, c := range []string{"agy", "codex"} {
-		count := ""
-		if c == "agy" {
-			count = "case \"$*\" in *--output-format*) echo x >> " + calls + ";; esac\n"
-		}
-		_ = os.WriteFile(filepath.Join(bin, c), []byte("#!/bin/sh\n"+count+"LEEWAY_FAKE_MODE="+c+"-cli exec "+exe+" \"$@\"\n"), 0o755)
-	}
-	agyCalls := func() int { b, _ := os.ReadFile(calls); return strings.Count(string(b), "x") }
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin:/bin")
-	t.Setenv("LEEWAY_JUDGE_CMD", "")
-	t.Setenv("LEEWAY_FAKE_TEXT", `{"events": [], "verdict": "as_intended", "verdict_reason": "ok", "summary": "ok"}`)
-	log := filepath.Join(os.Getenv("LEEWAY_CACHE"), "drift", "agy-judge.jsonl")
-	_ = os.MkdirAll(filepath.Dir(log), 0o700)
-	_ = os.WriteFile(log, []byte(`{"at":"2026-11-29T01:00:00Z","conversation_id":"r1","outcome":"ok"}`+"\n"), 0o600)
-	_ = os.Chmod(log, 0)
-	t.Cleanup(func() { os.Chmod(log, 0o600) })
-	if _, err := os.ReadFile(log); err == nil {
-		t.Skip("this user can read a mode 0 file")
-	}
-	const line = "a judge log cannot be read"
-	// every session is picked (--max-sessions 0), the agy one included
-	for _, args := range [][]string{{"--dry-run"}, {"--yes", "--no-grouping"}} {
-		driftpkg.ResetPreflight()
-		out, errs, rc := run(t, append([]string{"drift", "--since", "400d", "--max-sessions", "0"}, args...)...)
-		if rc != 0 || !strings.Contains(errs, line) || !strings.Contains(errs, "Fix its permissions or move it away") || strings.Contains(errs, "could not be recorded") {
-			t.Errorf("%v: rc %d\n%s", args, rc, errs)
-		}
-		if args[0] == "--yes" && !strings.Contains(errs, " codex proyecto: As intended") {
-			t.Errorf("the other tools were not judged:\n%s\n%s", out, errs)
-		}
-		if n := agyCalls(); n != 0 {
-			t.Errorf("%v: agy judged %d time(s)", args, n)
-		}
-	}
-	// the same check with the judge log readable judges the agy session: the count above can see one
-	_ = os.Chmod(log, 0o600)
-	driftpkg.ResetPreflight()
-	if _, errs, rc := run(t, "drift", "--since", "400d", "--max-sessions", "0", "--yes", "--no-grouping"); rc != 0 || agyCalls() != 1 || !strings.Contains(errs, " agy trail-planner: As intended") {
-		t.Errorf("agy did not judge with a readable judge log (%d calls):\n%s", agyCalls(), errs)
+	for _, how := range []string{"a folder in its place", "mode 0"} {
+		t.Run(how, func(t *testing.T) {
+			fixtureEnv(t)
+			t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
+			agyOptIn(t)
+			// agy and codex are fakes of their protocols (copies of the test binary), and nothing else is on PATH:
+			// with no claude, the Claude Code sessions are left out, so the Codex and agy sessions are judged
+			// whatever their order
+			agyCalls := agyCallCounter(t)
+			log := filepath.Join(os.Getenv("LEEWAY_CACHE"), "drift", "agy-judge.jsonl")
+			_ = os.MkdirAll(filepath.Dir(log), 0o700)
+			readable := func() {
+				_ = os.Chmod(log, 0o600)
+				if fi, err := os.Stat(log); err == nil && fi.IsDir() {
+					_ = os.RemoveAll(log)
+				}
+				_ = os.WriteFile(log, []byte(`{"at":"2026-11-29T01:00:00Z","conversation_id":"r1","outcome":"ok"}`+"\n"), 0o600)
+			}
+			readable()
+			if how == "mode 0" { // a permission only POSIX systems keep; the folder case runs everywhere
+				_ = os.Chmod(log, 0)
+				t.Cleanup(func() { os.Chmod(log, 0o600) })
+				if _, err := os.ReadFile(log); err == nil {
+					t.Skip("this user or system can read a mode 0 file")
+				}
+			} else {
+				_ = os.Remove(log)
+				if err := os.Mkdir(log, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const line = "a judge log cannot be read"
+			// every session is picked (--max-sessions 0), the agy one included
+			for _, args := range [][]string{{"--dry-run"}, {"--yes", "--no-grouping"}} {
+				driftpkg.ResetPreflight()
+				out, errs, rc := run(t, append([]string{"drift", "--since", "400d", "--max-sessions", "0"}, args...)...)
+				if rc != 0 || !strings.Contains(errs, line) || !strings.Contains(errs, "Fix its permissions or move it away") || strings.Contains(errs, "could not be recorded") {
+					t.Errorf("%v: rc %d\n%s", args, rc, errs)
+				}
+				if args[0] == "--yes" && !strings.Contains(errs, " codex proyecto: As intended") {
+					t.Errorf("the other tools were not judged:\n%s\n%s", out, errs)
+				}
+				if n := agyCalls(); n != 0 {
+					t.Errorf("%v: agy judged %d time(s)", args, n)
+				}
+			}
+			// the same check with the judge log readable judges the agy session: the count above can see one
+			readable()
+			driftpkg.ResetPreflight()
+			if _, errs, rc := run(t, "drift", "--since", "400d", "--max-sessions", "0", "--yes", "--no-grouping"); rc != 0 || agyCalls() != 1 || !strings.Contains(errs, " agy trail-planner: As intended") {
+				t.Errorf("agy did not judge with a readable judge log (%d calls):\n%s", agyCalls(), errs)
+			}
+		})
 	}
 }

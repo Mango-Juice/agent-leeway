@@ -2,7 +2,7 @@
 
 All notable changes to Leeway (`agent-leeway`) are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.1] - 2026-11-30
 
 ### Changed
 - Antigravity CLI sessions are no longer judged by default, because Google's Antigravity FAQ says "Wrapping `agy` inside third-party coding agents or applications, or automating account rotation, is not supported under consumer plans." A check without a judge chosen for them (`drift`, `--tool agy`, `--tool all`, unattended `drift --yes`, and the skill) leaves them out, says in one line how many are not checked yet (sessions already checked are not counted) and how to turn it on (with `--tool agy`, a second line says why), and exits 0 when nothing else is left to judge (with Claude Code or Codex sessions whose CLI is missing it still exits 1, as before); agy is not called. They are judged only when you choose a judge, in the run or in settings.json: `--model agy=agy` (agy itself; the plan's consent line then starts with a short note on Google's FAQ, every time) or `agy=claude` / `agy=codex`. The cost side still reads their logs. Results agy judged with 0.2.0 stay in the report. `report --json` has `agy_judge` (`off`, `agy`, `claude` or `codex`), and a report for agy alone ends with the question of which way to run the check and shows the command with `--model agy=claude` (or `agy=codex`, `agy=agy`). Settings `"agy": false` still turns the log reading off. The judge input and prompts are unchanged.

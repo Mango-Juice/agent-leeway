@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/Mango-Juice/agent-leeway/internal/drift"
+	"github.com/Mango-Juice/agent-leeway/internal/py"
+	"github.com/Mango-Juice/agent-leeway/internal/report"
 )
 
 // The report is the same whatever order the judged records were written in: judge calls running at once append
@@ -56,8 +58,8 @@ func TestReportSameForAnyRecordOrder(t *testing.T) {
 			if rc != 0 {
 				t.Fatalf("report --json: rc %d %s", rc, errs)
 			}
-			all = append(all, strings.ReplaceAll(strings.ReplaceAll(out, dir, "<dir>"), cache, "<cache>"), string(m), string(h),
-				strings.ReplaceAll(strings.ReplaceAll(js, dir, "<dir>"), cache, "<cache>"))
+			all = append(all, scrubPaths(out, dir, "<dir>", cache, "<cache>"), scrubPaths(string(m), dir, "<dir>", cache, "<cache>"),
+				scrubPaths(string(h), dir, "<dir>", cache, "<cache>"), scrubPaths(js, dir, "<dir>", cache, "<cache>"))
 		}
 		return strings.Join(all, "\x00")
 	}
@@ -97,5 +99,48 @@ func copyTree(t *testing.T, from, to string) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Within one session the records keep their file order, so the comparison record takes the session's most recent
+// judgment as before: an older record with the asked-for tier and a newer one the CLI answered with another model
+// (requested_tier is the asked-for tier) both match that judge, and the newer one is kept.
+func TestSessionOrderKeepsTheLatestJudgment(t *testing.T) {
+	fixtureEnv(t)
+	if _, errs, rc := run(t, "drift", "--include-auto", "--no-current-instructions", "--yes", "--concurrency", "1", "--tool", "claude"); rc != 0 {
+		t.Fatalf("drift: rc %d %s", rc, errs)
+	}
+	recs := drift.LoadResults(os.Getenv("LEEWAY_CACHE"))
+	if len(recs) == 0 {
+		t.Fatal("no records")
+	}
+	set := func(r py.Value, kv ...any) py.Value {
+		c, _ := py.Loads(py.Dumps(r))
+		for i := 0; i+1 < len(kv); i += 2 {
+			switch v := kv[i+1].(type) {
+			case string:
+				c.O.Set(kv[i].(string), py.String(v))
+			case int:
+				c.O.Set(kv[i].(string), py.Value{K: py.Int, I: int64(v)})
+			}
+		}
+		return c
+	}
+	asked := "claude:opus@latest"
+	older := set(recs[0], "tier", asked, "ts", 1, "derived", "as_intended")
+	newer := set(recs[0], "tier", "claude:claude-sonnet-5", "requested_tier", asked, "ts", 2, "derived", "agent_drift")
+	key, rubric := recs[0].Get("key").S, recs[0].Get("rubric_version").S
+	pick := func(raw []py.Value) string {
+		rs, _ := report.Records(raw, 0)
+		mine := oneJudge(rs, asked, rubric)
+		if len(mine) != 1 {
+			t.Fatalf("%d records for the judge", len(mine))
+		}
+		return mine[0].Tier
+	}
+	file := []py.Value{older, newer}
+	before := pick(file) // without the session order, as before it was added
+	if after := pick(drift.InSessionOrder(file, []string{key})); after != before || after != "claude:claude-sonnet-5" {
+		t.Errorf("picked %q, before the session order %q; want the newer record (claude:claude-sonnet-5)", after, before)
 	}
 }

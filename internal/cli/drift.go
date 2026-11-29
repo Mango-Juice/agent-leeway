@@ -146,20 +146,27 @@ func verdictCounts(D py.Value) string {
 	return strings.Join(parts, ", ")
 }
 
-// judgeModels are the judging models of the records, by tool (Claude Code, Codex, Antigravity CLI), then name.
+// judgeModels are the judging models of the records, by tool (Claude Code, Codex, Antigravity CLI), then name. A
+// model that judges several tools' sessions (opus for Claude Code and, with agy=claude, Antigravity CLI sessions)
+// goes with the first of those tools.
 func judgeModels(recs []py.Value, D py.Value) string {
-	tool := map[string]string{}
+	rank := map[string]int{"claude": 0, "codex": 1, "agy": 2}
+	best := map[string]int{}
 	for _, r := range recs {
 		m := r.Get("model").Or(r.Get("tier"))
-		if m.K == py.Str {
-			if _, ok := tool[m.S]; !ok {
-				tool[m.S] = r.Get("tool").S
-			}
+		if m.K != py.Str {
+			continue
+		}
+		x, ok := rank[r.Get("tool").S]
+		if !ok {
+			x = len(rank)
+		}
+		if b, seen := best[m.S]; !seen || x < b {
+			best[m.S] = x
 		}
 	}
-	rank := map[string]int{"claude": 0, "codex": 1, "agy": 2}
 	r := func(m string) int {
-		if x, ok := rank[tool[m]]; ok {
+		if x, ok := best[m]; ok {
 			return x
 		}
 		return len(rank)
