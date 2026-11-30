@@ -26,7 +26,8 @@ Run the commands exactly as written; they work the same in bash, zsh and PowerSh
   explicit yes in this conversation. `--max-sessions N` checks a different number of the most recent sessions
   not checked yet (0 = all); `--budget USD` adds a dollar limit, mainly for API-key users. If your command tool
   has a time limit, use a smaller `--max-sessions` or run the command in the background; stopping early is safe
-  and a rerun continues. Do not tell the user how long it will take.
+  and a rerun continues. Do not estimate how long it will take: you have no measured figure for this computer.
+  The only thing to say about time is the fixed sentence in paragraph ⑤.
 - Only {{AGENT_NAME}} sessions are checked by default, because checking the other tool's sessions would use the
   other provider's plan. If the user asks for both tools, use `--tool all` (it runs the other provider's CLI too,
   which needs that CLI installed and logged in). The cost check (`leak`) and the report's cost side always read
@@ -80,7 +81,7 @@ Two words are fixed, toward the user: the **basic report** ("기본 리포트": 
      project."
      When the dry run gives no dollar estimate, the third sentence is "내 {{AGENT_NAME}} 로그인으로 호출하니,
      구독이면 요금제 사용량을 씁니다." / "The calls run on your own {{AGENT_NAME}} login and use your plan's usage
-     on a subscription." Say nothing about how long it takes beyond paragraph ⑤.
+     on a subscription." Do not add a time estimate here; paragraph ⑤ carries the one sentence about time.
      For Antigravity CLI sessions judged by agy itself (`--tool agy`; its plan says "judged by agy itself" /
      "agy가 직접 판정"), the third sentence is instead "내 agy 로그인으로 agy가 직접 판정하니 agy 요금제 사용량을
      씁니다(API 정가로 환산하면 약 ${usd})." / "agy judges them itself on your own agy login, so they use your

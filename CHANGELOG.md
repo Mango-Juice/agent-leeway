@@ -2,6 +2,11 @@
 
 All notable changes to Leeway (`agent-leeway`) are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.3] - 2026-12-01
+
+### Changed
+- Skill: on how long the in-depth check will take, the skill now tells the agent not to estimate it and to give only the fixed sentence about time, where it used to say "do not tell the user". What the agent says to you is unchanged.
+
 ## [0.2.2] - 2026-11-30
 
 ### Added
