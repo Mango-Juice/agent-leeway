@@ -1,19 +1,18 @@
 package drift
 
 import (
-	"github.com/Mango-Juice/agent-leeway/internal/secrets"
 	"sort"
 	"strings"
 
 	"github.com/Mango-Juice/agent-leeway/internal/messages"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
+	"github.com/Mango-Juice/agent-leeway/internal/secrets"
 )
 
 // latest keeps one record per (session, tier): the most recent successful one.
 func latest(records []py.Value) []py.Value {
 	type k struct{ key, tier string }
 	best := map[k]int{}
-	var order []k
 	var out []py.Value
 	for _, r := range records {
 		if r.Get("error").Truthy() || !r.Get("out").Truthy() {
@@ -23,13 +22,11 @@ func latest(records []py.Value) []py.Value {
 		ts := func(v py.Value) float64 { f, _ := v.Get("ts").Or(py.Value{K: py.Int}).Num(); return f }
 		if i, ok := best[kk]; !ok {
 			best[kk] = len(out)
-			order = append(order, kk)
 			out = append(out, r)
 		} else if ts(r) >= ts(out[i]) {
 			out[i] = r
 		}
 	}
-	_ = order
 	return out
 }
 

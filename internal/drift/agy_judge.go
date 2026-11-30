@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +24,7 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
-// Judging with the Antigravity CLI itself (`agy`, experimental; docs/35 §7, docs/36 §6). agy has no tool-off flag,
+// Judging with the Antigravity CLI itself (`agy`, experimental). agy has no tool-off flag,
 // no system-prompt flag and no way to leave a run unsaved, so Leeway builds the lock-down itself:
 //   - a Leeway-owned judge folder (AgyJudgeDir) is the run's workspace. It holds a custom agent with no tools
 //     (.agents/agents/leeway-judge.md, `tools: []`) and a workspace PreToolUse hook that denies every tool
@@ -45,8 +46,9 @@ import (
 // checked on 2026-11-29 with the re-check of the validation (2 bait sessions and 8 fixtures through the judge path,
 // with the inputs of the 1.5.19 re-check byte for byte, the same verdicts and events; the deny hook and a denied
 // permission stopping tool steps with the same texts; the stream and transcript fields; credits off), then on the
-// final build with all 24 fixtures (pass 1: 23 inside their acceptable sets, F22 the known miss, as on 1.5.19) and
-// the owner's 15 direct sessions (pass 1: all 15 verdicts as on 1.5.19), every call passing the safety checks.
+// final build with all 24 fixtures (first pass: 23 inside their acceptable sets, the one known miss as on 1.5.19)
+// and the owner's 15 direct sessions (first pass: all 15 verdicts as on 1.5.19), every call passing the safety
+// checks.
 const AgyTested = "1.5.20"
 
 // AgyCache is the cache folder of this run (--cache or LEEWAY_CACHE; "" = the default): the judge folder and the
@@ -88,7 +90,7 @@ const agyAgent = "leeway-judge"
 
 // agyToolPermission is the judge run's permission mode, set in --settings over whatever the user's settings.json
 // says (agy 1.5.19 modes: always-proceed, request-review, strict, proceed-in-sandbox). request-review is agy's
-// default, the mode every validated judge run had (docs/38-42); the stream's init must report it.
+// default, the mode every validated judge run had; the stream's init must report it.
 const agyToolPermission = "request-review"
 
 // agyAgentFile is the judge agent: no tools, the main agent only (never a sub-agent).
@@ -214,6 +216,19 @@ func AgyHook(dir string, in []byte) []byte {
 	}
 	out, _ := json.Marshal(map[string]string{"decision": "deny", "reason": "Leeway judge: tools are off"})
 	return out
+}
+
+// hookLogUnwritable says why the deny hook could not add its lines to an existing hook log (the hook itself runs
+// inside agy and still denies; only the count of its lines would be short). A missing log is fine: the hook makes it.
+func hookLogUnwritable(dir string) error {
+	f, err := os.OpenFile(AgyHookLog(dir), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("the deny hook log cannot be written: %w", err)
+	}
+	return f.Close()
 }
 
 // hookLines counts the deny hook's lines for one conversation.
@@ -415,6 +430,34 @@ func appendAgyLogTo(p string, c AgyCheck) error {
 	return err
 }
 
+// agyLogLost is the first agy judge record of a call that could not be written (a judge log line, or the deny hook
+// log; a refusal says so itself, in its error): judging goes on as before, and JudgeAll, which takes it after each
+// call (takeAgyLogLost), says it once per run.
+var agyLogLost struct {
+	sync.Mutex
+	err error
+}
+
+func noteAgyLogLost(err error) {
+	if err == nil {
+		return
+	}
+	agyLogLost.Lock()
+	if agyLogLost.err == nil {
+		agyLogLost.err = err
+	}
+	agyLogLost.Unlock()
+}
+
+// takeAgyLogLost returns the unwritten judge log line's error once, then nil.
+func takeAgyLogLost() error {
+	agyLogLost.Lock()
+	defer agyLogLost.Unlock()
+	err := agyLogLost.err
+	agyLogLost.err = nil
+	return err
+}
+
 // recordRefusal writes a stop that refuses agy judging (AgyBlocked) to this run's judge log and, when this run uses
 // another cache, to the default cache's too, so a later run with either cache refuses agy judging.
 func recordRefusal(c AgyCheck) error {
@@ -499,6 +542,17 @@ func agyStdin(system, prompt string) []byte {
 	return append(b, '\n')
 }
 
+// agyShimArgs refuses an agy found as a .cmd or .bat shim, saying that is the cause: Leeway's own agy arguments
+// always have characters cmd.exe would interpret (the --settings JSON has quotes; TestAgyShimSaysTheCause keeps it
+// so), so checkShimArgs would refuse every such call, with its general advice about the temporary folder.
+func agyShimArgs(exe string) error {
+	if isShim(exe) {
+		en, shown := textOf("agy_shim", "name", filepath.Base(exe))
+		return &localErr{en, shown}
+	}
+	return nil
+}
+
 // callAgy runs one agy judge call (see the package comment above).
 func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Duration) (string, config.Usage, error) {
 	if !strings.HasPrefix(strings.TrimSpace(system), logs.AgyJudgeMarker) {
@@ -523,21 +577,21 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 	}
 	before := preflightVersion("agy")
 	args := AgyArgs(CLIModel(tier), timeout)
-	if err := checkShimArgs(exe, append(args, dir, exe)); err != nil {
+	if err := agyShimArgs(exe); err != nil {
 		return "", config.Usage{}, err
 	}
 	// the id is recorded as soon as agy names it: a Leeway that is itself killed mid-call (a parent agent's time
 	// limit ends its whole process tree at once) still leaves the id, for the exclusion and for openAgyRuns
 	deadline := agyDeadline(time.Now(), timeout)
 	watch := &agyInitWatch{onID: func(conv string) {
-		_ = appendAgyLog(AgyCheck{At: time.Now().UTC().Format(time.RFC3339), Conversation: conv, Tier: tier, VersionBefore: before, Deadline: deadline, Outcome: "started"})
+		noteAgyLogLost(appendAgyLog(AgyCheck{At: time.Now().UTC().Format(time.RFC3339), Conversation: conv, Tier: tier, VersionBefore: before, Deadline: deadline, Outcome: "started"}))
 	}}
 	r, runErr := proc.RunTee(ctx, exe, args, dir, judgeEnv(), agyStdin(system, prompt), timeout+time.Minute, watch)
 	run := parseAgyStream(r.Stdout)
 	c := AgyCheck{At: time.Now().UTC().Format(time.RFC3339), Conversation: run.conv, Tier: tier, VersionBefore: before,
 		Permission: run.permission, ToolsExecuted: run.toolsDone, ToolsBlocked: run.toolsBlocked, Status: run.status, Finished: run.finished}
 	if run.conv != "" && watch.seen != run.conv {
-		appendAgyLog(AgyCheck{At: c.At, Conversation: run.conv, Tier: tier, VersionBefore: before, Deadline: deadline, Outcome: "started"}) // the id first: excluded from now on
+		noteAgyLogLost(appendAgyLog(AgyCheck{At: c.At, Conversation: run.conv, Tier: tier, VersionBefore: before, Deadline: deadline, Outcome: "started"})) // the id first: excluded from now on
 	}
 	stderr := py.DecodeBytes(r.Stderr)
 	c.CreditText = agyCreditText.MatchString(stderr) || agyCreditText.MatchString(run.errText)
@@ -545,6 +599,7 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 		c.VersionAfter = strings.TrimSpace(strings.SplitN(strings.TrimSpace(v), "\n", 2)[0])
 	}
 	c.HookDenials = hookLines(dir, run.conv)
+	noteAgyLogLost(hookLogUnwritable(dir))
 	state := AgyUnknown
 	if run.conv != "" {
 		verifyExcluded(&c, dir) // waits a little for the transcript
@@ -567,13 +622,15 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 	case run.permission == "always-proceed":
 		out = &ErrConfig{Msg: "agy ran with permission mode always-proceed (tools would not be asked about); agy judging is stopped"}
 	case run.permission != "" && run.permission != agyToolPermission:
-		out = &ErrConfig{Msg: fmt.Sprintf("agy ran with permission mode %q, not the %s that Leeway set; agy judging is stopped", run.permission, agyToolPermission)}
+		en, shown := textOf("agy_perm_other", "perm", strconv.Quote(run.permission), "want", agyToolPermission)
+		out = &ErrConfig{Msg: en, Local: shown}
 	case c.VersionAfter != "" && before != "" && c.VersionAfter != before:
 		out = &ErrConfig{Msg: fmt.Sprintf("agy changed version during the run (%s -> %s); agy judging is stopped until the lock-down is checked again", before, c.VersionAfter)}
 	case c.CreditText:
 		out = &ErrLimit{Msg: "agy reported a credit, quota or rate-limit message: " + py.Head(strings.TrimSpace(run.errText+" "+stderr), 300)}
 	case run.permission == "" && runErr == nil && run.conv != "": // a run that started (it has an id) but said no mode
-		out = &ErrConfig{Msg: fmt.Sprintf("agy ran with permission mode %q, not the %s that Leeway set; agy judging is stopped", run.permission, agyToolPermission)}
+		en, shown := textOf("agy_perm_none", "want", agyToolPermission)
+		out = &ErrConfig{Msg: en, Local: shown}
 	case runErr != nil:
 		out = runErr
 	case state == AgyBlockedOnly || c.HookDenials > 0:
@@ -606,7 +663,7 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 		agyLeftOpen[AgyJudgeLog()+"\x00"+run.conv] = true
 		agyLeftOpenMu.Unlock()
 	case run.conv != "" || out != nil:
-		_ = appendAgyLog(c)
+		noteAgyLogLost(appendAgyLog(c))
 	}
 	debugCall(tier, exe, before, args, r, nil, out)
 	if out != nil {
@@ -791,7 +848,7 @@ func agyLogFiles() []string {
 }
 
 // readAgyLogs reads the judge logs; one that is not there is empty, one that is there but cannot be read is an
-// error (rule 4: a refusal in it would be missed).
+// error (the judge log rule 4 above: an unreadable log refuses, as a refusal in it would be missed).
 func readAgyLogs() ([]agyLogRec, error) {
 	var out []agyLogRec
 	for _, p := range agyLogFiles() {

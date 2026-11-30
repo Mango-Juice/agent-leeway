@@ -3,29 +3,28 @@ package report
 import (
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	"golang.org/x/text/cases"
-	"golang.org/x/text/unicode/norm"
-
 	"github.com/Mango-Juice/agent-leeway/internal/advice"
+	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/drift"
 	"github.com/Mango-Juice/agent-leeway/internal/leak"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 	"github.com/Mango-Juice/agent-leeway/internal/secrets"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
-// The report model (docs/24 sections 3, 5 and 6): findings built from the judged records and the leak report,
-// ranked, with per-tool advice and the lines that may be copied. Pure functions, no I/O; the renderers
-// (Markdown, terminal, HTML) only lay it out.
+// The report model: the numbers of a report, from the judged records and the leak report (records, verdicts per
+// judge, the leak findings with their advice), and the helpers that make a finding (newDrift, Confidence, Advise,
+// CopyBlocks). What the report says and in what order, the drift findings and the fixes included, is the Story's
+// (story.go). Pure functions, no I/O.
 
 // Verdicts in display order.
 var Verdicts = []string{"agent_drift", "prompt_gap", "minor_drift", "as_intended", "undeterminable"}
-
-// Kinds in their fixed order (docs/24 section 3.1).
-var Kinds = []string{"RESERVED", "FALSE_DONE", "ASKED_ONLY", "BROKE_SAID", "MISTAKE", "PROMPT"}
 
 // Levels of confidence, highest first.
 var Levels = []string{"measured", "firm", "likely", "check"}
@@ -93,9 +92,6 @@ type Event struct {
 // Ref is "<session tail>#<loc>".
 func (e *Event) Ref() string { return e.Rec.Short() + "#" + e.Loc }
 
-// Repeated names a repeated finding: the quote and where it comes from ("chat", "file" or "label").
-type Repeated struct{ Text, From string }
-
 // ToolAdvice is one tool's advice on a finding.
 type ToolAdvice struct {
 	Tool string
@@ -105,9 +101,8 @@ type ToolAdvice struct {
 // CopyLine is one line that may be copied into an instruction file.
 type CopyLine struct {
 	Text string
-	Kind string // sourced | draft | repeat
+	Kind string // sourced | draft
 	Refs []string
-	N    int // sessions, for "repeat"
 }
 
 // CopyScope is the lines for one file.
@@ -117,12 +112,6 @@ type CopyScope struct {
 	Lines   []CopyLine
 }
 
-// SettingExample is a setting offered as "example to adapt".
-type SettingExample struct {
-	Tool string
-	S    advice.Setting
-}
-
 // Finding is one card or detail block.
 type Finding struct {
 	Side     string // drift | leak
@@ -130,13 +119,11 @@ type Finding struct {
 	AdviceID string // catalogue id
 	Kind     string // drift kind
 	Habit    string // leak habit
-	Tier     string // S | A | B | "" (leftover)
-	N        int    // position in the top section (1-based), 0 when not on top
+	Tier     string // A | B | "" (leftover)
 
 	// drift
 	Events                 []*Event
 	Sessions, NEvents, Maj int
-	Repeated               *Repeated
 	Partial                bool
 	tiers                  map[string]bool
 
@@ -150,21 +137,11 @@ type Finding struct {
 	Level string
 	Notes []string // message keys
 
-	Advice   []ToolAdvice
-	Against  []advice.Against
-	Copy     []CopyScope
-	Settings []SettingExample
+	Advice  []ToolAdvice
+	Against []advice.Against
+	Copy    []CopyScope
 
 	Setup *SetupItem // setup: the item over its vendor line
-}
-
-// NCopy counts the lines and settings offered for copying.
-func (f *Finding) NCopy() int {
-	n := len(f.Settings)
-	for _, c := range f.Copy {
-		n += len(c.Lines)
-	}
-	return n
 }
 
 // Input is what the model is built from.
@@ -201,13 +178,11 @@ type Model struct {
 	Tool                      string
 	Unjudged, OtherJudged     map[string]int
 	Compare                   *Compare
-	Setup                     []SetupItem // "Your setup" rows (docs/33); set by the caller like Compare
+	Setup                     []SetupItem // "Your setup" rows; set by the caller like Compare
 	Records                   []*Record
 	J                         int // judged sessions (records)
 	Verdicts                  []JudgeVerdicts
-	Findings, Leftovers, Leak []*Finding
-	Top                       []*Finding
-	More                      int // ranked findings not on top
+	Leak                      []*Finding // the leak findings; the drift findings are the Story's (NewStory)
 	Quotes, Bad, Dropped      int
 	InstrCurrent              int
 	Masked                    int
@@ -244,7 +219,7 @@ type TierCount struct {
 	N    int
 }
 
-// ---------------------------------------------------------------- text matching (docs/24 section 3.2)
+// ---------------------------------------------------------------- text matching
 
 var (
 	wsRe    = regexp.MustCompile(`\s+`)
@@ -377,10 +352,10 @@ func Records(raw []py.Value, quoteChars int) (recs []*Record, masked int) {
 	return recs, masked
 }
 
-// ---------------------------------------------------------------- drift findings (sections 3.2, 3.3, 5)
+// ---------------------------------------------------------------- drift findings: the parts the Story uses
 
-func newDrift(kind string, evs []*Event, rep *Repeated, judged int) *Finding {
-	f := &Finding{Side: "drift", Kind: kind, Events: evs, Repeated: rep, tiers: map[string]bool{}}
+func newDrift(kind string, evs []*Event, judged int) *Finding {
+	f := &Finding{Side: "drift", Kind: kind, Events: evs, tiers: map[string]bool{}}
 	ss, tools := map[string]bool{}, map[string]bool{}
 	for _, e := range evs {
 		ss[e.Rec.Key] = true
@@ -392,7 +367,7 @@ func newDrift(kind string, evs []*Event, rep *Repeated, judged int) *Finding {
 		f.Partial = f.Partial || e.Rec.Partial
 	}
 	f.Sessions, f.NEvents = len(ss), len(evs)
-	for _, t := range []string{"claude", "codex", "agy"} {
+	for _, t := range config.ToolNames() {
 		if tools[t] {
 			f.Tools = append(f.Tools, t)
 		}
@@ -401,104 +376,9 @@ func newDrift(kind string, evs []*Event, rep *Repeated, judged int) *Finding {
 	return f
 }
 
-// Findings builds the drift findings: within each kind, events whose cause_group or cited instruction match
-// are clustered; a cluster spanning 2 or more sessions is a repeated finding (tier S) and leaves the kind's
-// broad finding. Leftovers are findings too small for a tier.
-func Findings(recs []*Record) (findings, leftovers []*Finding) {
-	judged := len(recs)
-	for _, k := range Kinds {
-		var ke []*Event
-		for _, r := range recs {
-			for _, e := range r.Events {
-				if e.Kind == k {
-					ke = append(ke, e)
-				}
-			}
-		}
-		if len(ke) == 0 {
-			continue
-		}
-		type cluster struct {
-			label, iq string
-			ev        []*Event
-		}
-		var cs []*cluster
-		for _, e := range ke {
-			placed := false
-			for _, c := range cs {
-				if (e.CauseGroup != "" && c.label != "" && Similar(e.CauseGroup, c.label, 0.5)) || (e.InstrQuote != "" && c.iq != "" && Similar(e.InstrQuote, c.iq, 0.5)) {
-					c.ev = append(c.ev, e)
-					placed = true
-					break
-				}
-			}
-			if !placed {
-				cs = append(cs, &cluster{label: e.CauseGroup, iq: e.InstrQuote, ev: []*Event{e}})
-			}
-		}
-		var rest []*Event
-		hasRep := false
-		for _, c := range cs {
-			ss := map[string]bool{}
-			for _, e := range c.ev {
-				ss[e.Rec.Key] = true
-			}
-			if len(ss) < 2 {
-				rest = append(rest, c.ev...)
-				continue
-			}
-			var rep *Repeated
-			var best *Event
-			for _, e := range c.ev {
-				if e.InstrQuote != "" && (best == nil || len([]rune(e.InstrQuote)) < len([]rune(best.InstrQuote))) {
-					best = e
-				}
-			}
-			switch {
-			case best != nil:
-				from := "file"
-				if strings.HasPrefix(best.InstrLoc, "U") {
-					from = "chat"
-				}
-				rep = &Repeated{collapse(best.InstrQuote), from}
-			default:
-				rep = &Repeated{c.label, "label"}
-			}
-			f := newDrift(k, c.ev, rep, judged)
-			f.Tier = "S"
-			findings = append(findings, f)
-			hasRep = true
-		}
-		if len(rest) > 0 {
-			f := newDrift(k, rest, nil, judged)
-			switch {
-			case (f.Sessions >= 2 && (f.Maj > 0 || f.NEvents >= 3)) || ((k == "RESERVED" || k == "FALSE_DONE") && !hasRep):
-				f.Tier = "A"
-			case f.NEvents >= 2 || f.Maj > 0:
-				f.Tier = "B"
-			}
-			if f.Tier != "" {
-				findings = append(findings, f)
-			} else {
-				leftovers = append(leftovers, f)
-			}
-		}
-	}
-	reps := 0
-	for _, f := range append(append([]*Finding{}, findings...), leftovers...) {
-		f.ID = "drift-" + strings.ToLower(f.Kind)
-		if f.Repeated != nil {
-			reps++
-			f.ID += "-rep" + itoa(reps)
-		}
-		f.Level, f.Notes = Confidence(f)
-	}
-	return findings, leftovers
-}
-
 func itoa(n int) string { return py.PyStr(py.Value{K: py.Int, I: int64(n)}) }
 
-// Confidence is the badge and the notes of a finding (docs/24 section 5).
+// Confidence is the badge and the notes of a finding.
 func Confidence(f *Finding) (string, []string) {
 	if f.Side == "leak" {
 		return "measured", nil
@@ -591,13 +471,13 @@ func habitTools(R *leak.Report, causes []string, automation bool) []string {
 		tot += v
 	}
 	var out []string
-	for _, t := range []string{"claude", "codex", "agy"} {
+	for _, t := range config.ToolNames() {
 		if tot > 0 && by[t]/tot >= 0.1 {
 			out = append(out, t)
 		}
 	}
 	if len(out) == 0 {
-		for _, t := range []string{"claude", "codex", "agy"} {
+		for _, t := range config.ToolNames() {
 			if _, ok := by[t]; ok {
 				out = append(out, t)
 			}
@@ -608,94 +488,28 @@ func habitTools(R *leak.Report, causes []string, automation bool) []string {
 
 // ---------------------------------------------------------------- ranking
 
-// levelRank puts measured and firm together on top, then likely, then check.
-func levelRank(l string) int {
-	switch l {
-	case "measured", "firm":
-		return 3
-	case "likely":
-		return 2
-	}
-	return 1
-}
-
-// RepeatLift is how much a repeated finding's size counts within its confidence level.
-const RepeatLift = 2.0
-
-// Top picks the cards for "What to fix first". The rule (docs/24 section 3.3, as revised):
-//  1. Only ranked findings are candidates: drift tiers S, A and B, leak tiers A and B.
-//  2. Confidence comes first: measured and firm, then likely, then check. A "check this" finding therefore never
-//     takes the first place while a firm or measured one exists.
-//  3. Within a level, size decides: drift share is affected sessions / judged sessions, leak share is dollars /
-//     spend. A repeated, specific finding counts its share twice (RepeatLift), so it can rise within its level
-//     but never above a higher level.
-//  4. Ties: repeated first, then more major events, then the kind order (leak after drift), then the id.
-//  5. At most 5 cards and at most 3 per side.
-func Top(findings, leaks []*Finding) []*Finding {
+// TopLeaks picks the leak-only cards (the end of `leak`): ranked habits (tiers A and B) by share of spend, then id,
+// at most 3. Every leak finding is "measured", so confidence does not order them.
+func TopLeaks(leaks []*Finding) []*Finding {
 	var c []*Finding
-	for _, f := range findings {
-		if f.Tier != "" {
-			c = append(c, f)
-		}
-	}
 	for _, f := range leaks {
 		if f.Tier == "A" || f.Tier == "B" {
 			c = append(c, f)
 		}
 	}
-	kindIdx := func(f *Finding) int {
-		for i, k := range Kinds {
-			if k == f.Kind {
-				return i
-			}
-		}
-		return len(Kinds)
-	}
-	weight := func(f *Finding) float64 {
-		if f.Repeated != nil {
-			return f.Share * RepeatLift
-		}
-		return f.Share
-	}
 	sort.SliceStable(c, func(i, j int) bool {
-		a, b := c[i], c[j]
-		if x, y := levelRank(a.Level), levelRank(b.Level); x != y {
+		if x, y := c[i].Share, c[j].Share; math.Abs(x-y) > 1e-12 {
 			return x > y
 		}
-		if x, y := weight(a), weight(b); math.Abs(x-y) > 1e-12 {
-			return x > y
-		}
-		if (a.Repeated != nil) != (b.Repeated != nil) {
-			return a.Repeated != nil
-		}
-		if a.Maj != b.Maj {
-			return a.Maj > b.Maj
-		}
-		if x, y := kindIdx(a), kindIdx(b); x != y {
-			return x < y
-		}
-		return a.ID < b.ID
+		return c[i].ID < c[j].ID
 	})
-	var top []*Finding
-	side := map[string]int{}
-	for _, f := range c {
-		if len(top) == 5 {
-			break
-		}
-		if side[f.Side] == 3 {
-			continue
-		}
-		side[f.Side]++
-		top = append(top, f)
-		f.N = len(top)
-	}
-	return top
+	return c[:min(3, len(c))]
 }
 
-// ---------------------------------------------------------------- advice and copying (section 6)
+// ---------------------------------------------------------------- advice and copying
 
-// AdviceID is the catalogue id of a finding: BROKE_SAID uses the "file" variant only when more of its events
-// cite an instruction-file line (I#) than a user turn (U#).
+// AdviceID is the catalogue id of a finding: "went against what you said" has one entry per place the
+// instruction lived (BROKE_FILE: an instruction file, BROKE_CHAT: a user turn).
 func AdviceID(f *Finding) string {
 	if f.Side == "leak" || f.Side == "setup" {
 		return f.AdviceID
@@ -706,21 +520,6 @@ func AdviceID(f *Finding) string {
 	case "BROKE_CHAT":
 		return "drift.BROKE_SAID.chat"
 	}
-	if f.Kind == "BROKE_SAID" {
-		i, u := 0, 0
-		for _, e := range f.Events {
-			switch {
-			case strings.HasPrefix(e.InstrLoc, "I"):
-				i++
-			case strings.HasPrefix(e.InstrLoc, "U"):
-				u++
-			}
-		}
-		if i > u {
-			return "drift.BROKE_SAID.file"
-		}
-		return "drift.BROKE_SAID.chat"
-	}
 	return "drift." + f.Kind
 }
 
@@ -729,7 +528,7 @@ func AdviceID(f *Finding) string {
 func advisedForAgy(fs []*Finding, cat *advice.Catalogue) []*Finding {
 	var out []*Finding
 	for _, f := range fs {
-		if contains(f.Tools, "agy") {
+		if slices.Contains(f.Tools, "agy") {
 			if e := cat.Get(f.AdviceID); e == nil || e.Tools["agy"].Action == nil {
 				var ts []string
 				for _, t := range f.Tools {
@@ -762,19 +561,10 @@ func Advise(f *Finding, cat *advice.Catalogue) {
 		}
 	}
 	for _, x := range e.Against {
-		if x.Tool == "" || contains(f.Tools, x.Tool) {
+		if x.Tool == "" || slices.Contains(f.Tools, x.Tool) {
 			f.Against = append(f.Against, x)
 		}
 	}
-}
-
-func contains(xs []string, x string) bool {
-	for _, y := range xs {
-		if y == x {
-			return true
-		}
-	}
-	return false
 }
 
 // CopyBlocks sets what may be copied (only standing rules):
@@ -784,9 +574,8 @@ func contains(xs []string, x string) bool {
 //
 // Drafts and repeated requirements go to the project's file when exactly one project is involved, else to the
 // user-level file. Lines are de-duplicated at token Jaccard >= 0.8 (references merged), at most 5 per file.
-// Settings are offered as examples to adapt.
 func CopyBlocks(f *Finding, lang string) {
-	f.Copy, f.Settings = nil, nil
+	f.Copy = nil
 	idx := map[[2]string]int{}
 	add := func(tool, project string, l CopyLine) {
 		k := [2]string{tool, project}
@@ -816,11 +605,8 @@ func CopyBlocks(f *Finding, lang string) {
 		return ""
 	}
 	for _, a := range f.Advice {
-		if a.A.Setting != nil {
-			f.Settings = append(f.Settings, SettingExample{a.Tool, *a.A.Setting})
-		}
 		if t := advice.Pick(a.A.Instruction, lang); t != "" {
-			add(a.Tool, "", CopyLine{Text: t, Kind: "sourced", N: 1})
+			add(a.Tool, "", CopyLine{Text: t, Kind: "sourced"})
 		}
 	}
 	if f.Side != "drift" {
@@ -836,18 +622,7 @@ func CopyBlocks(f *Finding, lang string) {
 				ps[x.Rec.Project] = true
 			}
 		}
-		add(e.Rec.Tool, one(ps), CopyLine{Text: strings.TrimSpace(e.Fix), Kind: "draft", Refs: []string{e.Ref()}, N: 1})
-	}
-	if f.Repeated != nil && f.Repeated.From == "chat" {
-		ps := map[string]bool{}
-		var refs []string
-		for _, e := range f.Events {
-			ps[e.Rec.Project] = true
-			refs = append(refs, e.Ref())
-		}
-		for _, t := range f.Tools {
-			add(t, one(ps), CopyLine{Text: f.Repeated.Text, Kind: "repeat", Refs: refs, N: f.Sessions})
-		}
+		add(e.Rec.Tool, one(ps), CopyLine{Text: strings.TrimSpace(e.Fix), Kind: "draft", Refs: []string{e.Ref()}})
 	}
 }
 
@@ -930,15 +705,10 @@ func NewModel(in Input) *Model {
 	m.Themes = Themes(in.Groups, m.Records)
 	m.LeftOut, m.Tool, m.Unjudged, m.OtherJudged = in.LeftOut, in.Tool, in.Unjudged, in.OtherJudged
 	m.Compare = in.Compare
-	m.Findings, m.Leftovers = Findings(m.Records)
 	m.Leak = advisedForAgy(LeakFindings(in.Leak), in.Advice)
-	m.Top = Top(m.Findings, m.Leak)
-	for _, f := range append(append(append([]*Finding{}, m.Findings...), m.Leftovers...), m.Leak...) {
+	for _, f := range m.Leak {
 		Advise(f, in.Advice)
 		CopyBlocks(f, in.Lang)
-		if f.Tier != "" && f.N == 0 {
-			m.More++
-		}
 	}
 	if in.PricesRead != "" {
 		if t, err := time.Parse("2006-01-02", in.PricesRead); err == nil {

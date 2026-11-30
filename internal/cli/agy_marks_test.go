@@ -13,7 +13,7 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
-// The F19 trap of the agy validation (docs/38 §4.2): the header tag "[slash command]" was followed on the same line
+// A trap found in the agy validation: the header tag "[slash command]" was followed on the same line
 // by the builder's "[skill]" marker, so a judge copying that line quoted text no location holds. Now the line after
 // the header is the user's own words, the marker follows under the request (also after a request ending in a
 // blank line), a quote of the marker alone verifies, and header tags stay outside every location, as for Claude

@@ -8,6 +8,9 @@
 # (testdata/packaging/checksums-<tag>.txt, which the tests check them against), to the default branch as
 # github-actions[bot] with the workflow's own GITHUB_TOKEN (no personal token). A re-run for the same release
 # finds nothing to change and makes no commit. Commits pushed with GITHUB_TOKEN do not start other workflows.
+# A tag older than the version the files already have is refused (a run by hand for an old tag would otherwise
+# take Homebrew and Scoop users back to it), and every archive must carry the build provenance attestation the
+# release workflow's attest job made (gh attestation verify), not only match checksums.txt.
 name: packages
 on:
   release:
@@ -24,14 +27,25 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write     # read the release assets and push the two regenerated files
+      attestations: read  # read the archives' build provenance attestations
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
+      - name: refuse a tag older than the current files
+        run: |
+          set -euo pipefail
+          cur=$(jq -r '.version // empty' bucket/agent-leeway.json)
+          case "$cur" in [0-9]*.[0-9]*.[0-9]*) ;; *) echo "cannot read the version in bucket/agent-leeway.json; not going on"; exit 1;; esac
+          new=${TAG#v}
+          if [ "$(printf '%s\n%s\n' "$cur" "$new" | sort -V | head -n 1)" != "$cur" ]; then
+            echo "$TAG is older than the version in bucket/agent-leeway.json ($cur); not going back"; exit 1
+          fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -44,6 +58,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rel" && cd "$RUNNER_TEMP/rel"
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p checksums.txt -p '*.tar.gz' -p '*.zip'
           sha256sum -c checksums.txt
+          for f in $(awk '{print $2}' checksums.txt); do gh attestation verify "$f" -R "$GITHUB_REPOSITORY"; done
       - name: regenerate Formula/ and bucket/
         # the release's checksums.txt goes in too: the test in cmd/genpackages checks the committed files against it
         run: |

@@ -1,5 +1,5 @@
 // Package leak is the leak check: mechanical cost leaks by cause and by habit, split into direct
-// conversations and automations (research/oracle/agent_leeway/leak.py). No model calls.
+// conversations and automations (as the Python reference implementation counted them). No model calls.
 package leak
 
 import (
@@ -269,7 +269,7 @@ type Report struct {
 	Tool, Origin           string
 	TotalUSD               float64
 	AutomationFixes        []AutoFix
-	ByTool                 [][2]any // (tool, usd) sorted by tool
+	ByTool                 [][2]any // (tool, usd) in the tool table's order
 	LeakUSD                float64
 	Causes                 []Cause
 	Habits                 []Habit
@@ -557,7 +557,10 @@ func Compute(E *Events, since, until time.Time, tool, origin string, loc *time.L
 		}
 		byTool[r.Tool].add(r.WCost)
 	}
-	sort.Strings(tools)
+	sort.Slice(tools, func(i, j int) bool { // the tool table's order (claude, codex, agy), any other name after
+		ri, rj := config.ToolRank(tools[i]), config.ToolRank(tools[j])
+		return ri < rj || ri == rj && tools[i] < tools[j]
+	})
 	for _, tl := range tools {
 		R.ByTool = append(R.ByTool, [2]any{tl, py.Round(byTool[tl].sum, 2)})
 	}

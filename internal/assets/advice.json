@@ -1,6 +1,6 @@
 {
  "about": "Advice catalogue for the report. One entry per finding id, with per-tool text (claude, codex, agy): 'action' is one plain sentence a person can act on without knowing setting names, 'how' lists the exact command or setting shown after it, 'instruction' is a standing rule that may be copied into an instruction file. Each tool has a basis (official | study | ours | heuristic) and sources with the date read and the exact claim. A copy named advice.json in the settings folder replaces the built-in one; the report flags it when the oldest 'read' date is older than stale_after_days. An Antigravity CLI (agy) text exists only where its own docs back it, with basis heuristic where the step itself is our rule of thumb; sources titled 'Gemini API docs' are Google's general model guide, not the agy product docs. A cost card without an agy text (leak.mid_switch) is not shown for agy, and a card never names a source for a tool that has no text here.",
- "version": "2026-11-30-r9",
+ "version": "2026-11-30-r10",
  "stale_after_days": 180,
  "entries": [
   {
@@ -482,15 +482,6 @@
        "claim": "Claude treats CLAUDE.md files as context, not enforced configuration ... To block an action regardless of what Claude decides, use a PreToolUse hook instead."
       }
      ],
-     "setting": {
-      "label": {
-       "en": "Ask before git push",
-       "ko": "git push 전에 묻기"
-      },
-      "file": ".claude/settings.json",
-      "syntax": "json",
-      "text": "{\n  \"permissions\": {\n    \"ask\": [\"Bash(git push *)\"]\n  }\n}"
-     },
      "how": [
       "permissions.ask (.claude/settings.json)"
      ]
@@ -515,15 +506,6 @@
        "claim": "Locally, Codex uses an OS-enforced sandbox that limits what it can touch (typically to the current workspace); approval_policy = \"on-request\"."
       }
      ],
-     "setting": {
-      "label": {
-       "en": "Ask before git push",
-       "ko": "git push 전에 묻기"
-      },
-      "file": "~/.codex/rules/default.rules",
-      "syntax": "python",
-      "text": "prefix_rule(\n    pattern = [\"git\", \"push\"],\n    decision = \"prompt\",\n    justification = \"Ask before pushing\",\n)"
-     },
      "how": [
       "prefix_rule(decision = \"prompt\") (~/.codex/rules/default.rules)",
       "approval_policy = \"on-request\""
@@ -555,15 +537,6 @@
        "claim": "Unlike prompt instructions, hooks run every time and can block unsafe commands or run linters automatically."
       }
      ],
-     "setting": {
-      "label": {
-       "en": "Ask before git push",
-       "ko": "git push 전에 묻기"
-      },
-      "file": "~/.gemini/antigravity-cli/settings.json",
-      "syntax": "json",
-      "text": "{\n  \"permissions\": {\n    \"ask\": [\"command(git push)\"]\n  }\n}"
-     },
      "how": [
       "permissions.ask (~/.gemini/antigravity-cli/settings.json)",
       "/permissions"
@@ -1356,6 +1329,12 @@
        "title": "Antigravity docs: Rules",
        "url": "https://antigravity.google/docs/rules/",
        "read": "2026-11-30",
+       "claim": "Antigravity truncates any single rule file that exceeds 24,000 bytes ..."
+      },
+      {
+       "title": "Antigravity docs: Rules",
+       "url": "https://antigravity.google/docs/rules/",
+       "read": "2026-11-30",
        "claim": "Rule vs. Skill: Write a rule for constraints and invariants ... Write a skill for multi-step workflows"
       },
       {
@@ -1363,23 +1342,47 @@
        "url": "https://antigravity.google/docs/rules/",
        "read": "2026-11-30",
        "claim": "glob (file-pattern scoped): Automatically activates when the agent interacts with files matching any comma-separated pattern in globs"
-      },
-      {
-       "title": "Antigravity docs: Rules",
-       "url": "https://antigravity.google/docs/rules/",
-       "read": "2026-11-30",
-       "claim": "@[label](path): Inlines the target file’s contents directly into the rule before prompt evaluation and size-limit checks."
-      },
-      {
-       "title": "Antigravity docs: Rules",
-       "url": "https://antigravity.google/docs/rules/",
-       "read": "2026-11-30",
-       "claim": "All active global and always_on rules share a 20,000-token budget separate from the customization budget (plugins such as skills and MCP)."
       }
      ],
      "how": [
       ".agents/rules/ (trigger: glob)",
       ".agents/skills/"
+     ]
+    }
+   }
+  },
+  {
+   "id": "setup.rulefmt",
+   "tools": {
+    "agy": {
+     "basis": "official",
+     "action": {
+      "en": "Start each rule file with frontmatter that sets a trigger Antigravity knows.",
+      "ko": "규칙 파일마다 맨 위 frontmatter에 Antigravity가 아는 trigger를 적으세요."
+     },
+     "sources": [
+      {
+       "title": "Antigravity docs: Rules",
+       "url": "https://antigravity.google/docs/rules/",
+       "read": "2026-11-30",
+       "claim": "If a file in .agents/rules/*.md omits frontmatter or specifies an unrecognized trigger value (such as camelCase alwaysOn or modelDecision), Antigravity silently discards the rule."
+      },
+      {
+       "title": "Antigravity docs: Rules",
+       "url": "https://antigravity.google/docs/rules/",
+       "read": "2026-11-30",
+       "claim": "trigger: model_decision       # Required: always_on | model_decision | glob | manual"
+      },
+      {
+       "title": "Antigravity docs: Rules",
+       "url": "https://antigravity.google/docs/rules/",
+       "read": "2026-11-30",
+       "claim": "AGENTS.md and GEMINI.md do not use frontmatter. Antigravity treats its entire content as plain Markdown and keeps it continuously active (always_on)."
+      }
+     ],
+     "how": [
+      "trigger: always_on",
+      "GEMINI.md"
      ]
     }
    }

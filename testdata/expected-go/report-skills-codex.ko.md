@@ -27,7 +27,7 @@
 <a id="f-setup-idle-codex"></a>
 #### 안 쓰는 스킬은 끄세요
 
-**최근 29일 동안 Codex 목록의 스킬 6개 중 3개를 쓰지 않았습니다. 목록 글자 수의 28%입니다.** 세션마다 목록에 있는 스킬의 이름과 설명이 먼저 실립니다. 쓰든 안 쓰든 마찬가지입니다. [Codex docs](https://learn.chatgpt.com/docs/build-skills)
+**최근 29일 동안 Codex 목록의 스킬 6개 중 3개를 쓰지 않았습니다. 목록 글자 수의 28%입니다.** 세션마다 목록에 있는 스킬의 이름과 설명이 먼저 실립니다. 쓰든 안 쓰든 마찬가지입니다. [Codex 문서](https://learn.chatgpt.com/docs/build-skills)
 
 _확실성: 측정값_
 

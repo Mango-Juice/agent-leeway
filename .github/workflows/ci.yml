@@ -18,6 +18,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -37,6 +38,7 @@ jobs:
     # the example report site (site/): built with the binary from this commit and checked for what it must show
     # (site/README.md); the same build that .github/workflows/pages.yml deploys for each release
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -50,6 +52,7 @@ jobs:
           sh site/build.sh "$RUNNER_TEMP/agent-leeway" "$RUNNER_TEMP/site"
   cross-build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -63,6 +66,12 @@ jobs:
             GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go build -trimpath -o /tmp/agent-leeway-${t%/*}-${t#*/} ./cmd/agent-leeway
           done
           ls -l /tmp/agent-leeway-*
+      - name: the GoReleaser configuration is valid (the release job runs it only when a tag is pushed)
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: "v2.20.3"
+          args: check
   packages:
     # The repository is the Homebrew tap and the Scoop bucket: install the released binary from this checkout's
     # Formula/ (macOS, Linux) or bucket/ (Windows), run it and uninstall it.
@@ -71,6 +80,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

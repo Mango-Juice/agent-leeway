@@ -1,7 +1,5 @@
 package cli
 
-// Regression test for docs/20 L5.
-
 import (
 	"testing"
 	"time"

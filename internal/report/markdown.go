@@ -3,6 +3,7 @@ package report
 import (
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // mq neutralizes text for Markdown: one line, no raw HTML, no links or images (a remote image would make a
@@ -10,6 +11,34 @@ import (
 func mq(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.NewReplacer("<", "&lt;", ">", "&gt;", "![", "!\\[", "](", "]\\(", "`", "'", "|", "\\|").Replace(s)
+}
+
+// mdName is a file or project name as Markdown text in a heading or a paragraph: the signs Markdown reads (table
+// bars, emphasis, strikethrough, links, code, entities) are escaped and a tag sign is an entity, so the name reads
+// as it is. Control and direction marks are already marked (plainName).
+func mdName(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "`", "\\`", "\\", "\\\\", "|", "\\|", "*", "\\*", "_", "\\_",
+		"~", "\\~", "[", "\\[", "]", "\\]").Replace(s)
+}
+
+// plainName is a file or project name with each run of control characters or direction marks (a line break, a
+// tab, a right-to-left override that would show a name reversed) shown as one U+FFFD, for every output: the name
+// keeps its place for them, so it cannot read as another file's.
+func plainName(s string) string {
+	var b strings.Builder
+	marked := false
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			if !marked {
+				b.WriteRune('\uFFFD')
+			}
+			marked = true
+			continue
+		}
+		marked = false
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func code(s string) string { return "`" + strings.ReplaceAll(s, "`", "'") + "`" }

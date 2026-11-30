@@ -7,7 +7,7 @@ Run by hand when the design changes, then commit the files it writes; the site b
 Needs Pillow. The link-preview images need Google Chrome or Chromium (CHROME, default: the macOS app path) for the
 text, set in Pretendard when it is installed (else the system sans-serif), so another machine may make slightly
 different pixels. The icons are drawn with Pillow alone: the same pixels everywhere, though the file bytes may differ
-with the Pillow version. The export lists each image by its SHA-256 (BINARY_OK in scripts/export_public.py), so after
+with the Pillow version. The export lists each image by its SHA-256 (BINARY_OK in the export script, kept outside this repository), so after
 running this, update those hashes. A changed image needs a new file name to reach link previews soon: Facebook,
 KakaoTalk and others keep a fetched og:image for a long time.
 

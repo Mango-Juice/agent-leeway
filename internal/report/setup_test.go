@@ -52,9 +52,10 @@ func threeFixes(t *testing.T) (*leak.Report, []py.Value) {
 	return leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 9, Count: 3}), recs
 }
 
-// §4: a setup fix comes after every firm or measured fix and before every likely or check one; at most one is in the
+// The setup rank (withSetup): a setup fix comes after every firm or measured fix and before every likely or check one; at most one is in the
 // top three; it is never Fix 1 while a behaviour fix exists; a displaced fix leads Other things worth fixing.
 func TestSetupRanking(t *testing.T) {
+	t.Parallel()
 	R, recs := threeFixes(t)
 	base := NewStory(setupModel(t, "en", R, recs))
 	if len(base.Top) != 3 || base.Top[2].Level != "likely" {
@@ -65,7 +66,8 @@ func TestSetupRanking(t *testing.T) {
 		t.Fatalf("top: %v", got)
 	}
 	o := s.Others()
-	// rank order: the second setup fix (measured) first, then the likely fix it pushed out (docs/33 §3 "both")
+	// rank order: the second setup fix (measured) first, then the likely fix it pushed out (the setup rule for a fix
+	// that is both)
 	if len(o) < 2 || o[0].Kind != "SETUP_INSTR" || o[1].Kind != base.Top[2].Kind {
 		t.Fatalf("others: %v", sides(o))
 	}
@@ -108,6 +110,7 @@ var codexTerms = regexp.MustCompile(`Codex|AGENTS\.md|learn\.chatgpt\.com|config
 
 // A Codex-only user never sees a Claude Code term or source, and the reverse (setup block, fixes, Markdown, terminal).
 func TestSetupPerTool(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ko"} {
 		cx := NewModel(Input{Leak: &leak.Report{TotalUSD: 50, WindowStart: seen.AddDate(0, 0, -30), WindowEnd: seen}, Advice: advice.Builtin(), Lang: lang})
 		cx.Setup = []SetupItem{cxAgents(32772, AgentsMDDefault)}
@@ -155,6 +158,7 @@ func mdOnly(m *Model) string {
 
 // Within every line: the block shows quiet ✓ rows, no fix, and the first screen is unchanged.
 func TestSetupWithinState(t *testing.T) {
+	t.Parallel()
 	R, recs := threeFixes(t)
 	base := NewStory(setupModel(t, "en", R, recs))
 	m := setupModel(t, "en", R, recs, ccSkills(41, 0), ccInstr(97), cxAgents(12000, AgentsMDDefault))
@@ -181,6 +185,7 @@ func TestSetupWithinState(t *testing.T) {
 
 // The first-screen budget (75 English words, 155 Hangul syllables) holds when a setup fix is Fix first.
 func TestSetupFirstScreenBudget(t *testing.T) {
+	t.Parallel()
 	tag := regexp.MustCompile(`<[^>]+>`)
 	enw := regexp.MustCompile(`[A-Za-z][A-Za-z'’.-]*`)
 	ko := regexp.MustCompile(`[가-힣]`)
@@ -224,6 +229,7 @@ func obsAt(tool, project, cwd string, at time.Time, s logs.Setup) SetupObs {
 // Rows: the newest session per project, the worst project shown; "name-only" skills are not counted; the AGENTS.md
 // line is the configured limit; Codex "at the limit" means the logged text reached it.
 func TestBuildSetup(t *testing.T) {
+	t.Parallel()
 	d1, d2 := seen.AddDate(0, 0, -3), seen
 	obs := []SetupObs{
 		obsAt("claude", "a", "/w/a", d1, logs.Setup{Skills: 70, Bare: []string{"x", "y", "z"}}),                                                                 // privacy-ok: made-up path
@@ -264,6 +270,7 @@ func TestBuildSetup(t *testing.T) {
 // A1: the axes alternate, so a likely fix can come before a measured one: the setup fix goes after the last firm or
 // measured fix and never pushes one out of the top three.
 func TestSetupAfterLastMeasured(t *testing.T) {
+	t.Parallel()
 	m := &Finding{Side: "leak", Level: "measured", ID: "m1"}
 	l := &Finding{Side: "drift", Level: "likely", ID: "l1"}
 	m2 := &Finding{Side: "leak", Level: "measured", ID: "m2"}
@@ -283,6 +290,7 @@ func TestSetupAfterLastMeasured(t *testing.T) {
 // A15: Other things worth fixing keeps its order with or without a setup fix (the setup card goes before the first
 // likely or check card).
 func TestSetupOthersOrder(t *testing.T) {
+	t.Parallel()
 	R, recs := threeFixes(t)
 	recs = append(recs, withVerdict(rec(t, "e", "claude", "p", ev{Loc: "U1", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "wrong"}), "minor_drift"),
 		withVerdict(rec(t, "f", "claude", "p", ev{Loc: "U1", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "wrong again"}), "minor_drift"))
@@ -317,6 +325,7 @@ func TestSetupOthersOrder(t *testing.T) {
 
 // A16: the first screen is the same when the setup fix is Fix 3, in both languages; both tools over.
 func TestSetupFix3FirstScreen(t *testing.T) {
+	t.Parallel()
 	R, recs := threeFixes(t)
 	first := func(h string) string {
 		i := strings.Index(h, `<section class="sec verdict"`)
@@ -337,6 +346,7 @@ func TestSetupFix3FirstScreen(t *testing.T) {
 // A2, A14: AGENTS.md at the limit only when the text reached it (cut mid-line, or separators past it); far past the
 // limit means another limit was in force: no row.
 func TestAgentsLimitRules(t *testing.T) {
+	t.Parallel()
 	row := func(bytes int, endsNL bool, limit int) (SetupItem, bool) {
 		obs := []SetupObs{obsAt("codex", "c", "/w/c", seen, logs.Setup{AgentsBytes: bytes, AgentsEndsNL: endsNL})} // privacy-ok: made-up path
 		for _, x := range BuildSetup(obs, SetupOpts{AgentsLimit: limit}) {
@@ -370,9 +380,10 @@ func TestAgentsLimitRules(t *testing.T) {
 	}
 }
 
-// A8, A10: your user-level CLAUDE.md counts once, not once per project; a project whose session loaded no CLAUDE.md
+// Your user-level CLAUDE.md counts once, not once per project; a project whose session loaded no CLAUDE.md
 // of its own adds nothing.
 func TestClaudeMDUserFileOnce(t *testing.T) {
+	t.Parallel()
 	u := logs.InstrFile{Path: "/h/.claude/CLAUDE.md", Type: "User", Lines: 260} // privacy-ok: made-up path
 	obs := []SetupObs{
 		obsAt("claude", "a", "/w/a", seen, logs.Setup{Instr: []logs.InstrFile{u, {Path: "/w/a/CLAUDE.md", Type: "Project", Lines: 50}}}),  // privacy-ok: made-up path
@@ -399,6 +410,7 @@ func TestClaudeMDUserFileOnce(t *testing.T) {
 
 // Singular forms for a count of 1 (English).
 func TestSetupSingular(t *testing.T) {
+	t.Parallel()
 	s := NewStory(setupModel(t, "en", nil, nil))
 	for _, c := range [][2]string{
 		{s.T("su.claude.skills.ok", "n", 1), "1 skill, its description kept"},
@@ -414,6 +426,7 @@ func TestSetupSingular(t *testing.T) {
 
 // The cost card's reason when only a record of an older cause set exists: one line, in both languages.
 func TestCostReasonCauseSet(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ko"} {
 		m := setupModel(t, lang, leakReport(100, leak.Habit{Habit: "screenshots", Causes: []string{"image"}, USD: 3, Count: 4}), judged(t, 10, 0))
 		m.Compare = &Compare{Hours: 720, CostWhy: "cmp_why_cost_causes", CostArgs: map[string]any{}, DriftArgs: map[string]any{}}
@@ -430,6 +443,7 @@ func TestCostReasonCauseSet(t *testing.T) {
 
 // B3: screenshots as Fix first keep the first screen within its budget (75 English words, 155 Hangul syllables).
 func TestScreenshotsFirstScreenBudget(t *testing.T) {
+	t.Parallel()
 	tag := regexp.MustCompile(`<[^>]+>`)
 	enw := regexp.MustCompile(`[A-Za-z][A-Za-z'’.-]*`)
 	ko := regexp.MustCompile(`[가-힣]`)
@@ -460,6 +474,7 @@ func TestScreenshotsFirstScreenBudget(t *testing.T) {
 
 // A4, A12, B5, B10: wording that must match the vendor pages, and Codex sources quoted as written.
 func TestReviewWording(t *testing.T) {
+	t.Parallel()
 	en, ko := NewStory(setupModel(t, "en", nil, nil)), NewStory(setupModel(t, "ko", nil, nil))
 	for _, c := range [][2]string{
 		{en.T("su.codex.instr.line", "lim", 32), "nothing past 32 KiB in total is read"},
@@ -489,6 +504,7 @@ func TestReviewWording(t *testing.T) {
 
 // Item 3 (second pass): one screenshot reads in the singular.
 func TestScreenshotSingular(t *testing.T) {
+	t.Parallel()
 	R := &leak.Report{TotalUSD: 100, LeakUSD: 3, WindowStart: seen.AddDate(0, 0, -30), WindowEnd: seen,
 		Habits:   []leak.Habit{{Habit: "screenshots", Causes: []string{"image"}, USD: 3, Count: 1}},
 		Sessions: []leak.SessionLeak{{Key: "claude:a", Tool: "claude", ByCause: map[string]float64{"image": 3}}}}
@@ -523,6 +539,7 @@ func idleObs(n int, names ...string) []SetupObs {
 // used means called or typed; a plugin none of whose skills was used comes first; the share is of the list's
 // characters.
 func TestBuildSetupIdle(t *testing.T) {
+	t.Parallel()
 	names := []string{"svg-icons", "gif-maker", "atlas:maps", "atlas:tiles", "ledger:export", "ledger:audit"}
 	opts := SetupOpts{Uses: map[string]int{"svg-icons": 2, "ledger:export": 1, "model": 3}, Days: 30}
 	if got := BuildSetup(idleObs(IdleMinSessions-1, names...), opts); len(got) != 1 || got[0].Idle != nil {
@@ -564,6 +581,7 @@ func idleItem(over bool) SetupItem {
 // The unused-skills row: shown under the skill list whether or not the list is over its budget; the first screen and
 // the terminal are unchanged within the budget; over it, the fix's details and its terminal line say it too.
 func TestSetupIdleRow(t *testing.T) {
+	t.Parallel()
 	R, recs := threeFixes(t)
 	for _, lang := range []string{"en", "ko"} {
 		base := NewStory(setupModel(t, lang, R, recs, ccSkills(41, 0)))
@@ -627,6 +645,7 @@ func TestSetupIdleRow(t *testing.T) {
 // The files of one session count once; the period said is no longer than the oldest list; a use logged without the
 // plugin prefix counts for every listed skill it could be ("tiles": atlas:tiles and ledger:tiles).
 func TestBuildSetupIdleSessionsAndPrefix(t *testing.T) {
+	t.Parallel()
 	names := []string{"atlas:maps", "atlas:tiles", "ledger:tiles", "gif-maker"}
 	obs := idleObs(IdleMinSessions, names...)
 	for i := range obs {
@@ -657,6 +676,7 @@ func TestBuildSetupIdleSessionsAndPrefix(t *testing.T) {
 // never among the first three fixes, never in the rating; none when the skill list is already a fix (the fix
 // carries the count) or under half.
 func TestIdleCard(t *testing.T) {
+	t.Parallel()
 	R, recs := threeFixes(t)
 	half := func(tool string, unused, listed int, over bool) SetupItem {
 		it := idleItem(over)
@@ -710,6 +730,7 @@ func TestIdleCard(t *testing.T) {
 // Uses match the list by folder at report time (a sub-agent thread's command, "~/" or $CODEX_HOME, another plugin
 // version, a Windows path in another case, a folder named unlike the skill), and a name without the plugin prefix.
 func TestIdleMatchesFolders(t *testing.T) {
+	t.Parallel()
 	list := []logs.SkillLine{
 		{Name: "cloud-kit", Dir: "/home/u/.agents/skills/cloud-kit"},                                           // privacy-ok: made-up path
 		{Name: "desk-pilot", Dir: "/home/u/.agents/skills/pilot"},                                              // privacy-ok: made-up path
@@ -749,9 +770,10 @@ func TestIdleMatchesFolders(t *testing.T) {
 	}
 }
 
-// Review round 4: an over-budget skill list with half or more unused says so in the terminal wherever its fix
+// An over-budget skill list with half or more unused says so in the terminal wherever its fix
 // lands: on its own line (Fix 1), in its one-liner (Fix 2 or 3), or as an "also" line when it is not among them.
 func TestIdleTerminalWhereverTheFix(t *testing.T) {
+	t.Parallel()
 	it := idleItem(true)
 	it.Idle.Listed, it.Idle.Unused = 72, 40
 	for name, R := range map[string]*leak.Report{
@@ -790,6 +812,7 @@ func mentionKeys(path string) []string {
 
 // A use without the plugin prefix counts for every listed skill it could be (a:review and b:review both).
 func TestIdleShortNameAll(t *testing.T) {
+	t.Parallel()
 	list := []logs.SkillLine{{Name: "a:review"}, {Name: "b:review"}, {Name: "notes"}}
 	var obs []SetupObs
 	for i := 0; i < IdleMinSessions; i++ {

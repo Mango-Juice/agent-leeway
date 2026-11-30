@@ -1,6 +1,7 @@
 package drift
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -79,7 +80,7 @@ func Select(t *pipeline.Tables, since, until time.Time, tools []string, project 
 		if !includeAuto && auto[k] {
 			continue
 		}
-		if len(tools) > 0 && !contains(tools, tool) {
+		if len(tools) > 0 && !slices.Contains(tools, tool) {
 			continue
 		}
 		if project != "" && !strings.Contains(py.ToUpper(proj), py.ToUpper(project)) {
@@ -92,15 +93,6 @@ func Select(t *pipeline.Tables, since, until time.Time, tools []string, project 
 		out = out[:limit]
 	}
 	return out
-}
-
-func contains(xs []string, x string) bool {
-	for _, y := range xs {
-		if y == x {
-			return true
-		}
-	}
-	return false
 }
 
 // JudgeTier picks the judging tier for a tool: --model override, then settings.json, then the default.

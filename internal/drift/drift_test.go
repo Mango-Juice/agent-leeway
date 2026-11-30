@@ -2,7 +2,7 @@ package drift
 
 import (
 	"github.com/Mango-Juice/agent-leeway/internal/config"
-	"github.com/Mango-Juice/agent-leeway/internal/messages"
+	"github.com/Mango-Juice/agent-leeway/internal/testfake"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,9 +28,9 @@ func expected(t *testing.T, name string) string {
 	}
 	text := string(b)
 	if strings.HasSuffix(name, ".html") {
-		return messages.FromReferenceHTML(text, config.Prices().Read, htmlEscape)
+		return testfake.FromReferenceHTML(text, config.Prices().Read, htmlEscape)
 	}
-	return messages.FromReference(text, config.Prices().Read)
+	return testfake.FromReference(text, config.Prices().Read)
 }
 
 func fixtureTables(t *testing.T) *pipeline.Tables {
@@ -71,7 +71,7 @@ func selectedJSON(sel []Selected) py.Value {
 
 // Gate 3: the rendered judging input of every selected session is byte-identical to the reference.
 func TestTranscriptsMatchReference(t *testing.T) {
-	legacy(t) // the Python reference's prices (docs/17 section 4)
+	legacy(t) // the Python reference's prices
 	tb := fixtureTables(t)
 	until := fxNow.Add(time.Minute)
 	for _, inc := range []bool{false, true} {

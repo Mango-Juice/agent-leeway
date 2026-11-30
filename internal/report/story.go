@@ -2,7 +2,6 @@ package report
 
 import (
 	"fmt"
-	"github.com/Mango-Juice/agent-leeway/internal/advice"
 	"math"
 	"net/url"
 	"regexp"
@@ -11,19 +10,20 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/text/unicode/norm"
-
+	"github.com/Mango-Juice/agent-leeway/internal/advice"
+	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/leak"
 	"github.com/Mango-Juice/agent-leeway/internal/messages"
 	"github.com/Mango-Juice/agent-leeway/internal/meta"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
+	"golang.org/x/text/unicode/norm"
 )
 
-// The report as a sequence of sections (docs/24 §17): the overall rating, three fixes, what is going well, the
+// The report as a sequence of sections: the overall rating, three fixes, what is going well, the
 // whole picture and a folded look-up section. Story holds what all three surfaces (HTML, Markdown, terminal)
-// show, in that order. Python reference: docs/mockups/round6/build_round6.py (with round 5 and round 3).
+// show, in that order. It follows the final design's mock-ups (not in this repository).
 
-// Status cut-offs (docs/24 §15.3): serious-miss sessions at most 10% good, at most 25% fair; money lost to
+// Status cut-offs: serious-miss sessions at most 10% good, at most 25% fair; money lost to
 // habits at most 5% good, at most 15% fair (all inclusive: exactly 5% is good). Fewer than MinJudged judged sessions
 // gives no drift rating.
 var (
@@ -55,7 +55,7 @@ func costFew(m *Model) bool {
 	return m.TotalUSD < CmpMinSpend || (m.NSessions >= 0 && m.NSessions < CmpMinSessions)
 }
 
-// Thing is the specific thing a fix names (§17.6, §18.2).
+// Thing is the specific thing a fix names.
 type Thing struct {
 	Mode       string // theme (grouped by meaning) | repeat (same words in 2+ sessions) | example
 	E          *Event
@@ -124,6 +124,7 @@ type GoodStat struct {
 
 // Story is the report content in section order.
 type Story struct {
+	mdNames             bool // while the Markdown is made: names in setup text are escaped for it (shownName)
 	M                   *Model
 	Lang                string
 	S                   map[string]string
@@ -133,8 +134,10 @@ type Story struct {
 	St                  Status
 	Top                 []*Finding // the fixes, at most 3
 	Good                []GoodStat
-	Setup               []*Finding // setup items over their vendor line (docs/33)
+	Setup               []*Finding // setup items over their vendor line
 	Idle                []*Finding // unused-skill cards: Other things worth fixing only
+	// Compare is the comparison as shown: the model's, without its cost part when the period is too small to rate
+	Compare *Compare
 }
 
 // T is a story message with {name} placeholders filled.
@@ -192,7 +195,7 @@ func NewStory(m *Model) *Story {
 		if len(evs) == 0 {
 			continue
 		}
-		f := newDrift(k, evs, nil, m.J)
+		f := newDrift(k, evs, m.J)
 		f.ID = "f-drift-" + strings.ToLower(strings.ReplaceAll(k, "_", "-"))
 		switch {
 		case (f.Sessions >= 2 && (f.Maj > 0 || f.NEvents >= 3)) || k == "RESERVED" || k == "FALSE_DONE":
@@ -215,12 +218,13 @@ func NewStory(m *Model) *Story {
 		s.Leak = append(s.Leak, &g)
 	}
 	s.St = s.status()
+	s.Compare = m.Compare
 	if c := m.Compare; s.St.CostFew && c != nil && (c.Cost != nil || c.CostWhy == "cmp_first") {
 		// no cost rating, so no cost comparison either (the saved records and the baseline rule are unchanged); and
 		// no "the next report compares with this one", since a period this small is never a baseline
 		cc := *c
 		cc.Cost, cc.CostWhy, cc.CostArgs = nil, "cmp_why_cost_unrated", nil
-		m.Compare = &cc
+		s.Compare = &cc
 	}
 	s.Setup = s.setupFindings()
 	s.Idle = s.idleFindings()
@@ -372,7 +376,7 @@ func (s *Story) join(xs []string, en, ko string) string {
 	return strings.Join(xs, en)
 }
 
-// Plain is the plain copy of a finding (§16, §17.6): the action follows from the specific thing.
+// Plain is the plain copy of a finding: the action follows from the specific thing.
 func (s *Story) Plain(f *Finding) Plain {
 	if f.Side == "setup" {
 		return s.setupPlain(f)
@@ -417,7 +421,7 @@ func (s *Story) Plain(f *Finding) Plain {
 	x := Plain{Action: s.T("pl."+k+".action", kv...), Short: s.T("pl."+k+".short", kv...), Hook: s.T("pl."+k+".hook", kv...),
 		Why: s.T("pl."+k+".why", kv...), File: fn}
 	if v, ok := srcs[src]; ok {
-		x.SrcName, x.SrcURL = v[0], v[1]
+		x.SrcName, x.SrcURL = s.docsName(v[0]), v[1]
 	} else {
 		x.SrcName, x.SrcURL = s.T("src_ours"), docsURL()
 	}
@@ -452,7 +456,7 @@ func (s *Story) Plain(f *Finding) Plain {
 		for _, t := range f.Tools {
 			switch t {
 			case "claude":
-				x.Both = append(x.Both, [2]string{srcs[src][0], srcs[src][1]})
+				x.Both = append(x.Both, [2]string{s.docsName(srcs[src][0]), srcs[src][1]})
 			case "codex", "agy":
 				if n, u := s.toolSource(f, k, t, toolSrcs[t]); n != "" { // a tool without catalogue text names no source
 					x.Both = append(x.Both, [2]string{n, u})
@@ -476,7 +480,7 @@ func (s *Story) Plain(f *Finding) Plain {
 // codexSrc names, per plain key, the Codex source the Codex why line rests on (a part of its title in the advice
 // catalogue); "ours" is our own measurement or rule of thumb.
 var codexSrc = map[string]string{
-	"ASKED_ONLY": "Prompting", "BROKE_CHAT": "AGENTS.md", "BROKE_CHAT_TH": "AGENTS.md", "BROKE_SAID": "AGENTS.md",
+	"ASKED_ONLY": "Prompting", "BROKE_CHAT": "AGENTS.md", "BROKE_CHAT_TH": "AGENTS.md",
 	"BROKE_FILE": "AGENTS.md", "PROMPT": "AGENTS.md", "BROKE_CHAT_EX": "ours", "FALSE_DONE": "Prompting",
 	"MISTAKE": "Prompting", "RESERVED": "Rules", "automation": "Prompt caching", "long_break": "Prompt caching",
 	"mid_switch": "ours", "big_output": "Context Rot", "let_repeat": "ours", "no_map": "Pricing", "screenshots": "Conversation state",
@@ -485,7 +489,7 @@ var codexSrc = map[string]string{
 // agySrc names, per plain key, the Antigravity CLI source behind its why line (as codexSrc). mid_switch has none:
 // the Antigravity docs say nothing about a model switch and the cache, and the catalogue has no agy text for it.
 var agySrc = map[string]string{
-	"ASKED_ONLY": "execution mode", "BROKE_CHAT": "Prompting", "BROKE_CHAT_TH": "Prompting", "BROKE_SAID": "Prompting",
+	"ASKED_ONLY": "execution mode", "BROKE_CHAT": "Prompting", "BROKE_CHAT_TH": "Prompting",
 	"BROKE_FILE": "Rules", "PROMPT": "Prompting", "BROKE_CHAT_EX": "ours", "FALSE_DONE": "Prompting",
 	"MISTAKE": "Prompting", "RESERVED": "Agent permissions", "automation": "Headless", "long_break": "Context windows",
 	"big_output": "Context windows", "let_repeat": "ours", "no_map": "Context windows", "screenshots": "Compact command",
@@ -535,9 +539,18 @@ func (s *Story) shortSource(title string) string {
 		return title
 	}
 	if strings.HasSuffix(head, "docs") {
-		return head
+		return s.docsName(head)
 	}
 	return tail
+}
+
+// docsName is a vendor's docs named in the reader's language ("Claude Code docs", "Claude Code 문서": su.docs, as
+// the setup fixes name theirs); any other source name is kept.
+func (s *Story) docsName(name string) string {
+	if vendor, ok := strings.CutSuffix(name, " docs"); ok {
+		return s.T("su.docs", "tool", vendor)
+	}
+	return name
 }
 
 // leakTop is the habit's dollars in its single most expensive session.
@@ -620,7 +633,7 @@ func best(evs []*Event, f *Finding) *Event {
 
 var quoteKinds = map[string]bool{"BROKE_FILE": true, "BROKE_CHAT": true, "PROMPT": true}
 
-// Thing names the specific thing of a drift finding (§17.6). A theme from the grouping step that spans two or
+// Thing names the specific thing of a drift finding. A theme from the grouping step that spans two or
 // more of the finding's sessions comes first; then the same normalised words in two or more sessions; otherwise
 // one example, chosen by score.
 func (s *Story) Thing(f *Finding) *Thing {
@@ -770,7 +783,10 @@ func (s *Story) MoreLine(th *Thing) string {
 
 // Draft is a ready line from the theme's rule, the judge's suggested sentence or the user's repeated words. A rule
 // that is already in an instruction file never gets one.
-type Draft struct{ Line, Label string }
+type Draft struct {
+	Line, Label string
+	Code        bool // lines of a file, shown in a fixed-width font (the rule file's top lines)
+}
 
 // Draft is the copyable line of a fix, or nil.
 func (s *Story) Draft(f *Finding, th *Thing) *Draft {
@@ -812,7 +828,7 @@ func (s *Story) BigNum(f *Finding) string {
 	return fmt.Sprintf("%d / %d", f.Sessions, s.M.J) // theme mode too: the finding's size comes first
 }
 
-// goingWell is only measured, true statements (§17.4); empty means the section is left out.
+// goingWell is only measured, true statements; empty means the section is left out.
 func (s *Story) goingWell() []GoodStat {
 	m := s.M
 	var out []GoodStat
@@ -846,7 +862,7 @@ func (s *Story) goingWell() []GoodStat {
 	return out
 }
 
-// ---------------------------------------------------------------- evidence selection (§16.6)
+// ---------------------------------------------------------------- evidence selection
 
 var wordyBad = regexp.MustCompile(`https?://|\.(md|pdf|py|go|js|ts|json)\b|#page=`)
 
@@ -974,7 +990,7 @@ func (s *Story) DriftRun() bool { return s.M.J > 0 }
 func (s *Story) unjudged() (int, string) {
 	n := 0
 	var parts []string
-	for _, t := range []string{"claude", "codex", "agy"} {
+	for _, t := range config.ToolNames() {
 		if k := s.M.Unjudged[t]; k > 0 {
 			n += k
 			parts = append(parts, s.T("nj_one", "n", k, "tool", s.X.Tool(t)))
@@ -1005,7 +1021,7 @@ func (s *Story) AskLine() string {
 		return ""
 	}
 	q := s.T("ask_none")
-	if s.M.Tool == "agy" && s.M.AgyOff {
+	if s.agyChoose() {
 		q = s.T("ask_agy_off")
 	} else if s.M.J > 0 {
 		q = s.T("ask_some")
@@ -1032,16 +1048,24 @@ func (s *Story) PartialLine() string {
 // noneCmd is the line that says how to run the in-depth check, the command wrapped by wrap (escaped first by esc).
 func (s *Story) noneCmd(esc, wrap func(string) string) string {
 	c, key := s.DriftCmd(), "drift_none_cmd"
-	if s.M.Tool == "agy" && s.M.AgyOff { // no judge chosen for Antigravity CLI sessions: the command chooses one
+	if s.agyChoose() { // no judge chosen for Antigravity CLI sessions: the command chooses one
 		key = "drift_none_cmd_agy"
 	}
 	return strings.Replace(esc(s.T(key, "cmd", c)), esc(c), wrap(c), 1)
 }
 
+// agyChoose says the report is about Antigravity CLI sessions and no judge is chosen for them (judging them is
+// off by default): the report's command chooses one, and its last line asks which way to check them.
+func (s *Story) agyChoose() bool { return s.M.Tool == "agy" && s.M.AgyOff }
+
+// agySuggested is the judge the report's command chooses for Antigravity CLI sessions; the message
+// drift_none_cmd_agy names the others ("or agy=codex, agy=agy").
+const agySuggested = "agy=claude"
+
 // DriftCmd is the command that runs the drift check for this report's period.
 func (s *Story) DriftCmd() string {
-	if s.M.Tool == "agy" && s.M.AgyOff {
-		return fmt.Sprintf("agent-leeway drift --tool agy --since %dd --model agy=claude", s.days())
+	if s.agyChoose() {
+		return fmt.Sprintf("agent-leeway drift --tool agy --since %dd --model %s", s.days(), agySuggested)
 	}
 	if s.M.Tool != "" {
 		return fmt.Sprintf("agent-leeway drift --tool %s --since %dd", s.M.Tool, s.days())

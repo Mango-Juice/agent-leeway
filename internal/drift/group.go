@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
-// The grouping step (docs/24 §17.11, owner-approved): after judging, one call per provider groups that
+// The grouping step: after judging, one call per provider groups that
 // provider's judged problems by meaning ("you asked for this in 4 sessions"). Events from Claude Code sessions go
 // only to the claude CLI and events from Codex sessions only to the codex CLI, with the same lock-down command
 // line, preflight, timeout and budget as the judge. The model only names groups and lists member ids: the code
@@ -26,8 +27,9 @@ import (
 // report shows the stored user quotes, never text from this call. `report` reads stored groupings and never calls.
 
 // GroupVersion identifies the grouping prompt (GroupSystem). Pinned by TestGroupPromptIsPinned.
-// g2 (docs/27 §9): a theme must be a request the person stated in their own words, and each member carries the
-// words that state it, checked in code; g1 themes stored before are no longer used.
+// g2, the second grouping prompt: a theme must be a request the person stated in their own words, and each member
+// carries the words that state it, checked in code; themes stored by the first prompt (g1) are no longer used
+// (docs/validation.md, "Grouping").
 const GroupVersion = "g2"
 
 // GroupSystem is the grouping instruction.
@@ -228,7 +230,7 @@ func CheckThemes(text string, evs []GroupEvent) (themes []Theme, dropped []Dropp
 				dup = true
 				continue
 			}
-			if !contains(keep, id) {
+			if !slices.Contains(keep, id) {
 				keep = append(keep, id)
 			}
 		}
@@ -236,7 +238,7 @@ func CheckThemes(text string, evs []GroupEvent) (themes []Theme, dropped []Dropp
 			drop("unknown event id " + py.Head(bad, 20))
 			continue
 		}
-		// g2: keep only members whose stated words are found in that member's own person-side text
+		// keep only members whose stated words are found in that member's own person-side text
 		stated := t.Get("stated")
 		var verified []string
 		unstated := 0
@@ -283,21 +285,9 @@ func CheckThemes(text string, evs []GroupEvent) (themes []Theme, dropped []Dropp
 func GroupsPath(cache string) string { return filepath.Join(cache, "drift", "groups.jsonl") }
 
 // LoadGroups reads the stored grouping records.
-func LoadGroups(cache string) []py.Value {
-	b, err := os.ReadFile(GroupsPath(cache))
-	if err != nil {
-		return nil
-	}
-	var out []py.Value
-	for _, line := range strings.Split(py.DecodeBytes(b), "\n") {
-		if v, err := py.Loads(line); err == nil && v.K == py.Obj {
-			out = append(out, v)
-		}
-	}
-	return out
-}
+func LoadGroups(cache string) []py.Value { return loadJSONL(GroupsPath(cache)) }
 
-// ThemeValue is a theme as stored (docs/24 §12.R7 item 1): the tool, the label, the member events as
+// ThemeValue is a theme as stored: the tool, the label, the member events as
 // "<session key>#<index in out.events>", the sessions they span, and the optional draft rule.
 func ThemeValue(tool string, t Theme, byID map[string]GroupEvent) py.Value {
 	o := &py.Object{}
@@ -354,6 +344,8 @@ type GroupOutcome struct {
 	Lines []string // one line per provider, for the run log
 	Spent float64
 	Stop  string // a limit or configuration problem: the run should say so
+	// Unsaved: a grouping result could not be written (said in Lines): the run ends with exit code 1
+	Unsaved bool
 }
 
 // GroupAll runs the grouping step for each provider with judged problems in records. spent is what the run has
@@ -368,7 +360,7 @@ func GroupAll(ctx context.Context, cache string, records []py.Value, tiers map[s
 	}
 	var out GroupOutcome
 	stored := LoadGroups(cache)
-	for _, tool := range []string{"claude", "codex"} {
+	for _, tool := range config.GroupedTools() {
 		tier, ok := tiers[tool]
 		if !ok {
 			continue
@@ -401,22 +393,20 @@ func GroupAll(ctx context.Context, cache string, records []py.Value, tiers map[s
 			continue
 		}
 		text, u, sec, err := Call(ctx, tier, GroupSystem, prompt, o.Timeout)
-		var lim *ErrLimit
-		var cfg *ErrConfig
-		switch {
-		case errors.Is(err, context.Canceled):
+		switch st := stopOf(err); st.kind {
+		case stopCancel:
 			out.Stop = "cancelled"
 			return out
-		case errors.As(err, &lim):
-			out.Stop = "usage limit: " + py.Head(lim.Msg, 120)
+		case stopLimit:
+			out.Stop = "usage limit: " + py.Head(st.limit.Msg, 120)
 			out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_limit"], "tool", name))
 			return out
-		case func() bool { _, ok := IsErrModel(err); return ok }():
+		case stopModel:
 			// the grouping model was refused: skip grouping for this tool (no switch); judged results stay
 			out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_refused"], "tool", name, "model", ModelName(tier)))
 			continue
-		case errors.As(err, &cfg):
-			out.Stop = py.Head(cfg.Msg, 300)
+		case stopConfig:
+			out.Stop = py.Head(st.cfg.Msg, 300)
 			out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_not_run"], "tool", name, "msg", out.Stop))
 			return out
 		}
@@ -486,8 +476,11 @@ func GroupAll(ctx context.Context, cache string, records []py.Value, tiers map[s
 			rec.Set("judge_cli", py.Value{})
 		}
 		rec.Set("ts", py.Value{K: py.Float, F: o.Now()})
-		appendGroup(cache, py.Value{K: py.Obj, O: rec})
+		saveErr := appendGroup(cache, py.Value{K: py.Obj, O: rec})
 		switch {
+		case saveErr != nil: // paid for but not on disk: the run does not end as a success
+			out.Unsaved = true
+			out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_unsaved"], "tool", name, "msg", saveErr.Error()))
 		case errText != "":
 			out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_failed"], "tool", name, "msg", py.Head(errText, 80)))
 		default:
@@ -501,16 +494,11 @@ func GroupAll(ctx context.Context, cache string, records []py.Value, tiers map[s
 	return out
 }
 
-func appendGroup(cache string, rec py.Value) {
+func appendGroup(cache string, rec py.Value) error {
 	recMu.Lock()
 	defer recMu.Unlock()
-	_ = os.MkdirAll(filepath.Dir(GroupsPath(cache)), 0o700)
-	f, err := os.OpenFile(GroupsPath(cache), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	_, _ = f.WriteString(py.DumpsOpt(rec, py.DumpOpts{}) + "\n")
+	_ = os.MkdirAll(filepath.Dir(GroupsPath(cache)), 0o700) // a failure shows in the write
+	return appendJSONL(GroupsPath(cache), rec)
 }
 
 // StatedIn says whether words the model returned as stating the request occur in the event's person-side text

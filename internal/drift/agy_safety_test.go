@@ -19,9 +19,9 @@ import (
 func TestAgyToolDoneThenDeadline(t *testing.T) {
 	fakeAgy(t)
 	t.Setenv("LEEWAY_FAKE_AGY", "tool-done-sleep")
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	_, _, _, err := Call(ctx, "agy:gemini-4-neon-medium", Task, "x", time.Minute)
+	mark := filepath.Join(t.TempDir(), "mark")
+	t.Setenv("LEEWAY_FAKE_AGY_MARK", mark)
+	_, _, _, err := Call(limitAfterFile(t, mark), "agy:gemini-4-neon-medium", Task, "x", time.Minute)
 	var ec *ErrConfig
 	if !errors.As(err, &ec) {
 		t.Fatalf("tool ran, then the deadline: %v (want ErrConfig)", err)
@@ -90,12 +90,14 @@ func TestAgyJudgeFolderWrites(t *testing.T) {
 	if !strings.Contains(string(b), filepath.Base(exe)) || strings.Contains(string(b), "stale") {
 		t.Errorf("hooks.json not rewritten for this binary: %s", b)
 	}
-	st1, _ := os.Stat(p)
-	time.Sleep(20 * time.Millisecond)
+	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) // a rewrite would give it the current time
+	if err := os.Chtimes(p, old, old); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := prepareAgyDir(); err != nil {
 		t.Fatal(err)
 	}
-	if st2, _ := os.Stat(p); !st2.ModTime().Equal(st1.ModTime()) {
+	if st2, _ := os.Stat(p); !st2.ModTime().Equal(old) {
 		t.Error("an unchanged hooks.json was written again")
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, ".agents", ".*.tmp-*")); len(left) != 0 {

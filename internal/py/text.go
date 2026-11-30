@@ -1,5 +1,6 @@
 // Package py reproduces the few Python string, number and JSON behaviors the report depends on, so the Go
-// implementation gives the same numbers and text as the Python reference (research/oracle).
+// implementation gives the same numbers and text as the Python reference implementation (not in this
+// repository).
 //
 // Strings are Go strings holding UTF-8. JSON "\ud800"-style escapes that are not part of a surrogate pair
 // cannot be UTF-8; they are kept as 3-byte WTF-8 sequences (ED A0..BF xx) so that lengths, hashes and

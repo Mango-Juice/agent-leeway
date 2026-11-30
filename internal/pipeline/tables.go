@@ -1,6 +1,7 @@
 // Package pipeline turns parsed log files into the tables the leak and drift checks use: sessions, priced
 // responses, per-response waste, who started each response (owner or automation) and the cache-rewrite table.
-// It follows research/oracle/agent_leeway/pipeline/{sessions,waste,origin,cache_causes}.py, keeping pandas'
+// It follows the Python reference implementation's sessions, waste, origin and cache-cause steps (not in this
+// repository), keeping pandas'
 // missing-value rules (NaN/NaT are skipped by sums and never equal anything).
 package pipeline
 
@@ -61,7 +62,7 @@ type CommitRow struct {
 	SessionID logs.NS
 }
 
-// SetupRow is what one log file says about the setup sent with every request (docs/33).
+// SetupRow is what one log file says about the setup sent with every request.
 type SetupRow struct {
 	Tool, ThreadID string
 	Key            logs.NS // the session

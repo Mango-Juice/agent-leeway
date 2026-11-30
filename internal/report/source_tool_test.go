@@ -16,6 +16,7 @@ import (
 // report names neither; leak findings of two or three tools get a neutral label. Checked on every finding and on the rendered HTML, Markdown and terminal text, in
 // English and Korean.
 func TestSourceLabelFollowsTool(t *testing.T) {
+	t.Parallel()
 	kinds := func(tool string) []py.Value {
 		var rs []py.Value
 		evs := []ev{

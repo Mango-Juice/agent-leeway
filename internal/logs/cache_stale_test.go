@@ -1,7 +1,5 @@
 package logs
 
-// Regression test for docs/20 M5.
-
 import (
 	"os"
 	"path/filepath"

@@ -288,7 +288,7 @@ func TestTwoToolsCombination(t *testing.T) {
 		c := t.TempDir()
 		appendChecks(c, d1, rec("claude", day0, keys("claude", "then", 12), 6), rec("codex", codexBase, keys("codex", "then", 12), 6),
 			rec("claude", d1, keys("claude", "now", 12), 2), rec("codex", d1, keys("codex", "now", 12), 2))
-		side, _ := driftCompare(c, src, &pipeline.Tables{}, cur, nil, d1, 720, map[string]int{}, "all", map[string]any{})
+		side, _ := driftCompare(c, nil, src, &pipeline.Tables{}, cur, nil, d1, 720, map[string]int{}, "all", map[string]any{})
 		return side
 	}
 	if s := run(day0.Add(30 * time.Minute)); s == nil || s.Tool != "" || s.NNow != 24 || s.NPrv != 24 || !s.Pill {

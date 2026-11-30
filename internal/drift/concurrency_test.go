@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Mango-Juice/agent-leeway/internal/py"
+	"github.com/Mango-Juice/agent-leeway/internal/testfake"
 )
 
 func runWith(t *testing.T, mode string, items []Item, rb *Rubric, o Options) (Outcome, []py.Value) {
@@ -92,8 +93,7 @@ func TestTimeoutEndsTheProcessTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	pid, _ := strconv.Atoi(string(b))
-	time.Sleep(300 * time.Millisecond)
-	if alive(pid) {
+	if !gone(pid) {
 		t.Errorf("grandchild %d still running after the timeout", pid)
 	}
 }
@@ -102,8 +102,13 @@ func TestCancelEndsCallsWithoutRecording(t *testing.T) {
 	items, rb := fixtureItems(t)
 	useFake(t, "sleep")
 	cache := t.TempDir()
+	argv := filepath.Join(t.TempDir(), "argv") // each fake judge notes its start here
+	t.Setenv("LEEWAY_FAKE_ARGV", argv)
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(500*time.Millisecond, cancel)
+	go func() { // cancelled while calls are running: once the first one has started, however long that takes
+		defer cancel()
+		testfake.WaitFor(func() bool { b, _ := os.ReadFile(argv); return len(b) > 0 })
+	}()
 	res := JudgeAll(ctx, cache, items, rb, Options{Concurrency: 3})
 	if !strings.Contains(res.StoppedReason, "cancelled") || len(LoadResults(cache)) != 0 {
 		t.Fatalf("stopped %q, %d records", res.StoppedReason, len(LoadResults(cache)))
@@ -189,4 +194,10 @@ func TestRealCLIProtocolsPromptOnStdin(t *testing.T) {
 			t.Errorf("prompt or system text on the command line: %q", b)
 		}
 	}
+}
+
+// gone waits until the process has ended (and was reaped, for an orphan), for up to a minute: an ended tree can
+// take a moment to leave the process table, so the test waits for that, not for a fixed time.
+func gone(pid int) bool {
+	return testfake.WaitFor(func() bool { return !alive(pid) })
 }

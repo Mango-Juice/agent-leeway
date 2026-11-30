@@ -96,7 +96,7 @@ agent-leeway report --lang ko            # 리포트: 비용 점검 + 지금까�
 
 ## 밖으로 나가는 것과 비용
 
-- 비용 점검과 `report`는 아무것도 보내지 않고, 비용도 들지 않습니다.
+- 비용 점검과 `report`는 아무것도 보내지 않고, 비용도 들지 않습니다. 읽는 것은 로그이고, Antigravity CLI는 `report`가 지시 파일과 규칙 파일(`GEMINI.md`, `AGENTS.md`, `rules/*.md`)도 읽어 바이트 수를 세고 맨 위 머리말을 봅니다. 파일 내용은 남기지 않습니다.
 - 정밀 점검은 내가 승인한 세션의 일부 내용을 Anthropic이나 OpenAI로 보냅니다. 내 `claude`나 `codex` CLI와 그 로그인을 그대로 씁니다. Antigravity CLI 세션의 정밀 점검은 Google의 이용 안내에 따라 기본으로 꺼져 있습니다. 원하면 `claude`, `codex` 또는 내 `agy`로 판정하도록 고를 수 있습니다(`--model agy=...`, [docs/privacy.md](docs/privacy.md#antigravity-cli-sessions-experimental-log-reading)).
 - 세션마다 한 번 호출하고, 결과를 주제별로 정리할 때 Claude Code와 Codex에 한 번씩 더 호출합니다.
 - 구독 요금제를 쓰면 사용량 한도에서 차감됩니다. API 키를 쓰면 세션당 약 $0.15~$0.35입니다(기본값 50개 세션이면 약 $8~$18).

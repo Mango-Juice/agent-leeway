@@ -1,6 +1,6 @@
 package messages
 
-// Screenshots left in the conversation, a cause of "money wasted by habits" (docs/31 B2), merged into Story and
+// Screenshots left in the conversation, a cause of "money wasted by habits", merged into Story and
 // ReportText. Taking screenshots is fine; the cost is keeping them in a long conversation.
 var storyScreens = map[string]map[string]string{
 	"en": {

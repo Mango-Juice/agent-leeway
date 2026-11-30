@@ -164,6 +164,13 @@ func H(s string) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
+// callKey is the target of a call known only by its arguments (a search, an MCP call): the hash of the arguments
+// as Python's json.dumps(ensure_ascii=True, sort_keys=True) writes them, the reference's key, which the cache and
+// the reference tables are matched on.
+func callKey(args py.Value) string {
+	return H(py.DumpsOpt(args, py.DumpOpts{EnsureASCII: true, SortKeys: true}))
+}
+
 // ParseTime parses an ISO 8601 timestamp as pandas.to_datetime(format='ISO8601', utc=True) does for the
 // forms the logs use: date, optional time with fraction, optional Z or offset (no offset means UTC).
 // Returns NaT when it cannot be read.

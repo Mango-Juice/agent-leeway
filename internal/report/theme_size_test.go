@@ -14,6 +14,7 @@ import (
 // inside it. A finding with two themes shows the one with more of its sessions (ties: more events, then label
 // order) and lists the other under it.
 func TestThemedFixShowsFindingSize(t *testing.T) {
+	t.Parallel()
 	var recs []py.Value
 	broke := func(q string) ev {
 		return ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: q, Quote: "again: " + q}
@@ -92,6 +93,7 @@ func TestThemedFixShowsFindingSize(t *testing.T) {
 // Ties between themes of one finding: more events first, then label order; the choice does not depend on the
 // order the grouping stored them in.
 func TestThemeChoiceIsDeterministic(t *testing.T) {
+	t.Parallel()
 	broke := func(q string) ev {
 		return ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: q, Quote: q}
 	}

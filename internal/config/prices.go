@@ -119,9 +119,9 @@ var effortSuffix = regexp.MustCompile(`^(-tiered)?-(minimal|low|medium|high|xhig
 
 // AgyEffortNamed says whether an agy model name ends with its thinking effort (gemini-4-neon-medium): agy logs
 // and bills a model by that full name, so a judge model is named with it.
-func AgyEffortNamed(model string) bool {
-	return regexp.MustCompile(`(?i)-(minimal|low|medium|high|xhigh|max)$`).MatchString(model)
-}
+func AgyEffortNamed(model string) bool { return effortNamed.MatchString(model) }
+
+var effortNamed = regexp.MustCompile(`(?i)-(minimal|low|medium|high|xhigh|max)$`)
 
 // Lookup finds the row for a model name: the id itself, or the id followed by a date ("-20251001"), a
 // bracketed suffix ("[1m]") or "@...". known is false when the fallback row of the tool was used.

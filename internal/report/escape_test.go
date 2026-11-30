@@ -5,8 +5,9 @@ import (
 	"testing"
 )
 
-// Judge-written text cannot add links, images, HTML or new lines to the Markdown report (docs/20 L9).
+// Judge-written text cannot add links, images, HTML or new lines to the Markdown report.
 func TestJudgeTextIsNeutralizedInMarkdown(t *testing.T) {
+	t.Parallel()
 	got := mq("ok ![x](https://host/?q=secret) <img src=x>\n## Heading `code`")
 	for _, bad := range []string{"![", "](", "<img", "\n", "`"} {
 		if strings.Contains(got, bad) {

@@ -16,7 +16,8 @@ func fixtures(t *testing.T) string {
 	return root
 }
 
-// BuildFixtures reads the fixture logs the way the reference run did (make_expected.py).
+// BuildFixtures reads the fixture logs the way the reference run did (the script that made testdata/expected;
+// it is not in this repository).
 func buildFixtures(t *testing.T, cache *logs.FileCache) *Tables {
 	root := fixtures(t)
 	srcs := logs.Discover(logs.Discovery{CodexDirs: []string{filepath.Join(root, "codex")}, ClaudeDir: filepath.Join(root, "claude")})
@@ -31,7 +32,7 @@ func buildFixtures(t *testing.T, cache *logs.FileCache) *Tables {
 
 // Gate 1 and 2 (tables): every intermediate table equals the Python reference's dump, row by row.
 func TestTablesMatchReference(t *testing.T) {
-	legacy(t)                                             // the Python reference's prices (docs/17 section 4)
+	legacy(t)                                             // the Python reference's prices
 	dir := t.TempDir()                                    // one cache for the passes, new on every run
 	for _, withCache := range []bool{false, true, true} { // the second cached run reads from the file cache
 		var cache *logs.FileCache

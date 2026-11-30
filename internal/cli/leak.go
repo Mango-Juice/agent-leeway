@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -115,7 +116,7 @@ func (o *logOpts) checkTool(errw io.Writer) bool {
 	if o.tool == "all" {
 		o.tool = ""
 	}
-	if o.tool != "" && o.tool != "claude" && o.tool != "codex" && o.tool != "agy" {
+	if o.tool != "" && !slices.Contains(config.ToolNames(), o.tool) {
 		fmt.Fprintln(errw, "--tool must be claude, codex or agy")
 		return false
 	}
@@ -441,7 +442,7 @@ func cmdPrivacy(args []string, out, errw io.Writer) int {
 	}
 	printOut(out, py.Format(messages.Cli["privacy_details"], map[string]any{"prices": src}))
 	printOut(out, py.Format(messages.Cli["privacy_paths"], map[string]any{"cache": config.CacheDir(), "reports": config.ReportDir(),
-		"settings": filepath.Join(config.ConfigDir(), "settings.json"), "claude": claude, "codex": strings.Join(codexDirs, ", "), "agy": agy,
+		"settings": config.SettingsPath(), "claude": claude, "codex": strings.Join(codexDirs, ", "), "agy": agy,
 		"agyjudge": drift.AgyJudgeDirIn(config.CacheDir()), "agyhook": drift.AgyHookLog(drift.AgyJudgeDirIn(config.CacheDir())),
 		"agylog": drift.AgyJudgeLogIn(config.CacheDir())}))
 	return 0

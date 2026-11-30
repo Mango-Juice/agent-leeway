@@ -5,13 +5,13 @@
   "claude": {
    "families": [
     {"name": "opus", "alias": "opus", "match": "^claude-opus-[0-9]+(-[0-9]+)?$",
-     "checked": [{"model": "claude-opus-5-5", "date": "2026-11-22", "basis": "public/docs/validation.md (rubric v2.1, recheck docs/26)"}]}
+     "checked": [{"model": "claude-opus-5-5", "date": "2026-11-22", "basis": "docs/validation.md (rubric v2.1, re-checked)"}]}
    ]
   },
   "codex": {
    "families": [
     {"name": "astra", "alias": "", "match": "^gpt-[0-9]+(\\.[0-9]+)?-astra$",
-     "checked": [{"model": "gpt-6.2-astra", "date": "2026-11-22", "basis": "public/docs/validation.md (rubric v2.1, recheck docs/26)"}]}
+     "checked": [{"model": "gpt-6.2-astra", "date": "2026-11-22", "basis": "docs/validation.md (rubric v2.1, re-checked)"}]}
    ]
   }
  }

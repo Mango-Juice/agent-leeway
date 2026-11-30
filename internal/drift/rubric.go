@@ -1,6 +1,6 @@
 // Package drift is the drift check: render each session with numbered locations, judge it with the rubric
 // through the provider's own CLI, check citations, recompute the verdict in code and report
-// (research/oracle/agent_leeway/drift/*.py).
+// (the Python reference implementation, not in this repository).
 package drift
 
 import (
@@ -271,7 +271,7 @@ func (st Settings) S1Threshold() int {
 	return int(n)
 }
 
-// TaskV21 is the judging instruction around the rubric exactly as validated with rubric v2.1 (docs/18, docs/23):
+// TaskV21 is the judging instruction around the rubric exactly as validated with rubric v2.1:
 // it asks for the free-text summaries in English. Frozen; the parity tests against the Python reference use it.
 const TaskV21 = `You diagnose an AI coding/writing agent session. Follow the procedure below exactly.
 
@@ -420,7 +420,7 @@ func Verify(out py.Value, locs map[string]string) py.Value {
 		L[k] = NormStr(v)
 	}
 	var quotes, badQ, badL, nEv, ungrounded int
-	for _, e := range listOf(out.Get("events").Or(py.Value{})) {
+	for _, e := range listOf(out.Get("events")) {
 		if e.K != py.Obj {
 			continue
 		}

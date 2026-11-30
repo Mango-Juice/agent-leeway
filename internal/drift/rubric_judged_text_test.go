@@ -9,10 +9,10 @@ import (
 )
 
 // The judge sees only the machine block and the settings rows (BuildSystem), never Parts A prose or C. Edits to
-// the human parts change the whole-file version id but must not change the judged text that was validated:
-// rubric v2.1-b636272b (bundled; docs/23 P3 run with the Go tool) and v2.1-3fbcc065 (the same text in
-// public/docs/rubric.md with export placeholders; docs/18 run). Since the Part C update the bundled id is
-// recorded in validatedRubricIDs. The validated text is built with the frozen TaskV21.
+// the human parts change the whole-file version id but must not change the judged text that was validated: rubric
+// v2.1-b636272b (bundled, validated with the Go tool) and v2.1-3fbcc065 (the same text in public/docs/rubric.md with
+// export placeholders, the first validation run). Since a later update of the human parts the bundled id is recorded
+// in validatedRubricIDs. The validated text is built with the frozen TaskV21.
 const validatedJudgedTextSHA256 = "053d3bed9ad4f3f7d1298859456c1bd212e980b91c9cf07e63f83db97cf00abe"
 
 // currentJudgedTextSHA256 pins the judged text in use: TaskRevision t2 (summaries in the user's language, owner
@@ -106,8 +106,8 @@ func TestValidatedFixtureAndBundledRubricJudgeTheSameText(t *testing.T) {
 	}
 }
 
-// public/docs/rubric.md (the export form, with the product-name placeholders unfilled; docs/18 measured it as
-// v2.1-3fbcc065) differs from the bundled copy only outside the judged text, so it judges the same text.
+// public/docs/rubric.md (the export form, with the product-name placeholders unfilled; the first validation run
+// measured it as v2.1-3fbcc065) differs from the bundled copy only outside the judged text, so it judges the same text.
 // The file exists only in the private repository; the exported tree carries the substituted copy.
 func TestPublicRubricJudgesTheSameText(t *testing.T) {
 	p, _ := filepath.Abs(filepath.Join("..", "..", "public", "docs", "rubric.md"))

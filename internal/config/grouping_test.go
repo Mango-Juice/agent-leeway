@@ -10,7 +10,7 @@ func TestGroupingDefaultsSettingsAndFlag(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("LEEWAY_CONFIG", dir)
 	g, err := Grouping("")
-	if err != nil || !g["claude"] || !g["codex"] { // both on since the g2 re-check (docs/27 §13)
+	if err != nil || !g["claude"] || !g["codex"] { // both on since the second grouping prompt passed its re-check
 		t.Fatalf("defaults: %v %v", g, err)
 	}
 	os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"grouping": {"claude": false}}`), 0o600)

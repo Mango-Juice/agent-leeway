@@ -30,6 +30,7 @@ func goVal(v Value) any {
 }
 
 func TestFormatVectors(t *testing.T) {
+	t.Parallel()
 	V := load(t)
 	for _, c := range V.Get("fmt").A {
 		got := FormatValue(goVal(c.A[0]), c.A[1].S)
@@ -53,6 +54,7 @@ func TestFormatVectors(t *testing.T) {
 }
 
 func TestDumpsReprVectors(t *testing.T) {
+	t.Parallel()
 	V := load(t)
 	for _, c := range V.Get("dumps").A {
 		v := c.A[0]
@@ -81,6 +83,7 @@ func TestDumpsReprVectors(t *testing.T) {
 }
 
 func TestLoadsPython(t *testing.T) {
+	t.Parallel()
 	bad := []string{"", "{", "[1,]", `{"a":1,}`, "\xef\xbb\xbf{}", `"a` + "\x01" + `"`, "01", "1.", "tru", `{"a" 1}`}
 	for _, s := range bad {
 		if _, err := Loads(s); err == nil {
@@ -106,6 +109,7 @@ func TestLoadsPython(t *testing.T) {
 }
 
 func TestDecodeBytesLikePython(t *testing.T) {
+	t.Parallel()
 	// b'\xe3\x81 x \xff \xed\xa0\x80'.decode('utf-8', 'replace') == '� x � ���'
 	got := DecodeBytes([]byte("\xe3\x81 x \xff \xed\xa0\x80"))
 	want := "� x � ���"
@@ -115,6 +119,7 @@ func TestDecodeBytesLikePython(t *testing.T) {
 }
 
 func TestTextHelpers(t *testing.T) {
+	t.Parallel()
 	if Strip("　 a b\x1c\n") != "a b" || Len("가나") != 2 || Head("가나다", 2) != "가나" || Tail("가나다", 1) != "다" {
 		t.Error("strip/len/head/tail")
 	}

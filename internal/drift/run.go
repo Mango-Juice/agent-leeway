@@ -26,18 +26,46 @@ import (
 func ResultsPath(cache string) string { return filepath.Join(cache, "drift", "results.jsonl") }
 
 // LoadResults reads every record (unreadable lines are skipped).
-func LoadResults(cache string) []py.Value {
-	var out []py.Value
-	b, err := os.ReadFile(ResultsPath(cache))
+func LoadResults(cache string) []py.Value { return loadJSONL(ResultsPath(cache)) }
+
+// loadJSONL reads one JSON object per line (nil when the file cannot be read; other lines are skipped).
+func loadJSONL(path string) []py.Value {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
+	var out []py.Value
 	for _, line := range strings.Split(py.DecodeBytes(b), "\n") {
 		if v, err := py.Loads(line); err == nil && v.K == py.Obj {
 			out = append(out, v)
 		}
 	}
 	return out
+}
+
+// ResultsOf are the records of the given sessions, in file order.
+func ResultsOf(records []py.Value, sessions []Selected) []py.Value {
+	keys := make(map[string]bool, len(sessions))
+	for _, s := range sessions {
+		keys[s.Key] = true
+	}
+	var out []py.Value
+	for _, r := range records {
+		if keys[r.Get("key").S] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// ResultsInOrder are the records of the given sessions in the order of the sessions (InSessionOrder): not the
+// order in which judge calls running at once ended.
+func ResultsInOrder(records []py.Value, sessions []Selected) []py.Value {
+	order := make([]string, 0, len(sessions))
+	for _, s := range sessions {
+		order = append(order, s.Key)
+	}
+	return InSessionOrder(ResultsOf(records, sessions), order)
 }
 
 // InSessionOrder puts judged records in the order of the sessions they judge (keys: the window's sessions, most
@@ -73,9 +101,14 @@ func InSessionOrder(recs []py.Value, keys []string) []py.Value {
 // RunID identifies a judgment: session, tier, rubric version and a hash of the settings
 // (json.dumps(settings, sort_keys=True, ensure_ascii=False), as the reference writes it).
 func RunID(key, tier, rubricVer string, st Settings) string {
+	return key + "|" + tier + "|" + rubricVer + "|" + settingsHash(st)
+}
+
+// settingsHash is the part of a run id that names the rubric settings S1..S10.
+func settingsHash(st Settings) string {
 	s := py.DumpsOpt(st.Value(), py.DumpOpts{SortKeys: true})
 	h := sha1.Sum([]byte(py.ReplaceSurrogates(s, "?")))
-	return key + "|" + tier + "|" + rubricVer + "|" + hex.EncodeToString(h[:])[:8]
+	return hex.EncodeToString(h[:])[:8]
 }
 
 // EstimateLines is the estimate shown before judging; todo are the items not judged yet.
@@ -142,7 +175,7 @@ func EstimateLines(items []Item, done map[string]bool, rubricVer string, st Sett
 const DefaultMaxSessions = 50
 
 // AgyDefaultMaxSessions is the same for Antigravity CLI sessions: agy judges them on the user's own agy plan, and
-// one 5-hour agy window holds about 47 of them (docs/47 of the research notes), so a default check stays well
+// one 5-hour agy window holds about 47 of them, so a default check stays well
 // inside one window. In a run of several tools it caps the agy sessions among the DefaultMaxSessions.
 const AgyDefaultMaxSessions = 30
 
@@ -226,11 +259,12 @@ type Outcome struct {
 	Failed        bool   // stopped by failures, a usage limit, a configuration error, a refused model or a cancel
 	Refused       string // the tier whose model the CLI refused (unknown or not allowed for the account)
 	RefusedTaken  bool   // agy: it answered with another model than Refused (false: it did not take the model at all)
+	Unsaved       bool   // stopped because a judgment could not be saved: a rerun helps only once the cache can be written
 }
 
 // JudgeAll judges items, Concurrency at a time, appending one record per finished call.
 //
-// Stopping rules (also in docs/17):
+// Stopping rules:
 //   - Budget: before a call starts, the actual cost of finished calls plus the estimates of calls in flight
 //     plus this call's estimate must stay within the budget; otherwise no new call starts.
 //   - Limit: when a provider answers with a usage-limit or rate-limit message, no new call starts; calls in
@@ -263,6 +297,8 @@ func JudgeAll(ctx context.Context, cache string, todo []Item, rb *Rubric, o Opti
 	stop := ""
 	budgetStop := false
 	seenNote := map[string]bool{} // a CLI notice is shown once per run
+	logLostSaid := false          // an unwritten agy judge record is said once per run
+	takeAgyLogLost()              // an unwritten record left from before this run is not this run's: dropped
 	for idx, it := range todo {
 		mu.Lock()
 		for inFlight >= o.Concurrency && stop == "" && ctx.Err() == nil {
@@ -286,6 +322,10 @@ func JudgeAll(ctx context.Context, cache string, todo []Item, rb *Rubric, o Opti
 			notes := &Notes{}
 			rec, err := judgeOne(WithNotes(ctx, notes), it, system, rb, o)
 			mu.Lock()
+			if e := takeAgyLogLost(); e != nil && !logLostSaid { // said once per run
+				logLostSaid = true
+				o.Log(fmtMsg(messages.Drift["agy_log_unwritten"], "msg", e.Error()))
+			}
 			for _, n := range notes.List {
 				if !seenNote[n] {
 					seenNote[n] = true
@@ -298,41 +338,48 @@ func JudgeAll(ctx context.Context, cache string, todo []Item, rb *Rubric, o Opti
 				cond.Broadcast()
 				mu.Unlock()
 			}()
-			if errors.Is(err, context.Canceled) {
+			switch st := stopOf(err); st.kind {
+			case stopCancel:
 				return
-			}
-			var lim *ErrLimit
-			if errors.As(err, &lim) {
+			case stopLimit:
 				if stop == "" {
-					stop = fmtMsg(messages.Drift["stop_limit"], "msg", py.Head(lim.Msg, 120))
+					stop = fmtMsg(messages.Drift["stop_limit"], "msg", py.Head(st.limit.Msg, 120))
+				}
+				return
+			case stopModel: // the model itself was refused: stop, never switch models silently
+				if stop == "" {
+					stop = fmtMsg(messages.Drift["stop_model"], "model", ModelName(st.model.Tier), "msg", py.Head(st.model.Msg, 300))
+					out.Refused, out.RefusedTaken = st.model.Tier, !st.model.NotTaken
+				}
+				return
+			case stopConfig:
+				if stop == "" {
+					stop = fmtMsg(messages.Drift["stop_config"], "msg", py.Head(st.cfg.Shown(), 300))
 				}
 				return
 			}
-			if me, ok := IsErrModel(err); ok { // the model itself was refused: stop, never switch models silently
-				if stop == "" {
-					stop = fmtMsg(messages.Drift["stop_model"], "model", ModelName(me.Tier), "msg", py.Head(me.Msg, 300))
-					out.Refused, out.RefusedTaken = me.Tier, !me.NotTaken
-				}
-				return
-			}
-			var cfg *ErrConfig
-			if errors.As(err, &cfg) {
-				if stop == "" {
-					stop = fmtMsg(messages.Drift["stop_config"], "msg", py.Head(cfg.Msg, 300))
-				}
-				return
-			}
-			appendRecord(cache, rec)
+			saveErr := appendRecord(cache, rec)
 			if u, ok := rec.Get("usd").Num(); ok {
 				out.Spent += u
 			} else {
 				out.Spent += it.EstUSD // a failed or timed-out call may still have been billed: count its estimate
 			}
+			if saveErr != nil { // paid for but not on disk: say so, and judge no more (no more money spent)
+				if stop == "" {
+					stop = fmtMsg(messages.Drift["stop_unsaved"], "msg", saveErr.Error())
+					out.Unsaved = true
+				}
+				return
+			}
 			if e := rec.Get("error"); e.Truthy() {
 				state[idx] = 2
-				o.Log(fmtMsg(messages.Drift["failed"], "tier", it.Tier, "err", py.Head(e.S, 300)))
+				shown := e.S // the stored error is English; the screen gets the user's language where there is one
+				if err != nil && !errors.Is(err, proc.ErrTimeout) {
+					shown = shownText(err)
+				}
+				o.Log(fmtMsg(messages.Drift["failed"], "tier", it.Tier, "err", py.Head(shown, 300)))
 				if ((idx > 0 && state[idx-1] == 2) || (idx+1 < len(state) && state[idx+1] == 2)) && stop == "" {
-					stop = fmtMsg(messages.Drift["stop_fail"], "err", py.Head(e.S, 300))
+					stop = fmtMsg(messages.Drift["stop_fail"], "err", py.Head(shown, 300))
 				}
 				return
 			}
@@ -359,17 +406,61 @@ func JudgeAll(ctx context.Context, cache string, todo []Item, rb *Rubric, o Opti
 	return out
 }
 
+// judgeCall is the judge call judgeOne makes (Call; a test puts in one that fails as it needs). Tests that
+// change it must not run in parallel with other judging tests: it is one package variable.
+var judgeCall = Call
+
 var recMu sync.Mutex
 
-func appendRecord(cache string, rec py.Value) {
+func appendRecord(cache string, rec py.Value) error {
 	recMu.Lock()
 	defer recMu.Unlock()
-	f, err := os.OpenFile(ResultsPath(cache), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	return appendJSONL(ResultsPath(cache), rec)
+}
+
+// appendJSONL adds one record as a line (private to the user); the error says why it is not on disk.
+func appendJSONL(path string, rec py.Value) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		return
+		return err
 	}
-	defer f.Close()
-	_, _ = f.WriteString(py.DumpsOpt(rec, py.DumpOpts{}) + "\n")
+	_, err = f.WriteString(py.DumpsOpt(rec, py.DumpOpts{}) + "\n")
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// A judge call's error that ends the check (and is not recorded): a cancel, a usage limit, a refused model or a
+// setup problem, in the order they are told apart; any other error is an ordinary failure, which is recorded.
+const (
+	stopNone = iota
+	stopCancel
+	stopLimit
+	stopModel
+	stopConfig
+)
+
+type callStop struct {
+	kind  int
+	limit *ErrLimit
+	model *ErrModel
+	cfg   *ErrConfig
+}
+
+func stopOf(err error) callStop {
+	var s callStop
+	switch {
+	case errors.Is(err, context.Canceled):
+		s.kind = stopCancel
+	case errors.As(err, &s.limit):
+		s.kind = stopLimit
+	case errors.As(err, &s.model):
+		s.kind = stopModel
+	case errors.As(err, &s.cfg):
+		s.kind = stopConfig
+	}
+	return s
 }
 
 func numV(x float64) py.Value {
@@ -379,12 +470,11 @@ func numV(x float64) py.Value {
 	return py.Value{K: py.Float, F: x}
 }
 
-// judgeOne calls the judge and builds the record (a limit or cancel error returns no record).
+// judgeOne calls the judge and builds the record (a limit or cancel error returns no record; another error comes
+// back with the record that stores its English text).
 func judgeOne(ctx context.Context, it Item, system string, rb *Rubric, o Options) (py.Value, error) {
-	text, u, sec, err := Call(ctx, it.Tier, system, it.Body, o.Timeout)
-	var lim *ErrLimit
-	var cfg *ErrConfig
-	if _, refused := IsErrModel(err); refused || errors.As(err, &lim) || errors.As(err, &cfg) || errors.Is(err, context.Canceled) {
+	text, u, sec, err := judgeCall(ctx, it.Tier, system, it.Body, o.Timeout)
+	if stopOf(err).kind != stopNone {
 		return py.Value{}, err
 	}
 	var out py.Value
@@ -510,7 +600,7 @@ func judgeOne(ctx context.Context, it Item, system string, rb *Rubric, o Options
 		set("judge_cli", null)
 	}
 	set("ts", py.Value{K: py.Float, F: o.Now()})
-	return py.Value{K: py.Obj, O: rec}, nil
+	return py.Value{K: py.Obj, O: rec}, err // a failed call's error comes back with its record, for the screen (Shown)
 }
 
 // DoneIDs are run ids of successful records (resuming skips them).

@@ -1,7 +1,7 @@
 // Package logs reads Claude Code transcripts and Codex rollouts (read-only) into per-file records:
 // one thread, its model responses (steps), tool calls, user turns, commits and the events that can
 // precede a cache rewrite. The parsing rules are the ones of the Python reference
-// (research/oracle/agent_leeway/pipeline/normalize.py and cache_causes.py); differences are listed in docs/17.
+// (the Python reference implementation, not in this repository).
 package logs
 
 import (

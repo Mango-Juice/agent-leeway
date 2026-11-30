@@ -11,7 +11,7 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
 )
 
-// The setup checks (docs/33): the skill list and the instruction file of each tool, against the line the tool's
+// The setup checks: the skill list and the instruction file of each tool, against the line the tool's
 // own docs publish. Counted from the logs, offline; only counts, lengths, skill names and file paths are kept.
 
 // Vendor lines.
@@ -22,8 +22,8 @@ const (
 
 // SetupItem is one row of "Your setup": one tool and kind, from the newest main session of the project shown.
 type SetupItem struct {
-	Tool    string // claude | codex
-	Kind    string // skills (Claude Code) | instr
+	Tool    string // claude | codex | agy
+	Kind    string // skills (Claude Code) | instr | idle (Codex) | rulesize, rulefmt (agy, read from the files: BuildAgySetup)
 	N, K    int    // skills: listed and dropped; instr: lines (CLAUDE.md) or bytes (AGENTS.md)
 	Limit   int    // instr: the line (200 lines, or the AGENTS.md limit in bytes)
 	Over    bool
@@ -34,6 +34,7 @@ type SetupItem struct {
 	SeenAt  time.Time
 	Share   float64    // how far over, as a share of the line (ranks setup fixes of one kind)
 	Idle    *SkillIdle // skills: the listed skills not used in the period (nil: too few sessions to say)
+	Skipped int        // rulefmt (agy): files in rules/ not judged (a shape not fully understood, or not readable)
 
 	listed  []logs.SkillLine // skills: the list shown, while the rows are built
 	listLen int

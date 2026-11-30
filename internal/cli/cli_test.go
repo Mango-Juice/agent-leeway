@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/drift"
-	"github.com/Mango-Juice/agent-leeway/internal/messages"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,6 +20,7 @@ import (
 
 func TestMain(m *testing.M) {
 	drift.AgyTranscriptPoll = 10 * time.Millisecond // the fake agy saves its transcript before it ends
+	testfake.QuickExit()
 	base := filepath.Base(os.Args[0])
 	if strings.HasPrefix(base, "agy") && (os.Getenv("LEEWAY_FAKE_MODE") == "agy-cli" || os.Getenv("LEEWAY_FAKE_BY_NAME") != "") { // a fake agy on PATH
 		os.Exit(testfake.Main("agy-cli"))
@@ -101,13 +101,13 @@ func expectedFile(t *testing.T, name string) string {
 	}
 	text := string(b)
 	if strings.HasSuffix(name, ".html") {
-		return messages.FromReferenceHTML(text, config.Prices().Read, htmlEscape)
+		return testfake.FromReferenceHTML(text, config.Prices().Read, htmlEscape)
 	}
-	return messages.FromReference(text, config.Prices().Read)
+	return testfake.FromReference(text, config.Prices().Read)
 }
 
 func TestLeakCommandMatchesReference(t *testing.T) {
-	legacy(t) // the Python reference's prices (docs/17 section 4)
+	legacy(t) // the Python reference's prices
 	fixtureEnv(t)
 	out, errs, rc := run(t, "leak")
 	if rc != 0 || out != expectedFile(t, "leak.txt") {
@@ -124,7 +124,7 @@ func TestLeakCommandMatchesReference(t *testing.T) {
 }
 
 func TestDriftAndReportCommands(t *testing.T) {
-	legacy(t) // the Python reference's prices (docs/17 section 4)
+	legacy(t) // the Python reference's prices
 	tmp := fixtureEnv(t)
 	_, errs, rc := run(t, "drift", "--include-auto", "--no-current-instructions", "--dry-run")
 	if rc != 0 || !strings.Contains(errs, expectedFile(t, "drift_estimate.txt")[:40]) || !strings.Contains(errs, "--dry-run") {
@@ -139,8 +139,8 @@ func TestDriftAndReportCommands(t *testing.T) {
 		t.Errorf("resume: %s", errs)
 	}
 	// The report text is checked against the Go golden files (testdata/expected-go/report.*), in both
-	// languages, with the product's own defaults; it is no longer compared with the reference's text (docs/17
-	// section 4). The judged records above stay as they are.
+	// languages, with the product's own defaults; it is no longer compared with the reference's text. The judged records
+	// above stay as they are.
 	config.Legacy = false
 	for _, lang := range []string{"en", "ko"} {
 		// (rc is 1: the two sessions whose judgment did not parse are judged again and fail again)
@@ -273,7 +273,7 @@ func htmlEscape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#x27;").Replace(s)
 }
 
-// docs/19 B2: missing, mistyped or unreadable folders are errors; files outside the window get a hint.
+// Missing, mistyped or unreadable folders are errors; files outside the window get a hint.
 func TestNothingFoundIsNotNothingLeaked(t *testing.T) {
 	tmp := fixtureEnv(t)
 	_, errs, rc := run(t, "leak", "--claude-dir", filepath.Join(tmp, "typo"), "--codex-dir", filepath.Join(tmp, "typo2"))
@@ -303,7 +303,7 @@ func TestNothingFoundIsNotNothingLeaked(t *testing.T) {
 	}
 }
 
-// docs/19 B3: rubric --copy-to never overwrites without --force, and --force keeps a backup.
+// rubric --copy-to never overwrites without --force, and --force keeps a backup.
 func TestRubricCopyDoesNotOverwrite(t *testing.T) {
 	fixtureEnv(t)
 	p := filepath.Join(t.TempDir(), "my.md")
@@ -408,7 +408,7 @@ func TestRubricBackupNameTaken(t *testing.T) {
 	}
 }
 
-// docs/19 C6, C7: no judge CLI is an error; a run stopped by failures exits non-zero without an empty summary.
+// No judge CLI is an error; a run stopped by failures exits non-zero without an empty summary.
 func TestDriftExitsNonZeroWhenNothingCanBeJudged(t *testing.T) {
 	fixtureEnv(t)
 	t.Setenv("LEEWAY_JUDGE_CMD", "")
@@ -424,7 +424,7 @@ func TestDriftExitsNonZeroWhenNothingCanBeJudged(t *testing.T) {
 	}
 }
 
-// docs/19 C5: the dry run lists the sessions, says what is included and how it is billed, and can write the
+// The dry run lists the sessions, says what is included and how it is billed, and can write the
 // exact judge input to a folder.
 func TestDryRunShowsWhatWouldBeSent(t *testing.T) {
 	fixtureEnv(t)

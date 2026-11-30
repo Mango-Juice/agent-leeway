@@ -14,6 +14,7 @@ var ids = []string{"leak.long_break", "leak.mid_switch", "leak.let_repeat", "lea
 	"drift.RESERVED", "drift.FALSE_DONE", "drift.ASKED_ONLY", "drift.BROKE_SAID.chat", "drift.BROKE_SAID.file", "drift.MISTAKE", "drift.PROMPT"}
 
 func TestCatalogueComplete(t *testing.T) {
+	t.Parallel()
 	c := Builtin()
 	date := regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	for _, id := range ids {
@@ -54,6 +55,7 @@ func TestCatalogueComplete(t *testing.T) {
 // Each Do line is one sentence a person can act on without knowing setting names; the exact command or setting
 // goes in "how", shown after it.
 func TestActionsArePlainSentences(t *testing.T) {
+	t.Parallel()
 	jargon := regexp.MustCompile(`(?i)/[a-z]+\b|\.json|\.rules|approval_policy|prefix_rule|permissions\.|project_doc_max_bytes|\bMCP\b|Shift\+Tab|\bEsc\b`)
 	for _, e := range Builtin().Entries {
 		for tool, a := range e.Tools {
@@ -77,6 +79,7 @@ func TestActionsArePlainSentences(t *testing.T) {
 }
 
 func TestOverrideAndStale(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	c, err := Load(dir)
 	if err != nil || c.Path != "" {
@@ -107,13 +110,14 @@ func TestOverrideAndStale(t *testing.T) {
 // and never the only support of an official basis) or our own measurement, and the steps it names are ones agy
 // 1.5.20 has (checked against its docs and agy --help), never a Claude Code or Codex name.
 func TestAgyCatalogue(t *testing.T) {
+	t.Parallel()
 	c := Builtin()
 	date := regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	how := map[string]bool{"/clear": true, "~/.gemini/GEMINI.md": true, "GEMINI.md": true, "/compact": true, "agy -p": true,
 		"permissions.ask (~/.gemini/antigravity-cli/settings.json)": true, "/permissions": true, "Shift+Tab": true, "/plan": true,
 		"/learn": true, "/context": true, "permissions.deny (~/.gemini/antigravity-cli/settings.json)": true, ".agents/hooks.json": true,
 		"Esc": true, "/rewind": true, "exclude (.agents/skills.json)": true, "/plugin disable": true, ".agents/rules/ (trigger: glob)": true,
-		".agents/skills/": true, "/browser": true}
+		".agents/skills/": true, "/browser": true, "trigger: always_on": true}
 	other := regexp.MustCompile(`Claude|CLAUDE\.md|\.claude|Codex|\.codex|AGENTS\.md in ~/.codex|config\.toml|approval_policy|prefix_rule|skillOverrides|disable-model-invocation|/skill-doctor|\bEnter\b|/new\b`)
 	n := 0
 	for _, e := range c.Entries {
@@ -161,7 +165,8 @@ func TestAgyCatalogue(t *testing.T) {
 			}
 			text = append(text, a.Action[lang], a.Instruction[lang])
 		}
-		if e.ID != "setup.instr" && (strings.Contains(a.Action["ko"], "규칙 파일") || strings.Contains(a.Action["en"], "rule file")) {
+		// a file in rules/ is the rule file (setup.instr, setup.rulefmt); GEMINI.md is the instruction file
+		if e.ID != "setup.instr" && e.ID != "setup.rulefmt" && (strings.Contains(a.Action["ko"], "규칙 파일") || strings.Contains(a.Action["en"], "rule file")) {
 			t.Errorf("%s: GEMINI.md is the instruction file: %q", e.ID, a.Action["ko"])
 		}
 		for _, h := range a.How {
@@ -169,12 +174,6 @@ func TestAgyCatalogue(t *testing.T) {
 				t.Errorf("%s: how %q is not a checked agy step", e.ID, h)
 			}
 			text = append(text, h)
-		}
-		if a.Setting != nil {
-			text = append(text, a.Setting.File, a.Setting.Text)
-			if a.Setting.File != "~/.gemini/antigravity-cli/settings.json" {
-				t.Errorf("%s: setting file %s", e.ID, a.Setting.File)
-			}
 		}
 		for _, x := range text {
 			if m := other.FindString(x); m != "" {

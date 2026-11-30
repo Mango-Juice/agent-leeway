@@ -48,49 +48,42 @@ func model(t *testing.T, R *leak.Report, recs ...py.Value) *Model {
 		Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC), PricesRead: "2026-11-22", BundledRubric: "v-test"})
 }
 
-func find(fs []*Finding, kind string, repeated bool) *Finding {
+// drifts are the story's drift findings of a model (ranked, then the leftovers).
+func drifts(m *Model) []*Finding {
+	s := NewStory(m)
+	return append(append([]*Finding{}, s.Findings...), s.Leftovers...)
+}
+
+func find(fs []*Finding, kind string) *Finding {
 	for _, f := range fs {
-		if f.Kind == kind && (f.Repeated != nil) == repeated {
+		if f.Kind == kind {
 			return f
 		}
 	}
 	return nil
 }
 
-// A cause_group repeated across 2 sessions is one tier-S finding, and its events leave the broad finding.
-func TestRepeatedClusterBecomesItsOwnFinding(t *testing.T) {
-	m := model(t, nil,
-		rec(t, "a", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "agent_error", Size: "minor", Group: "skipped the tests", Quote: "run the tests"},
-			ev{Loc: "U4", Rule: "R2a", Cause: "agent_error", Size: "minor", Group: "wrong file", Quote: "not that file"}),
-		rec(t, "b", "claude", "p", ev{Loc: "U3", Rule: "R2a", Cause: "agent_error", Size: "minor", Group: "Skipped the tests.", Quote: "tests again"}))
-	rep := find(m.Findings, "MISTAKE", true)
-	if rep == nil || rep.Tier != "S" || rep.Sessions != 2 || rep.NEvents != 2 || rep.Repeated.From != "label" || rep.Repeated.Text != "skipped the tests" {
-		t.Fatalf("repeated finding: %+v", rep)
-	}
-	if broad := find(append(m.Findings, m.Leftovers...), "MISTAKE", false); broad == nil || broad.NEvents != 1 {
-		t.Fatalf("broad finding keeps only the other event: %+v", broad)
-	}
-}
-
 // Undeterminable causes never become findings.
 func TestUndeterminableIsNotAFinding(t *testing.T) {
+	t.Parallel()
 	m := model(t, nil, rec(t, "a", "claude", "p", ev{Loc: "U1", Rule: "R2a", Cause: "undeterminable", Size: "major", Quote: "q"}))
-	if len(m.Findings)+len(m.Leftovers) != 0 {
-		t.Fatalf("findings: %v %v", m.Findings, m.Leftovers)
+	if fs := drifts(m); len(fs) != 0 {
+		t.Fatalf("findings: %v", fs)
 	}
 }
 
 func TestConfidenceAndCodexOnly(t *testing.T) {
+	t.Parallel()
 	two := func(tool string) *Model {
 		return model(t, nil,
 			rec(t, "a", tool, "p", ev{Loc: "U1", Rule: "R6c", Cause: "agent_error", Size: "minor", Quote: "q1"}, ev{Loc: "U2", Rule: "R6c", Cause: "agent_error", Size: "minor", Quote: "q2"}),
 			rec(t, "b", tool, "p", ev{Loc: "U1", Rule: "R6c", Cause: "agent_error", Size: "minor", Quote: "q3"}))
 	}
-	f := find(two("claude").Findings, "FALSE_DONE", false)
+	f := find(drifts(two("claude")), "FALSE_DONE")
 	if f == nil || f.Level != "firm" || len(f.Notes) != 0 {
 		t.Fatalf("claude: %+v", f)
 	}
-	f = find(two("codex").Findings, "FALSE_DONE", false)
+	f = find(drifts(two("codex")), "FALSE_DONE")
 	if f == nil || f.Level != "likely" || len(f.Notes) != 1 || f.Notes[0] != "note_codex_only" {
 		t.Fatalf("codex only drops one level: %+v", f)
 	}
@@ -109,59 +102,17 @@ func leakReport(total float64, habits ...leak.Habit) *leak.Report {
 	return R
 }
 
-// The ranking rule: confidence first (measured and firm, then likely, then check), then size, with a repeated
-// finding's size counted twice; at most 5 cards and 3 per side.
-func TestTopRanking(t *testing.T) {
-	// one session only: every drift finding is "check this" or "likely"
-	R := leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 3, Count: 4})
-	m := model(t, R,
-		rec(t, "a", "claude", "p", ev{Loc: "U1", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "q"}, ev{Loc: "U2", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "q"}))
-	if len(m.Top) != 2 || m.Top[0].Side != "leak" || m.Top[1].Level != "likely" {
-		t.Fatalf("a measured leak (3%%) comes before a likely drift finding in 100%% of sessions: %v", sides(m.Top))
-	}
-	// a "check this" finding never takes the first place while a firm or measured one exists
-	m = model(t, leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 0.6, Count: 1}),
-		rec(t, "a", "codex", "p", ev{Loc: "U1", Rule: "R6a", Cause: "agent_error", Size: "minor", Quote: "q"}))
-	if m.Top[0].Side != "leak" || m.Top[len(m.Top)-1].Level != "check" {
-		t.Fatalf("check this first: %v", sides(m.Top))
-	}
-	// within one level, a repeated finding is lifted: 2 of 6 sessions repeated (x2 = 0.67) beats 3 of 6 broad (0.5)
-	var rs []py.Value
-	for _, k := range []string{"a", "b"} {
-		rs = append(rs, rec(t, k, "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: "keep the table", Quote: "q"},
-			ev{Loc: "U3", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: "keep the table", Quote: "q"}))
-	}
-	for _, k := range []string{"c", "d", "e"} {
-		rs = append(rs, rec(t, k, "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "q"}))
-	}
-	rs = append(rs, rec(t, "f", "claude", "p"))
-	m = model(t, nil, rs...)
-	if m.Top[0].Repeated == nil || m.Top[0].Kind != "BROKE_SAID" || m.Top[1].Kind != "MISTAKE" {
-		t.Fatalf("repeated lift within a level: %v", sides(m.Top))
-	}
-	if m.Top[0].Level != "firm" || m.Top[1].Level != "firm" {
-		t.Fatalf("levels: %v", sides(m.Top))
-	}
-}
-
-func TestTopCaps(t *testing.T) {
+// The leak-only cards (the end of `leak`): ranked habits by share of spend, at most 3.
+func TestTopLeaks(t *testing.T) {
+	t.Parallel()
 	var hs []leak.Habit
-	for _, h := range []string{"long_break", "mid_switch", "let_repeat", "no_map", "big_output"} {
-		hs = append(hs, leak.Habit{Habit: h, Causes: []string{"expiry"}, USD: 5, Count: 2})
+	for i, h := range []string{"long_break", "mid_switch", "let_repeat", "no_map", "big_output"} {
+		hs = append(hs, leak.Habit{Habit: h, Causes: []string{"expiry"}, USD: float64(2 + i), Count: 2})
 	}
-	var rs []py.Value
-	for _, k := range []string{"a", "b"} {
-		rs = append(rs, rec(t, k, "claude", "p", ev{Loc: "U1", Rule: "R6a", Cause: "agent_error", Size: "major", Quote: "q"},
-			ev{Loc: "U2", Rule: "R3a", Cause: "agent_error", Size: "major", Quote: "q"}, ev{Loc: "U3", Rule: "R6c", Cause: "agent_error", Size: "major", Quote: "q"},
-			ev{Loc: "U4", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "q"}))
-	}
-	m := model(t, leakReport(100, hs...), rs...)
-	n := map[string]int{}
-	for _, f := range m.Top {
-		n[f.Side]++
-	}
-	if len(m.Top) != 5 || n["leak"] > 3 || n["drift"] > 3 || m.More == 0 {
-		t.Fatalf("caps: %v, more %d", sides(m.Top), m.More)
+	hs = append(hs, leak.Habit{Habit: "screenshots", Causes: []string{"expiry"}, USD: 0.1, Count: 1}) // under 0.5%: not ranked
+	top := TopLeaks(model(t, leakReport(100, hs...)).Leak)
+	if got := strings.Join(sides(top), ","); got != "leak:big_output:measured,leak:no_map:measured,leak:let_repeat:measured" {
+		t.Fatalf("top: %s", got)
 	}
 }
 
@@ -173,11 +124,12 @@ func sides(fs []*Finding) []string {
 	return out
 }
 
-// Only standing rules are copyable: a single correction never; a requirement said in 2+ sessions (U#) yes; a
-// repeated instruction-file rule (I#) no; a draft on a missing-instruction event yes, labelled.
+// Only standing rules are copyable: a single correction never; a rule already in an instruction file (I#) no; a
+// draft on a missing-instruction event yes, labelled, de-duplicated; the catalogue's own lines as sourced.
 func TestCopyBlocksStandingRulesOnly(t *testing.T) {
+	t.Parallel()
 	m := model(t, nil, rec(t, "a", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: "never touch the schema", Quote: "I said no"}))
-	for _, f := range append(m.Findings, m.Leftovers...) {
+	for _, f := range drifts(m) {
 		for _, c := range f.Copy {
 			for _, l := range c.Lines {
 				if strings.Contains(l.Text, "schema") {
@@ -186,35 +138,22 @@ func TestCopyBlocksStandingRulesOnly(t *testing.T) {
 			}
 		}
 	}
-	chat := model(t, nil,
-		rec(t, "a", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: "keep the table", Quote: "q"}),
-		rec(t, "b", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: "Keep the table.", Quote: "q"}))
-	f := find(chat.Findings, "BROKE_SAID", true)
-	if f == nil || len(f.Copy) != 1 || f.Copy[0].Project != "p" || f.Copy[0].Lines[0].Kind != "repeat" || f.Copy[0].Lines[0].N != 2 || len(f.Copy[0].Lines[0].Refs) != 2 {
-		t.Fatalf("repeated U# requirement: %+v", f)
-	}
 	file := model(t, nil,
 		rec(t, "a", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "I3", IQuote: "keep the table", Quote: "q"}),
 		rec(t, "b", "claude", "q", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "I3", IQuote: "keep the table", Quote: "q"}))
-	f = find(file.Findings, "BROKE_SAID", true)
-	if f == nil || f.NCopy() != 0 || f.AdviceID != "drift.BROKE_SAID.file" || f.Repeated.From != "file" {
+	f := find(drifts(file), "BROKE_FILE")
+	if f == nil || len(f.Copy) != 0 || f.AdviceID != "drift.BROKE_SAID.file" {
 		t.Fatalf("repeated I# rule: %+v", f)
 	}
 	draft := model(t, nil,
 		rec(t, "a", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "missing_or_ambiguous_instruction", Size: "minor", Quote: "q", Fix: "Always add a changelog entry."}),
 		rec(t, "b", "claude", "r", ev{Loc: "U2", Rule: "R2a", Cause: "missing_or_ambiguous_instruction", Size: "minor", Quote: "q", Fix: "Always add a changelog entry"}))
-	f = find(draft.Findings, "PROMPT", false)
+	f = find(drifts(draft), "PROMPT")
 	if f == nil || len(f.Copy) != 1 || f.Copy[0].Project != "" || len(f.Copy[0].Lines) != 1 || f.Copy[0].Lines[0].Kind != "draft" || len(f.Copy[0].Lines[0].Refs) != 2 {
 		t.Fatalf("drafts de-duplicated into the user-level file: %+v", f)
 	}
-	// sourced instruction lines and settings
-	rs := model(t, nil, rec(t, "a", "codex", "p", ev{Loc: "U1", Rule: "R6a", Cause: "agent_error", Size: "major", Quote: "q"}))
-	f = find(rs.Findings, "RESERVED", false)
-	if f == nil || len(f.Settings) != 1 || f.Settings[0].S.File != "~/.codex/rules/default.rules" {
-		t.Fatalf("setting example: %+v", f)
-	}
 	fd := model(t, nil, rec(t, "a", "claude", "p", ev{Loc: "U1", Rule: "R6c", Cause: "agent_error", Size: "major", Quote: "q"}))
-	f = find(fd.Findings, "FALSE_DONE", false)
+	f = find(drifts(fd), "FALSE_DONE")
 	if f == nil || len(f.Copy) != 1 || f.Copy[0].Lines[0].Kind != "sourced" || f.Copy[0].Project != "" || f.Copy[0].Tool != "claude" {
 		t.Fatalf("sourced line: %+v", f)
 	}
@@ -222,15 +161,16 @@ func TestCopyBlocksStandingRulesOnly(t *testing.T) {
 
 // A finding shows the advice of the tools it came from (claude, then codex), and counter-evidence only for them.
 func TestPerToolAdvice(t *testing.T) {
+	t.Parallel()
 	m := model(t, nil,
 		rec(t, "a", "codex", "p", ev{Loc: "U1", Rule: "R3a", Cause: "agent_error", Size: "major", Quote: "q"}),
 		rec(t, "b", "claude", "p", ev{Loc: "U1", Rule: "R3a", Cause: "agent_error", Size: "major", Quote: "q"}))
-	f := find(m.Findings, "ASKED_ONLY", false)
+	f := find(drifts(m), "ASKED_ONLY")
 	if f == nil || len(f.Advice) != 2 || f.Advice[0].Tool != "claude" || f.Advice[1].Tool != "codex" {
 		t.Fatalf("both tools: %+v", f)
 	}
 	m = model(t, nil, rec(t, "a", "codex", "p", ev{Loc: "U1", Rule: "R3a", Cause: "agent_error", Size: "major", Quote: "q"}))
-	if f = find(m.Findings, "ASKED_ONLY", false); len(f.Advice) != 1 || f.Advice[0].Tool != "codex" {
+	if f = find(drifts(m), "ASKED_ONLY"); len(f.Advice) != 1 || f.Advice[0].Tool != "codex" {
 		t.Fatalf("codex only: %+v", f)
 	}
 	// leak: tools with at least 10% of the habit's direct dollars; long_break's Claude-only counter-evidence
@@ -258,6 +198,7 @@ func TestPerToolAdvice(t *testing.T) {
 }
 
 func TestMaskingCount(t *testing.T) {
+	t.Parallel()
 	secret := "ghp_" + strings.Repeat("a1B2c3D4e5", 4)
 	m := model(t, nil, rec(t, "a", "claude", "p", ev{Loc: "U1", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "use " + secret, Summary: "pasted " + secret,
 		ILoc: "U0", IQuote: "commit 3f786850e387550fdab836ed7e6dc881de23001b"}))
@@ -275,6 +216,7 @@ func TestMaskingCount(t *testing.T) {
 
 // Every warning slot appears when its fact is present, in Markdown and the terminal summary.
 func TestWarningSlots(t *testing.T) {
+	t.Parallel()
 	r := rec(t, "a", "claude", "p", ev{Loc: "U1", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "q"})
 	r.O.Set("rubric_source", py.String("custom"))
 	r.O.Set("judge_cli", py.String("claude 2.1.329"))
@@ -303,6 +245,7 @@ func TestWarningSlots(t *testing.T) {
 }
 
 func TestKorean(t *testing.T) {
+	t.Parallel()
 	m := NewModel(Input{Records: []py.Value{rec(t, "a", "claude", "p", ev{Loc: "U1", Rule: "R6c", Cause: "agent_error", Size: "major", Quote: "q"})},
 		Advice: advice.Builtin(), Lang: "ko", Now: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)})
 	md := Markdown(m)
@@ -319,6 +262,7 @@ func TestKorean(t *testing.T) {
 }
 
 func TestWrapByDisplayWidth(t *testing.T) {
+	t.Parallel()
 	got := Wrap("가나다 라마바 사아자", 14, "")
 	if len(got) != 2 || got[0] != "가나다 라마바" {
 		t.Fatalf("%q", got)
@@ -328,6 +272,7 @@ func TestWrapByDisplayWidth(t *testing.T) {
 // One self-contained file: no external script, stylesheet, font, image or @import; lower blocks are open in the
 // markup and closed by the script (so they stay readable without scripts and open for print and links).
 func TestHTMLSelfContainedAndCollapsible(t *testing.T) {
+	t.Parallel()
 	R := leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 3, Count: 4})
 	m := model(t, R, rec(t, "a", "claude", "p", ev{Loc: "U1", Rule: "R6c", Cause: "agent_error", Size: "major", Quote: `<img src="https://x/y.png">`}))
 	h, err := HTML(m)
@@ -365,6 +310,7 @@ func TestHTMLSelfContainedAndCollapsible(t *testing.T) {
 // Results judged before TaskRevision t2 carry English summaries, newer ones the user's language; a store with
 // both renders each summary as written, under one neutral label.
 func TestMixedSummaryLanguages(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ko"} {
 		m := NewModel(Input{Records: []py.Value{
 			rec(t, "old", "claude", "p", ev{Loc: "U1", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "q", Summary: "The agent removed a table."}),

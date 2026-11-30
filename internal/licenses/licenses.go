@@ -124,6 +124,7 @@ func goLicense() ([]string, error) {
 		}
 	}
 	if len(files) == 0 {
+		//lint:ignore ST1005 "Go" is a proper noun
 		return nil, fmt.Errorf("Go LICENSE not found near %s", root)
 	}
 	return files, nil

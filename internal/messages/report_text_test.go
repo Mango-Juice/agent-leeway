@@ -8,6 +8,7 @@ import (
 )
 
 func TestReportTextParity(t *testing.T) {
+	t.Parallel()
 	ph := regexp.MustCompile(`\{[a-z_0-9]+(:[^}]*)?\}`)
 	set := func(s string) string {
 		m := ph.FindAllString(s, -1)
@@ -33,6 +34,7 @@ func TestReportTextParity(t *testing.T) {
 }
 
 func TestStoryTextParity(t *testing.T) {
+	t.Parallel()
 	ph := regexp.MustCompile(`\{[a-z_0-9]+(:[^}]*)?\}`)
 	set := func(s string) string {
 		m := ph.FindAllString(s, -1)

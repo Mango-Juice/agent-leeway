@@ -7,9 +7,9 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
 )
 
-// Last review of PR #15 (8d5cdda): a relative path joins only a folder the call is said to run in (its workdir or
+// A relative path joins only a folder the call is said to run in (its workdir or
 // cwd, a cd, a -C); the shapes as Codex writes them.
-func TestCodexUseRelativeReview9(t *testing.T) {
+func TestCodexUseRelativeAsCodexWrites(t *testing.T) {
 	t.Setenv("HOME", "/home/u")        // privacy-ok: made-up path
 	t.Setenv("USERPROFILE", "/home/u") // privacy-ok: made-up path
 	list := []logs.SkillLine{

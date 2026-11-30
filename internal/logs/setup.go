@@ -8,7 +8,7 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
-// Setup is what one main-thread log file says about the setup sent with every request (docs/33 §5): counts,
+// Setup is what one main-thread log file says about the setup sent with every request: counts,
 // lengths, skill names and instruction-file paths, never their text. The record types read here are not
 // documented by either vendor; a record that is missing or shaped differently leaves its part unknown (At = NaT),
 // so the report shows nothing for it rather than a wrong "within".

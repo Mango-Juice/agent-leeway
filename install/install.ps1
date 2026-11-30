@@ -7,7 +7,8 @@
 # Optional: $env:LEEWAY_VERSION = 'v0.1.0' (default: latest), $env:LEEWAY_RELEASE_BASE = '<url>',
 # $env:LEEWAY_NO_SKILLS = '1' (install the program only).
 # Everything runs inside a script block, so nothing (variables, $ErrorActionPreference) is left in the caller's
-# session when it is run as `irm ... | iex`.
+# session when it is run as `irm ... | iex`; the one exception is TLS 1.2, added to the process-wide
+# [Net.ServicePointManager]::SecurityProtocol, which stays added (harmless: it only allows TLS 1.2).
 & {
   $ErrorActionPreference = 'Stop'
   # no progress bar: Windows PowerShell 5.1 draws it for every chunk and downloads several times slower with it

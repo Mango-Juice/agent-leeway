@@ -40,7 +40,7 @@ type preflightResult struct {
 // lock-down needs (from its --help output, and for Codex `codex features list`), and returns its version.
 // A missing flag is an error naming it: the judge is never run with a weaker command line.
 func Preflight(provider string) (string, error) {
-	if c := os.Getenv("LEEWAY_JUDGE_CMD"); c != "" {
+	if c := JudgeCmd(); c != "" {
 		return "LEEWAY_JUDGE_CMD", nil
 	}
 	preflightMu.Lock()
@@ -163,11 +163,9 @@ func versionNums(s string) []int {
 	return out
 }
 
-// ResetPreflight forgets earlier checks (tests of several CLI versions in one process).
-func ResetPreflight() { resetPreflight() }
-
-// resetPreflight forgets earlier checks (tests).
-func resetPreflight() {
+// ResetPreflight forgets earlier checks: tests of several CLI versions in one process (also the cli package's,
+// so it is exported).
+func ResetPreflight() {
 	preflightMu.Lock()
 	preflightDone = map[string]preflightResult{}
 	preflightMu.Unlock()

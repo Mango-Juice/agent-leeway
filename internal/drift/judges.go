@@ -64,7 +64,7 @@ func Families(tool string) []*Family {
 // Checked says whether an exact model id (or a tier) passed the fixed test set.
 func Checked(tierOrModel string) bool {
 	tool, m := splitTier(tierOrModel)
-	for _, t := range []string{"claude", "codex"} {
+	for _, t := range config.ToolNames() { // judges.json lists families for claude and codex
 		if tool != "" && t != tool {
 			continue
 		}
@@ -105,10 +105,12 @@ func splitTier(s string) (string, string) {
 	return tool, m
 }
 
+var digits = regexp.MustCompile(`\d+`)
+
 // verNums are the numbers in a model id, for "newest" ("gpt-6.2-astra" -> 6,2; "claude-opus-5-5" -> 5,5).
 func verNums(m string) []int {
 	var out []int
-	for _, x := range regexp.MustCompile(`\d+`).FindAllString(m, -1) {
+	for _, x := range digits.FindAllString(m, -1) {
 		n, _ := strconv.Atoi(x)
 		out = append(out, n)
 	}
@@ -283,7 +285,7 @@ func ModelName(tierOrModel string) string {
 // stable interface, so any failure returns nil and the first judge call decides instead.
 func CodexCatalog() (slugs []string, def string) {
 	exe, err := Resolve("codex")
-	if err != nil || os.Getenv("LEEWAY_JUDGE_CMD") != "" {
+	if err != nil || JudgeCmd() != "" {
 		return nil, ""
 	}
 	out, err := runText(exe, "debug", "models")

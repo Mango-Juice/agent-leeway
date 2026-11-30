@@ -6,11 +6,11 @@ import (
 	"strings"
 )
 
-// Sections 6 and 7 after the owner's readability review (docs/24 §19, round 8): one message per block, the
-// numbers on the bars with their denominators, the width used for two blocks side by side, and the reference
-// section shown outright. Only the session list is cut, to the five worst, with "show all" for the rest.
+// The HTML report's last two sections, "the whole picture" (6) and "look things up" (7): one message per block,
+// the numbers on the bars with their denominators, two blocks side by side, and the reference section shown
+// outright. Only the session list is cut, to the five worst, with "show all" for the rest.
 
-const css8 = `.sec.tall8{padding-bottom:120px}
+const sectionCSS = `.sec.tall8{padding-bottom:120px}
 .sec.fix6{padding-bottom:124px}
 .lead8{font-size:19px;line-height:1.45;margin-top:6px;max-width:34em}.lead8 b{font-weight:650}
 .pic8{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;margin-top:28px}
@@ -158,7 +158,7 @@ func (s *Story) lookSection() string {
 			evid := "ev-" + f.ID
 			if f.Side == "setup" {
 				fmt.Fprintf(&b, `<article class="card8" id="%s"><p class="k">%s</p><h4>%s</h4><p class="hk8">%s</p><p class="why8">%s %s</p><a class="btn8 noprint" href="#%s" data-ev="%s">%s →</a><div class="ev6" id="%s" data-title="%s">%s</div></article>`,
-					f.ID, E(s.setupCardK(f)), E(p.Action), E(p.Hook), E(p.Why), s.srcA(p), evid, evid, E(s.T("how_fix")), evid, E(p.Action), s.setupEvidence(f))
+					f.ID, E(s.setupCardK(f)), E(p.Action), E(p.Hook), s.whyHTML(f, p.Why), s.srcA(p), evid, evid, E(s.T("how_fix")), evid, E(p.Action), s.setupEvidence(f))
 				continue
 			}
 			fmt.Fprintf(&b, `<article class="card8" id="%s"><p class="k">%s · %s</p><h4>%s</h4><p class="why8">%s %s</p><a class="btn8 noprint" href="#%s" data-ev="%s">%s →</a><div class="ev6" id="%s" data-title="%s">%s</div></article>`,

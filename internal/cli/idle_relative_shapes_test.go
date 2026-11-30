@@ -7,8 +7,7 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
 )
 
-// Re-check of PR #15 (f13638b): narrowing a relative path to the folder the call runs in must keep every use the
-// earlier rule (5e1eb1b) counted. The folder a call runs in is a cd/pushd/Set-Location target (also after
+// Narrowing a relative path to the folder the call runs in must keep every use the earlier, wider rule counted. The folder a call runs in is a cd/pushd/Set-Location target (also after
 // "cd --"), an env/make/git -C or env --chdir target, the call's workdir or cwd (a JSON field, or a key in a
 // code-mode script), or a string leaf that is one absolute path.
 func TestCodexUseRelativeShapes(t *testing.T) {

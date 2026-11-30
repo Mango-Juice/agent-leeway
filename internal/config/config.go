@@ -2,23 +2,29 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // Price is USD per 1M tokens: input, cache read, cache write, output (the legacy four-number form).
 type Price struct{ In, Read, Write, Out float64 }
 
-// Legacy selects the reference implementation's pricing (research/oracle): its own price table, every
-// response priced by its thread's first model, a fixed cache lifetime per tool, and the old judge prices.
-// Only the parity tests set it; the product uses the price table in internal/assets/prices.json.
+// Legacy selects the reference implementation's pricing (the Python reference, not in this repository): its own price
+// table, every response priced by its thread's first model, a fixed cache lifetime per tool, and the old judge
+// prices. Only the parity tests set it; the product uses the price table in internal/assets/prices.json.
 var Legacy bool
 
 // legacyPrices is the reference's table, frozen for the parity tests.
@@ -340,18 +346,80 @@ func Origin() OriginRules {
 	return r
 }
 
-// UserSettings reads settings.json (empty when missing or unreadable).
-func UserSettings() Settings {
-	var s Settings
-	b, err := os.ReadFile(filepath.Join(ConfigDir(), "settings.json"))
+// settingsFile is settings.json as last read, kept while it is the same file (os.SameFile: an editor that saves
+// by writing a new file and renaming it is seen) with the same size and modification time: a run asks for the
+// settings a dozen times, and the file is read once. An edit in place that keeps both size and time is missed.
+var settingsFile struct {
+	sync.Mutex
+	path    string
+	info    os.FileInfo
+	content []byte
+}
+
+func settingsBytes() ([]byte, error) {
+	p := SettingsPath()
+	fi, err := os.Stat(p)
 	if err != nil {
-		return s
+		return nil, err
 	}
-	dec := json.NewDecoder(strings.NewReader(string(b)))
-	dec.UseNumber() // rubric_settings numbers keep their spelling ("4" stays 4, as Python's str() writes it)
-	_ = dec.Decode(&s)
+	f := &settingsFile
+	f.Lock()
+	defer f.Unlock()
+	if f.content != nil && f.path == p && os.SameFile(f.info, fi) && f.info.Size() == fi.Size() && f.info.ModTime().Equal(fi.ModTime()) {
+		return f.content, nil
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	f.path, f.info, f.content = p, fi, b
+	return b, nil
+}
+
+// UserSettings reads settings.json (empty when missing or unreadable). Each call decodes it anew, so a caller may
+// change what it gets.
+func UserSettings() Settings {
+	s, _ := userSettings()
 	return s
 }
+
+func userSettings() (Settings, error) {
+	var s Settings
+	b, err := settingsBytes()
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			err = nil // no settings.json: the defaults, nothing to say
+		}
+		return s, err
+	}
+	b = bytes.TrimPrefix(b, []byte("\uFEFF")) // a byte order mark (older Windows editors) is not part of the JSON
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber() // rubric_settings numbers keep their spelling ("4" stays 4, as Python's str() writes it)
+	if err := dec.Decode(&s); err != nil {
+		if err == io.EOF { // an empty file is no settings
+			err = nil
+		}
+		return s, err
+	}
+	if _, err := dec.Token(); err != io.EOF { // the settings apply; what follows them is not read
+		return s, ErrSettingsTrailing
+	}
+	return s, nil
+}
+
+// ErrSettingsTrailing is a settings.json with more text after its settings object: the object applies, the rest
+// is not read.
+var ErrSettingsTrailing = errors.New("text after the settings is ignored")
+
+// SettingsError is why settings.json could not be read or decoded (nil when it is fine or there is none). The
+// settings are then empty or partly read (ErrSettingsTrailing: read, with text after them); the commands say so once.
+func SettingsError() error {
+	_, err := userSettings()
+	return err
+}
+
+// SettingsPath is the settings.json Leeway reads.
+func SettingsPath() string { return filepath.Join(ConfigDir(), "settings.json") }
 
 // Now is the current time; LEEWAY_NOW=<RFC 3339 time> fixes it (reproducible test runs).
 func Now() time.Time {
@@ -394,10 +462,18 @@ func Language(flag string) string {
 // ValidLanguage says whether a --lang value names a supported language.
 func ValidLanguage(v string) bool { return v == "" || langOf(v) != "" }
 
-// DefaultGrouping is whether the grouping step runs for each tool when settings.json and --grouping say nothing.
-// Both on: prompt g2 passed the pre-registered re-check for both providers (docs/27 §12-13), after g1 had kept
-// Claude Code off (docs/27 §8).
-var DefaultGrouping = map[string]bool{"claude": true, "codex": true}
+// DefaultGrouping is whether the grouping step runs for each tool when settings.json and --grouping say nothing:
+// on for every tool it groups (GroupedTools). On for both since the second grouping prompt passed its re-check
+// for both providers, decided before the run; the first had kept Claude Code off (docs/validation.md, "Grouping").
+var DefaultGrouping = defaultGrouping()
+
+func defaultGrouping() map[string]bool {
+	out := map[string]bool{}
+	for _, t := range GroupedTools() {
+		out[t] = true
+	}
+	return out
+}
 
 // Grouping is the grouping step's state per tool: the defaults, then settings.json "grouping", then flag
 // ("claude=on,codex=off"; "all=off" for every tool). An unknown tool or value is an error.
@@ -425,12 +501,12 @@ func Grouping(flag string) (map[string]bool, error) {
 		default:
 			return nil, fmt.Errorf("--grouping: use tool=on or tool=off (tools: claude, codex, all), not %q", part)
 		}
-		switch k = strings.TrimSpace(k); k {
-		case "all":
+		switch k = strings.TrimSpace(k); {
+		case k == "all":
 			for t := range out {
 				out[t] = on
 			}
-		case "claude", "codex":
+		case slices.Contains(GroupedTools(), k):
 			out[k] = on
 		default:
 			return nil, fmt.Errorf("--grouping: unknown tool %q", k)

@@ -1,6 +1,6 @@
 // Package messages holds all user-facing text (English). Templates use Python format syntax
 // ({name}, {usd:,.2f}, ...) and are filled with py.Format. A translation replaces the values only.
-// Generated once from the Python reference (research/oracle/gen_messages.py); edit here from now on.
+// Generated once from the Python reference implementation's messages; edited here since.
 package messages
 
 // Automation is AUTOMATION.
@@ -36,24 +36,8 @@ var Causes = map[string][2]string{
 	"image":         {"Screenshots left in the conversation", "Screenshots and other images stayed in the context and were re-read by every later response until compaction ({n} in all). Taking them is fine; once the visual check is done, compact or start a new session."},
 }
 
-// CauseClass is CAUSE_CLASS.
-var CauseClass = map[string]string{
-	"agent_side":     "agent-side",
-	"prompt_side":    "prompt-side",
-	"undeterminable": "undeterminable",
-}
-
-// CauseDetail is CAUSE_DETAIL.
-var CauseDetail = map[string]string{
-	"instruction_violation":            "instruction violated",
-	"missing_or_ambiguous_instruction": "instruction missing or ambiguous",
-	"agent_error":                      "agent error",
-	"undeterminable":                   "undeterminable",
-}
-
 // Cli is CLI.
 var Cli = map[string]string{
-	"description":      "Occasional check-up of your AI coding agent logs (Claude Code, Codex): mechanical cost leaks and intent drift.",
 	"since_format":     "--since format: 30d, 2w, 12h",
 	"rubric_exists":    "{path} already exists; nothing was changed. Use another name, or add --force to replace it (the old file is kept as a backup).",
 	"rubric_backed_up": "Kept the previous file as {path}.",
@@ -86,9 +70,9 @@ var Cli = map[string]string{
 		"  - drift adds the current CLAUDE.md, CLAUDE.local.md and AGENTS.md files of the project folder (and your global CLAUDE.md) to Claude Code sessions whose log has none; --no-current-instructions turns this off.\n" +
 		"  - For screenshots left in a conversation, only each image's width and height are read, from its header in the log: the first bytes for PNG, GIF and WebP; for a JPEG, the segment headers up to the frame header, at most 4 MB and 64 segments in. The image is never decoded, stored, hashed or sent.\n" +
 		"  - Every command runs `git rev-parse` (read-only) in project folders found in the logs (for agy, also the workspace from its database), to name projects.\n" +
-		"  - Antigravity CLI: agy's conversation database (conversations/<id>.db and its -wal) is read only for a conversation with a single message, to tell Leeway's own judge runs by their folder, and for a conversation whose transcript gives no working folder, to take the workspace agy stored (not when the database or its -wal is over 64 MB, and only a folder that exists and is not your home folder). Only that workspace path is used: the full path stays in the local cache of parsed logs and the report shows the project name made from it. Nothing else from the database is kept.\n" +
+		"  - Antigravity CLI: agy's conversation database (conversations/<id>.db and its -wal) is read only for a conversation with a single message, to tell Leeway's own judge runs by their folder, and for a conversation whose transcript gives no working folder (and, for the Antigravity CLI rows of \"Your setup\", for each agy project's sessions from the newest back, until one has a stored workspace), to take the workspace agy stored (not when the database or its -wal is over 64 MB, and only a folder that exists and is not your home folder). Only that workspace path is used: the full path stays in the local cache of parsed logs and the report shows the project name made from it. Nothing else from the database is kept.\n" +
 		"  - `report` reads one setting from Claude Code's settings.json, cleanupPeriodDays (how long Claude Code keeps transcripts), and that file's date, to tell deleted logs from no use. It saves each window's cost in numbers only (spend, waste, per-habit amounts, session count; no text) as compare/*.json in the cache, to compare with later when Claude Code has deleted those logs.\n" +
-		"  - For \"Your setup\", `report` reads only skillOverrides from Claude Code's user, project and local settings.json, and only the project_doc_max_bytes line of Codex's config.toml. From the logs it uses skill counts, the names of skills listed without a description, the names of the skills you invoked and how many times, CLAUDE.md line counts and paths, and the AGENTS.md size and whether it ends with a line break; for Codex, the listed skills' names and folders, and from tool-call inputs the folder names after a skills or .system folder and the folders holding a SKILL.md or scripts (only names of letters, digits and . _ - + @), and unsalted 64-bit hashes of the folder paths they pass through and of the folder a call runs in joined with up to the first three parts of a relative path in it (to recognize a skill's whole path; a known path can be hashed and compared). No command or other text is kept. These stay in the local cache of parsed logs and in your report, never in the comparison records.\n" +
+		"  - For \"Your setup\", `report` reads only skillOverrides from Claude Code's user, project and local settings.json, and only the project_doc_max_bytes line of Codex's config.toml. For the Antigravity CLI rows it reads, when the report is made, the workspace agy stored for each agy project (from the conversation database, as above). From there up to the repository root and in ~/.gemini it reads AGENTS.md, GEMINI.md and rules/*.md whole in memory, to count their bytes and read the frontmatter at the top of each file in rules/, and sees whether a rules.json is there; from the repository root's .gemini/config.json, read whole, it uses only the value personal_customization_dir, fills in your user name and sees whether that folder exists. Included files are not opened. Only file names, byte counts and why a file was flagged are kept, in the report only. From the logs it uses skill counts, the names of skills listed without a description, the names of the skills you invoked and how many times, CLAUDE.md line counts and paths, and the AGENTS.md size and whether it ends with a line break; for Codex, the listed skills' names and folders, and from tool-call inputs the folder names after a skills or .system folder and the folders holding a SKILL.md or scripts (only names of letters, digits and . _ - + @), and unsalted 64-bit hashes of the folder paths they pass through and of the folder a call runs in joined with up to the first three parts of a relative path in it (to recognize a skill's whole path; a known path can be hashed and compared). No command or other text is kept. These stay in the local cache of parsed logs and in your report, never in the comparison records.\n" +
 		"  - After each in-depth check, drift appends a numbers-only record per tool to compare/checks.jsonl in the cache; report can append one too when it rebuilds a record from a 0.1.5/0.1.6 check. A record holds counts, the judging model and rubric, the window, how sessions were chosen, the scope, and the dates and session ids of the checked sessions (stored as they are; the results cache already holds them). One project is stored as a hash of its name with a random salt made once per install (compare/salt), never the name. Each report also saves its cost in numbers (with the largest single session's share) as compare/*.json. No text, no paths; records older than 400 days are deleted.\n" +
 		"  - LEEWAY_JUDGE_CMD, when set, replaces the judge CLIs with a local program (drift says so); LEEWAY_RELEASE_API changes where `self-update --check` asks.\n" +
 		"  - Prices come from a local table ({prices}); nothing is fetched.",
@@ -107,6 +91,10 @@ var Cli = map[string]string{
 	"skip_unreadable_n":     "Skipped {n} log files that could not be opened.",
 	"broken_lines":          "Note: {n} log lines were not JSON objects (often a session still being written) and were skipped.",
 	"unknown_records":       "Note: {n} log records of a type this version does not know were ignored ({kinds}). A newer agent version may log differently; please report it.",
+	"settings_unreadable":   "Warning: {path} could not be read ({err}); its settings may not apply.",
+	"prices_unreadable":     "Warning: {path} could not be read ({err}); the built-in table is used.",
+	"settings_trailing":     "Warning: {path} has more text after its settings; only the first JSON object is used.",
+	"compare_unsaved":       "Warning: a comparison record could not be saved ({msg}); until the cache folder can be written, later reports may not compare with this run.",
 	"usage_format_changed":  "Warning: {n} Codex logs record token usage only in a newer format this version does not read; their spend is missing from the totals.",
 }
 
@@ -172,6 +160,7 @@ var Drift = map[string]string{
 	"group_limit":           "Grouping, {tool}: stopped by a usage limit; the report uses the problems one by one.",
 	"group_not_run":         "Grouping, {tool}: not run ({msg}).",
 	"group_failed":          "Grouping, {tool}: failed ({msg}); the report uses the problems one by one.",
+	"group_unsaved":         "Grouping, {tool}: the result could not be saved ({msg}); the report uses the problems one by one.",
 	"group_done":            "Grouping, {tool}: {n} theme(s) across sessions.",
 	"group_done_dropped":    "Grouping, {tool}: {n} theme(s) across sessions, {d} dropped by the checks.",
 	"stale_prices":          "Note: the price table is {days} days old (read {read}); compare `agent-leeway prices` with the providers' pages, or update agent-leeway.",
@@ -190,6 +179,7 @@ var Drift = map[string]string{
 	"judged":                "{n} checked, actual cost ${usd:.2f}{reason}",
 	"stopped":               " · stopped: {reason}",
 	"resume_hint":           "Run the same command again to continue; sessions already judged are skipped.",
+	"resume_hint_unsaved":   "Once the cache folder can be written again, run the same command to continue; sessions already judged are skipped.",
 	"stop_budget":           "budget cap ${b:.2f} reached",
 	"stop_limit":            "the provider answered with a usage-limit response; stopped immediately ({msg})",
 	"stop_cancel":           "cancelled (calls that were running are not recorded; rerun to continue)",
@@ -209,6 +199,7 @@ var Drift = map[string]string{
 	"judge_model_tool":      "Expected judging model for {tool} sessions: {name}",
 	"model_newest":          " (newest)",
 	"stop_config":           "the judge CLI could not be run safely: {msg}",
+	"stop_unsaved":          "a judgment could not be saved ({msg}); no further session is judged, so nothing more is spent (that call's cost is counted)",
 	"stop_fail":             "two judge calls failed in a row; last error: {err} (check the cause, then rerun to continue)",
 	"progress":              "  {i}/{n} {tool} {project}: {verdict} (${usd:.3f})",
 	"failed":                "  failed: {tier} ({err})",
@@ -315,38 +306,8 @@ var MoneyNote = "Amounts are USD at the providers' API list prices (price table 
 // Privacy is PRIVACY.
 var Privacy = "Privacy: logs, cache and reports stay on this computer. Two things go out: the in-depth check sends each selected session to its own provider's official CLI (claude -p or codex exec), which sends it wherever that CLI is set up to (its logged-in account, or a base URL or proxy you configured) together with the CLI's own telemetry, and then makes one grouping call per provider with that provider's judged problems (the same quotes the judge already saw, plus its summaries; --no-grouping skips it); and `self-update --check` asks GitHub for the latest release tag. Nothing else opens a network connection (`privacy` lists the details)."
 
-// Report is REPORT.
-var Report = map[string]string{
-	"title":         "{name} report",
-	"meta":          "{now} · {window} · {name} {version}",
-	"leak_title":    "Leak check",
-	"drift_title":   "In-depth check",
-	"drift_empty":   "No judged sessions yet. Run the `drift` command to fill this section.",
-	"models":        "- Judging model: {models}",
-	"model_item":    "{m} ({n} sessions)",
-	"partial":       "- {n} sessions were longer than the judge input limit and were judged with the middle omitted ({k:,}k characters left out).",
-	"rubric_custom": " (custom rubric)",
-	"rubric":        "- Rubric: {ver}",
-	"warning":       "- **Warning**: {msg}",
-	"citations":     "- Citation check: {q} quotes, {bad} not found in the transcript; {dropped} events dropped because none of their quotes were found",
-	"instr_current": "- {n} Claude sessions were judged with the current instruction files applied to past sessions (if they changed since, \"instruction violated\" may be wrong).",
-	"totals":        "{n} sessions: {verdicts}",
-	"causes":        "Events by cause: {classes} (detail: {details}) · defect reports (counted separately from events): {defects}",
-	"session_head":  "### {verdict} · {tool} · {project} (`{key}`, {tier})",
-	"event":         "- {loc} [{cls}: {detail}, {size} drift, {rule}{instr}] {summary}{quote}",
-	"event_instr":   ", instruction {loc}",
-	"event_quote":   " - evidence: \"{q}\"",
-	"defect":        "- {loc} [defect report] {summary}",
-	"fixes_title":   "### Sentences to consider adding to your instructions (from \"instruction missing or ambiguous\" events)",
-	"fix":           "- ({project}) {s}",
-	"limits_title":  "### Known limitations",
-	"window":        "last {since}",
-	"cli_leak":      "Leak: ${leak:,.2f} of ${total:,.2f} spend ({pct:.1%}) · direct ${h:,.2f}, automation ${a:,.2f}",
-	"cli_habit":     "  - {label}: {n:,} times, ${usd:,.2f}",
-	"cli_drift":     "Drift: {n} sessions · {verdicts} · {defects} defect reports",
-	"cli_no_drift":  "Drift: no judged sessions (run `drift`, or `report --run-drift`)",
-	"cli_files":     "Report: {md}\n        {html}",
-}
+// PrivacyAgy is Privacy when Antigravity CLI sessions are among those judged: where each session goes.
+var PrivacyAgy = "Privacy: logs, cache and reports stay on this computer. Two things go out: the in-depth check sends each selected session to the official CLI of the judge chosen for it (claude -p or codex exec for their own sessions; for Antigravity CLI sessions agy itself, or the CLI --model agy= names), which sends it wherever that CLI is set up to (its logged-in account, or a base URL or proxy you configured) together with the CLI's own telemetry, and then makes one grouping call per provider with that provider's judged problems (the same quotes the judge already saw, plus its summaries; --no-grouping skips it); and `self-update --check` asks GitHub for the latest release tag. Nothing else opens a network connection (`privacy` lists the details)."
 
 // ShortCause is SHORT_CAUSE.
 var ShortCause = map[string]string{
@@ -358,12 +319,6 @@ var ShortCause = map[string]string{
 	"reread":        "re-read",
 	"oversize":      "oversized output",
 	"image":         "screenshots kept",
-}
-
-// Size is SIZE.
-var Size = map[string]string{
-	"major": "major",
-	"minor": "minor",
 }
 
 // Tool is TOOL.

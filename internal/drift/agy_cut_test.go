@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Mango-Juice/agent-leeway/internal/config"
+	"github.com/Mango-Juice/agent-leeway/internal/testfake"
 )
 
 // The init watch finds the conversation id however the stream is split, once, and never fails a write.
@@ -42,17 +43,15 @@ func TestAgyStartedRecordedEarly(t *testing.T) {
 		defer close(done)
 		_, _, _, _ = Call(ctx, "agy:gemini-4-neon-high", Task, "x", time.Minute)
 	}()
-	seen := false
-	for i := 0; i < 200 && !seen; i++ {
+	seen := testfake.WaitFor(func() bool {
 		select {
 		case <-done:
 			t.Fatal("the call returned before the started record was seen")
 		default:
 		}
 		b, _ := os.ReadFile(AgyJudgeLog())
-		seen = strings.Contains(string(b), `"outcome":"started"`) && strings.Contains(string(b), "7a9e0000-0000-4000-8000-00000000f001")
-		time.Sleep(20 * time.Millisecond)
-	}
+		return strings.Contains(string(b), `"outcome":"started"`) && strings.Contains(string(b), "7a9e0000-0000-4000-8000-00000000f001")
+	})
 	if !seen {
 		t.Error("no started record while the run was going")
 	}
@@ -386,6 +385,18 @@ func limitAfterStart(t *testing.T) context.Context {
 	return deadlineCtx{ctx}
 }
 
+// limitAfterFile is a context whose time limit runs out once the file exists (a fake's mark that it reached a
+// step), however long that takes; after a minute it runs out anyway and the test fails on what it sees.
+func limitAfterFile(t *testing.T, path string) context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() {
+		defer cancel()
+		testfake.WaitFor(func() bool { _, err := os.Stat(path); return err == nil })
+	}()
+	return deadlineCtx{ctx}
+}
+
 // runStarted is closed once the fake agy run is where these tests end it: Leeway recorded it as started, and the
 // fake saved its transcript (unless the test told it to save none). It waits for those two facts, not for a time,
 // so a slow runner or a race build gets the same run; after a minute it gives up and the test fails on what it sees.
@@ -394,7 +405,7 @@ func runStarted(t *testing.T) <-chan struct{} {
 	none := os.Getenv("LEEWAY_FAKE_AGY_NOTRANSCRIPT") != ""
 	go func() {
 		defer close(done)
-		for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		testfake.WaitFor(func() bool {
 			b, _ := os.ReadFile(AgyJudgeLog())
 			for _, line := range strings.Split(string(b), "\n") {
 				var c AgyCheck
@@ -402,14 +413,15 @@ func runStarted(t *testing.T) <-chan struct{} {
 					continue
 				}
 				if none {
-					return
+					return true
 				}
 				p := filepath.Join(agyBrain(), c.Conversation, ".system_generated", "logs", "transcript_full.jsonl")
 				if fi, err := os.Stat(p); err == nil && fi.Size() > 0 {
-					return
+					return true
 				}
 			}
-		}
+			return false
+		})
 	}()
 	return done
 }

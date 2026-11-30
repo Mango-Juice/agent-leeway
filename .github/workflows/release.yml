@@ -18,6 +18,7 @@ permissions: {}
 jobs:
   test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -36,6 +37,7 @@ jobs:
   build:
     needs: test
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write     # create the draft release and upload its assets
     steps:
@@ -46,6 +48,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false    # a job that can write the release builds from a clean module and build cache
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
@@ -60,6 +63,7 @@ jobs:
   attest:
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       id-token: write     # OIDC token used to sign the attestation
       attestations: write # store the attestation

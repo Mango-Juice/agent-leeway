@@ -107,7 +107,7 @@ func TestImagesInResults(t *testing.T) {
 	}
 }
 
-// B9: a crafted JPEG with endless empty segments is given up on quickly: the scan follows at most maxJPEGSegments
+// A crafted JPEG with endless empty segments is given up on quickly: the scan follows at most maxJPEGSegments
 // segment headers, so its work is bounded by a count, not by how fast the runner is. A frame header right inside
 // the cap is read, one just past it is not, and 200,000 empty segments are not read through.
 func TestJPEGSegmentCap(t *testing.T) {

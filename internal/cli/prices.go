@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/Mango-Juice/agent-leeway/internal/assets"
 	"github.com/Mango-Juice/agent-leeway/internal/config"
+	"github.com/Mango-Juice/agent-leeway/internal/messages"
 )
 
 func init() {
@@ -27,15 +29,16 @@ func cmdPrices(args []string, out, errw io.Writer) int {
 			fmt.Fprintf(errw, "%s already exists; edit it directly.\n", p)
 			return 1
 		}
-		if err := os.MkdirAll(config.ConfigDir(), 0o700); err == nil {
+		err := os.MkdirAll(config.ConfigDir(), 0o700)
+		if err == nil {
 			err = os.WriteFile(p, assets.Prices, 0o644)
-			if err == nil {
-				fmt.Fprintf(out, "Wrote %s. Change a row (and its \"read\" date); agent-leeway uses this file instead of the built-in table.\n", p)
-				return 0
-			}
 		}
-		fmt.Fprintf(errw, "could not write %s\n", p)
-		return 1
+		if err != nil {
+			fmt.Fprintf(errw, "could not write %s: %v\n", p, err)
+			return 1
+		}
+		fmt.Fprintf(out, "Wrote %s. Change a row (and its \"read\" date); agent-leeway uses this file instead of the built-in table.\n", p)
+		return 0
 	}
 	t := config.Prices()
 	src := "built in"
@@ -43,10 +46,16 @@ func cmdPrices(args []string, out, errw io.Writer) int {
 		src = t.Path
 	}
 	if err := config.PricesError(); err != nil {
-		fmt.Fprintf(errw, "Warning: %s could not be read (%v); the built-in table is used.\n", config.PricesPath(), err)
+		fmt.Fprintln(errw, fmtT(messages.CliIn(config.Language(""), "prices_unreadable"), "path", config.PricesPath(), "err", err.Error()))
 	}
 	fmt.Fprintf(out, "Price table (%s), read %s. USD per million tokens: input / cache read / cache write / output.\n", src, t.Read)
-	fmt.Fprintf(out, "Unknown models are priced like: Claude Code %s, Codex %s (and reported).\n\n", t.Fallback["claude"], t.Fallback["codex"])
+	var like []string
+	for _, k := range []struct{ tool, name string }{{"claude", "Claude Code"}, {"codex", "Codex"}, {"agy", "Antigravity CLI"}} {
+		if m := t.Fallback[k.tool]; m != "" { // a prices.json made before the Antigravity CLI may have no agy row
+			like = append(like, k.name+" "+m)
+		}
+	}
+	fmt.Fprintf(out, "Unknown models are priced like: %s (and reported).\n\n", strings.Join(like, ", "))
 	for _, m := range t.Models {
 		w := fmt.Sprintf("%g", m.CacheWrite)
 		if m.Provider == "anthropic" {
@@ -74,8 +83,11 @@ func cmdPrices(args []string, out, errw io.Writer) int {
 			fmt.Fprintln(out, "  "+m.Source)
 		}
 	}
-	for _, k := range []string{"claude_source", "openai_source"} {
-		fmt.Fprintln(out, "  "+t.Caching[k])
+	for _, k := range []string{"claude_source", "openai_source", "google_source"} {
+		if v := t.Caching[k]; v != "" && !seen[v] {
+			seen[v] = true
+			fmt.Fprintln(out, "  "+v)
+		}
 	}
 	return 0
 }

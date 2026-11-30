@@ -96,7 +96,7 @@ How the checks work: [docs/how-it-works.md](docs/how-it-works.md).
 
 ## What leaves your computer, and what it costs
 
-- The cost check and `report` send nothing and cost nothing.
+- The cost check and `report` send nothing and cost nothing. They read the logs; for the Antigravity CLI, `report` also reads its instruction and rule files (`GEMINI.md`, `AGENTS.md`, `rules/*.md`) to count their bytes and check the frontmatter at the top, never keeping their text.
 - The in-depth check sends excerpts of the sessions you approve to Anthropic or OpenAI, through your own `claude` or `codex` CLI and login. The in-depth check of Antigravity CLI sessions is off by default, following Google's usage guidance; you can choose to judge them with `claude`, `codex` or your own `agy` (`--model agy=...`, see [docs/privacy.md](docs/privacy.md#antigravity-cli-sessions-experimental-log-reading)).
 - It makes one call per session, plus one for Claude Code and one for Codex to group the results.
 - On a subscription, this uses your plan. With an API key, it costs about $0.15 to $0.35 per session (about $8 to $18 for the default 50).

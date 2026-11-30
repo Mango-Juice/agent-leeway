@@ -129,12 +129,13 @@ func FisherP(k1, n1, k2, n2 int) float64 {
 	return math.Min(sum, 1)
 }
 
+var digits = regexp.MustCompile(`\d+`)
+
 // newerModel says whether model a is a newer version than b of the same family: their version numbers compared
 // part by part ("claude-opus-5-6" after "claude-opus-5-5", "gpt-6.3-astra" after "gpt-6.2-astra"). false when either
 // has no version.
 func newerModel(a, b string) bool {
-	num := regexp.MustCompile(`\d+`)
-	x, y := num.FindAllString(a, -1), num.FindAllString(b, -1)
+	x, y := digits.FindAllString(a, -1), digits.FindAllString(b, -1)
 	if len(x) == 0 || len(y) == 0 {
 		return false
 	}

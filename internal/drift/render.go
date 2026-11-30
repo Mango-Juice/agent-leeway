@@ -159,7 +159,7 @@ type reply struct {
 }
 
 // agentMessages lists the agent's visible replies in a root thread file. Unlike the reference, a broken line
-// is skipped instead of ending the scan (docs/17).
+// is skipped instead of ending the scan.
 func agentMessages(tool, path string) []reply {
 	var out []reply
 	_ = logs.ReadRawLines(path, func(line string) {

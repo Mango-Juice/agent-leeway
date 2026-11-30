@@ -42,6 +42,7 @@ func judged(t *testing.T, n, serious int) []py.Value {
 // Cut-offs are inclusive (exactly 10% is good, exactly 5% of spend is good); fewer than 5 judged sessions gives no
 // drift rating; the overall rating is the worse one; the distance line says how far Good is.
 func TestStatusLevels(t *testing.T) {
+	t.Parallel()
 	s := storyOf(t, leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 5, Count: 1}), nil, judged(t, 10, 1)...)
 	if s.St.Drift != "good" || s.St.Cost != "good" || s.St.Overall != "good" || s.St.DDrift != s.T("d_best") {
 		t.Fatalf("%+v", s.St)
@@ -63,6 +64,7 @@ func TestStatusLevels(t *testing.T) {
 // "Went against what you said" splits by where the instruction lived; a rule already in a file never gets
 // "write it down" or a draft.
 func TestSplitAndFileAdvice(t *testing.T) {
+	t.Parallel()
 	s := storyOf(t, nil, nil,
 		rec(t, "a", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "I3", IQuote: "Never edit generated files", Quote: "you edited the generated file again"}),
 		rec(t, "b", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "I3", IQuote: "never edit generated files!", Quote: "the generated file was edited"}),
@@ -94,6 +96,7 @@ func TestSplitAndFileAdvice(t *testing.T) {
 // One session repeating a request twice is not repetition; the example follows the score; a quote that is a link
 // is never chosen.
 func TestThingExampleRules(t *testing.T) {
+	t.Parallel()
 	s := storyOf(t, nil, nil,
 		rec(t, "a", "claude", "p",
 			ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "minor", ILoc: "U1", IQuote: "use the staging database", Quote: "staging, please"},
@@ -109,6 +112,7 @@ func TestThingExampleRules(t *testing.T) {
 // A stored grouping (theme) that spans two of a finding's sessions names the thing, with its draft rule; the
 // quote shown is the user's stored words; themes of events not in the report, or of one session, are ignored.
 func TestThemesFromGrouping(t *testing.T) {
+	t.Parallel()
 	recs := []py.Value{
 		rec(t, "a", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: "숫자는 원문에서만 가져와", Quote: "숫자를 지어내지 마"}),
 		rec(t, "b", "claude", "p", ev{Loc: "U3", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: "근거 없는 수치는 쓰지 마", Quote: "출처 없는 숫자가 또 있네"}),
@@ -168,6 +172,7 @@ func TestThemesFromGrouping(t *testing.T) {
 
 // The fixes leave out agent mistakes, and the worse-rated axis goes first.
 func TestFirstThree(t *testing.T) {
+	t.Parallel()
 	recs := judged(t, 10, 1)
 	recs = append(recs,
 		withVerdict(rec(t, "x", "claude", "p", ev{Loc: "U1", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "wrong again, fix it"}), "minor_drift"),
@@ -180,6 +185,7 @@ func TestFirstThree(t *testing.T) {
 }
 
 func TestGoingWell(t *testing.T) {
+	t.Parallel()
 	recs := judged(t, 10, 2)
 	s := storyOf(t, leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 3, Count: 1}), nil, recs...)
 	keys := ""
@@ -197,6 +203,7 @@ func TestGoingWell(t *testing.T) {
 
 // Evidence: one case per session, readable quotes only.
 func TestPickEvents(t *testing.T) {
+	t.Parallel()
 	s := storyOf(t, nil, nil,
 		rec(t, "a", "claude", "p", ev{Loc: "U1", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "https://example.com/x"},
 			ev{Loc: "U2", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "please fix the failing test"},
@@ -210,6 +217,7 @@ func TestPickEvents(t *testing.T) {
 
 // One judge: one strip and no do-not-compare line; two: both. Left-out sessions are named with the flag.
 func TestJudgesAndLeftOut(t *testing.T) {
+	t.Parallel()
 	one := storyOf(t, nil, nil, judged(t, 5, 1)...)
 	if h := one.HTML(); strings.Contains(h, one.T("judge_note")) || strings.Count(h, `class="jrow"`) != 1 {
 		t.Error("one judge: no do-not-compare line, one strip")
@@ -232,6 +240,7 @@ func TestJudgesAndLeftOut(t *testing.T) {
 
 // The terminal summary stays short.
 func TestTerminalLength(t *testing.T) {
+	t.Parallel()
 	recs := judged(t, 10, 3)
 	recs = append(recs, rec(t, "z", "claude", "p", ev{Loc: "U1", Rule: "R6c", Cause: "agent_error", Size: "major", Quote: "it was not done at all"}))
 	m := NewModel(Input{Leak: leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 9, Count: 3}), Records: recs, Advice: advice.Builtin(), Lang: "ko"})
@@ -240,8 +249,9 @@ func TestTerminalLength(t *testing.T) {
 	}
 }
 
-// The validation rule for stored themes (§12.R7 item 2).
+// The validation rule for stored themes (ValidTheme).
 func TestThemeValidation(t *testing.T) {
+	t.Parallel()
 	m := NewModel(Input{Records: []py.Value{
 		rec(t, "a", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: "keep it", Quote: "kept?"}),
 		rec(t, "b", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "I1", IQuote: "keep it always", Quote: "again"}),
@@ -288,6 +298,7 @@ func TestThemeValidation(t *testing.T) {
 // Text budget of the first screen: at most 75 English words and 155 Hangul syllables
 // of visible text, measured on the fixture reports (plain and themed); and the terminal stays at 16 lines or less.
 func TestFirstScreenBudget(t *testing.T) {
+	t.Parallel()
 	tag := regexp.MustCompile(`<[^>]+>`)
 	enw := regexp.MustCompile(`[A-Za-z][A-Za-z'’.-]*`)
 	ko := regexp.MustCompile(`[가-힣]`)
@@ -316,6 +327,7 @@ func TestFirstScreenBudget(t *testing.T) {
 // No drift results in the period: every surface says the drift check has not been run, how to run it, and that
 // the rating rests on cost only; nothing reads "0 of 0".
 func TestDriftNotRunState(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ko"} {
 		m := NewModel(Input{Leak: leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 20, Count: 3}), Advice: advice.Builtin(), Lang: lang,
 			Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)})
@@ -344,6 +356,7 @@ func TestDriftNotRunState(t *testing.T) {
 
 // English counts of one read in the singular; other languages are left alone.
 func TestNumberSingular(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"in 1 sessions.":                     "in 1 session.",
 		"(1 sessions)":                       "(1 session)",
@@ -418,6 +431,7 @@ func TestLevelTableCutOffs(t *testing.T) {
 // Cost gets no rating under $5 of spend or under 10 sessions (the cost comparison's floors): the amount is shown with
 // "too little to judge yet" and the rule, like the not-checked drift state; exactly $5 and 10 sessions are rated.
 func TestCostTooLittle(t *testing.T) {
+	t.Parallel()
 	h := leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 0.3, Count: 1}
 	small := leakReport(1.8, h)
 	few := leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 30, Count: 1})
@@ -477,6 +491,7 @@ func TestCostTooLittle(t *testing.T) {
 // "How we checked" ends with a link to the Wrong diagnosis issue form: the version is the only value in it (no
 // session text, amount or path), it is a plain link (nothing is fetched or sent until it is clicked), en and ko.
 func TestWrongDiagnosisLink(t *testing.T) {
+	t.Parallel()
 	want := "https://github.com/Mango-Juice/agent-leeway/issues/new?template=wrong-diagnosis.yml&version=" + url.QueryEscape(meta.Version)
 	if wrongURL() != want {
 		t.Fatalf("%s", wrongURL())
@@ -502,6 +517,7 @@ func TestWrongDiagnosisLink(t *testing.T) {
 // A period with too little to rate cost shows no cost comparison either (no better/worse, no rates), only the
 // reason; a rated period keeps its comparison. The model's comparison is the one the caller made (records unchanged).
 func TestCostTooLittleNoComparison(t *testing.T) {
+	t.Parallel()
 	side := func() *Compare {
 		return &Compare{Hours: 720, Cost: &CmpSide{State: "better", Now: 0.05, Prev: 0.12, NNow: 10, NPrv: 12, Pill: true, Base: BasePrior,
 			Rows: []CmpRow{{Key: "long_break", Now: 3, Prev: 9, State: "better"}}}}
@@ -539,6 +555,7 @@ func TestCostTooLittleNoComparison(t *testing.T) {
 // A period with too little to rate cost does not promise "the next report compares with this one" (it can never be
 // a baseline): it gives the same reason as when a comparison is hidden.
 func TestCostTooLittleNoFirstPromise(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ko"} {
 		for _, few := range []bool{true, false} {
 			R := leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 5, Count: 1})
@@ -562,6 +579,7 @@ func TestCostTooLittleNoFirstPromise(t *testing.T) {
 
 // "Going well" does not rate the spend of a period with too little to rate cost, even when little of it leaked.
 func TestCostTooLittleNoGoodSpend(t *testing.T) {
+	t.Parallel()
 	for _, total := range []float64{3, 100} {
 		R := leakReport(total, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 0.1, Count: 1})
 		s := NewStory(NewModel(Input{Leak: R, Advice: advice.Builtin(), Lang: "en", Now: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC),

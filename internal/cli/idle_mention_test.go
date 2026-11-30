@@ -84,7 +84,7 @@ func call(name, args string) map[string]any {
 }
 
 // A Codex skill counts as used when any tool call's input names its folder, however the command is written (every
-// case a review reproduced is here); the list text itself never counts, and a search of the skills root without a
+// way seen written is here); the list text itself never counts, and a search of the skills root without a
 // skill folder names none.
 func TestCodexUseByMention(t *testing.T) {
 	all := []string{"atlas:maps", "bar", "foo", "sys", "transcripts"}
@@ -134,9 +134,9 @@ func TestCodexUseByMention(t *testing.T) {
 	}
 }
 
-// Review round 5: the arguments are normalized once (JSON escapes, URL escapes, backslashes, doubled slashes, home
+// The arguments are normalized once (JSON escapes, URL escapes, backslashes, doubled slashes, home
 // notations, case) before matching, and every listed folder of the period counts.
-func TestCodexUseByMentionRound5(t *testing.T) {
+func TestCodexUseByMentionNormalized(t *testing.T) {
 	all := []string{"atlas:maps", "bar", "foo", "sys", "transcripts"}
 	for _, c := range []struct {
 		name string
@@ -207,9 +207,9 @@ func TestCodexUseByMentionRound5(t *testing.T) {
 	}
 }
 
-// Review round 6: a quoted string holding a whole command, punctuation after a folder, "./" parts, a raw patch with
+// A quoted string holding a whole command, punctuation after a folder, "./" parts, a raw patch with
 // Windows paths, Unicode forms, escaped spaces and brace lists.
-func TestCodexUseByMentionRound6(t *testing.T) {
+func TestCodexUseByMentionShapes(t *testing.T) {
 	all := []string{"atlas:maps", "bar", "foo", "sys", "transcripts"}
 	for _, c := range []struct {
 		name string

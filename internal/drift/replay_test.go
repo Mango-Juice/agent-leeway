@@ -16,6 +16,7 @@ import (
 // The test binary doubles as the fake judge (LEEWAY_FAKE_MODE set), see internal/testfake.
 func TestMain(m *testing.M) {
 	AgyTranscriptPoll = 10 * time.Millisecond // the fake agy saves its transcript before it ends
+	testfake.QuickExit()
 	if mode := os.Getenv("LEEWAY_FAKE_MODE"); mode != "" {
 		os.Exit(testfake.Main(mode))
 	}
@@ -104,7 +105,7 @@ func sameValue(path string, a, b py.Value, out *[]string) {
 // Gate 3: replaying the stored judge answers gives the reference's records (verdicts, events, defects,
 // citations, schema problems), progress log and summary.
 func TestReplayMatchesReference(t *testing.T) {
-	legacy(t) // the Python reference's prices (docs/17 section 4)
+	legacy(t) // the Python reference's prices
 	useFake(t, "ok")
 	items, rb := fixtureItems(t)
 	cache := t.TempDir()
@@ -154,9 +155,9 @@ func TestReplayMatchesReference(t *testing.T) {
 	for _, d := range diffs {
 		t.Error(d)
 	}
-	// The report text is no longer compared with the reference: the report was redesigned (docs/24) and is
+	// The report text is no longer compared with the reference: the report was redesigned and is
 	// checked by its own golden files in internal/report. The data it is built from (records and summary) is
-	// compared above (docs/17 section 4).
+	// compared above.
 	// resuming: a second run finds nothing to do
 	lines, todo, _ := EstimateLines(items, DoneIDs(got), rb.Version, rb.Settings, 0)
 	if len(todo) != 2 || !strings.Contains(lines[0], "9 sessions already checked") { // the two parse errors are judged again

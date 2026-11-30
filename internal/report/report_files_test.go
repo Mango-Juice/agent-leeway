@@ -1,7 +1,5 @@
 package report
 
-// Regression test for docs/20 L1.
-
 import (
 	"os"
 	"path/filepath"
@@ -13,6 +11,7 @@ import (
 // Report files are private (0600 in a 0700 folder) and a second report in the same minute does not
 // overwrite the first.
 func TestReportFilesArePrivateAndNotOverwritten(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "reports")
 	now := time.Date(2026, 1, 20, 0, 0, 0, 0, time.UTC)
 	pm, ph, err := Write("# r", "<p>r</p>", dir, now)

@@ -3,8 +3,9 @@
 version: 2
 project_name: agent-leeway
 # Tests run in a separate job with no secrets (.github/workflows/release.yml), not as GoReleaser hooks.
-# Release from the exported public tree (scripts/export_public.py), where LICENSE, NOTICE.md, the READMEs and
-# THIRD_PARTY_LICENSES.txt sit at the root; a test checks every archive file below exists there.
+# Release from the exported public tree (made by an export script kept outside this repository), where LICENSE,
+# NOTICE.md, the READMEs and THIRD_PARTY_LICENSES.txt sit at the root; a test checks every archive file below exists
+# there.
 builds:
   - main: ./cmd/agent-leeway
     binary: agent-leeway

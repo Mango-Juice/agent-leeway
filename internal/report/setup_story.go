@@ -9,17 +9,36 @@ import (
 	"time"
 
 	"github.com/Mango-Juice/agent-leeway/internal/advice"
+	"github.com/Mango-Juice/agent-leeway/internal/agysetup"
 )
 
-// "Your setup" in the story (docs/33): an item over its vendor line is a fix ranked by §4; every item is a row of
+// "Your setup" in the story: an item over its vendor line is a fix ranked by withSetup; every item is a row of
 // the setup block in Look things up. Nothing is added to the first screen, and nothing is compared with before.
 
-// setupSrc is each item's own vendor page: the row's link and the fix's source.
+// setupSrc is each item's own vendor page: whose docs (named in the reader's language with su.docs) and the page, the
+// row's link and the fix's source.
 var setupSrc = map[string][2]string{
-	"claude/skills": {"Claude Code docs", "https://code.claude.com/docs/en/skills.md"},
-	"claude/instr":  {"Claude Code docs", "https://code.claude.com/docs/en/memory.md"},
-	"codex/instr":   {"Codex docs", "https://learn.chatgpt.com/docs/agent-configuration/agents-md"},
-	"codex/idle":    {"Codex docs", "https://learn.chatgpt.com/docs/build-skills"},
+	"claude/skills": {"Claude Code", "https://code.claude.com/docs/en/skills.md"},
+	"claude/instr":  {"Claude Code", "https://code.claude.com/docs/en/memory.md"},
+	"codex/instr":   {"Codex", "https://learn.chatgpt.com/docs/agent-configuration/agents-md"},
+	"codex/idle":    {"Codex", "https://learn.chatgpt.com/docs/build-skills"},
+	"agy/rulesize":  {"Antigravity", "https://antigravity.google/docs/rules.md"},
+	"agy/rulefmt":   {"Antigravity", "https://antigravity.google/docs/rules.md"},
+}
+
+// setupAdvice is the catalogue entry of a kind whose id is not "setup." and the kind: agy's size limit is told
+// with the other instruction files'.
+var setupAdvice = map[string]string{"rulesize": "setup.instr"}
+
+// setupRank orders the setup fixes: a skill list first, then a rule agy drops, then the rest by how far over.
+func setupRank(kind string) int {
+	switch kind {
+	case "SETUP_SKILLS":
+		return 0
+	case "SETUP_RULEFMT":
+		return 1
+	}
+	return 2
 }
 
 // setupShown are the rows this report shows: only the tools it is about (--tool), only tools with logs.
@@ -42,14 +61,18 @@ func (s *Story) setupFindings() []*Finding {
 		if !x.Over {
 			continue
 		}
-		f := &Finding{Side: "setup", Kind: "SETUP_" + strings.ToUpper(x.Kind), ID: "f-setup-" + x.Kind + "-" + x.Tool, AdviceID: "setup." + x.Kind,
+		id := "setup." + x.Kind
+		if a, ok := setupAdvice[x.Kind]; ok {
+			id = a
+		}
+		f := &Finding{Side: "setup", Kind: "SETUP_" + strings.ToUpper(x.Kind), ID: "f-setup-" + x.Kind + "-" + x.Tool, AdviceID: id,
 			Tools: []string{x.Tool}, Level: "measured", Tier: "A", Share: x.Share, Setup: x}
 		Advise(f, s.M.Advice)
 		out = append(out, f)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		if a, b := out[i].Kind == "SETUP_SKILLS", out[j].Kind == "SETUP_SKILLS"; a != b {
-			return a
+		if a, b := setupRank(out[i].Kind), setupRank(out[j].Kind); a != b {
+			return a < b
 		}
 		return out[i].Share > out[j].Share
 	})
@@ -115,7 +138,7 @@ func (s *Story) idleRules() []string {
 	return out
 }
 
-// withSetup puts the setup fixes into the ranked behaviour fixes (docs/33 §4) and returns the top three: a setup fix
+// withSetup puts the setup fixes into the ranked behaviour fixes and returns the top three: a setup fix
 // goes after the last firm or measured fix (the two axes alternate, so a likely one can come before a measured
 // one), never first while a behaviour fix exists, and at most one is on top. It never displaces a firm or
 // measured fix.
@@ -168,6 +191,16 @@ func withSetupOthers(others, setup []*Finding, top []*Finding) []*Finding {
 }
 
 func (s *Story) setupKey(f *Finding, k string) string {
+	if f.Setup.agyPersonal() { // your personal files: their own place and no project
+		if _, ok := s.S["pl."+f.Kind+"."+k+".personal"]; ok {
+			return "pl." + f.Kind + "." + k + ".personal"
+		}
+	}
+	if f.Setup.Tool == "agy" && f.Setup.K == 1 { // one file not read: its own sentence
+		if _, ok := s.S["pl."+f.Kind+"."+k+".k1"]; ok {
+			return "pl." + f.Kind + "." + k + ".k1"
+		}
+	}
 	if f.Setup.Tool == "codex" {
 		if _, ok := s.S["pl."+f.Kind+"."+k+".codex"]; ok {
 			return "pl." + f.Kind + "." + k + ".codex"
@@ -177,12 +210,39 @@ func (s *Story) setupKey(f *Finding, k string) string {
 }
 
 func (s *Story) setupArgs(x *SetupItem) []any {
-	return []any{"n", s.setupNum(x), "k", x.K, "file", x.File, "proj", x.Project, "lim", KiB(x.Limit), "date", s.cmpDate(x.SeenAt), "tool", s.X.Tool(x.Tool)}
+	proj := x.Project
+	if x.agyPersonal() { // your personal rule files
+		proj = "~/.gemini"
+	}
+	kv := []any{"n", s.setupNum(x), "k", x.K, "file", s.shownName(x.File), "proj", s.shownName(proj), "lim", KiB(x.Limit), "date", s.cmpDate(x.SeenAt), "tool", s.X.Tool(x.Tool)}
+	if x.Tool == "agy" {
+		kv = append(kv, "b", Thousands(x.N), "u", x.Skipped, "over", Thousands(x.OverBy()))
+	}
+	return kv
+}
+
+// shownName is a file or project name as setup text shows it: no control characters or direction marks, and in
+// the Markdown report (outside the table, which mq escapes) Markdown's signs escaped.
+func (s *Story) shownName(n string) string {
+	n = plainName(n)
+	if s.mdNames {
+		n = mdName(n)
+	}
+	return n
+}
+
+func (s *Story) shownNames(ns []string) []string {
+	out := make([]string, len(ns))
+	for i, n := range ns {
+		out[i] = s.shownName(n)
+	}
+	return out
 }
 
 // setupNum is the item's number as shown: KiB for AGENTS.md, else the count.
 func (s *Story) setupNum(x *SetupItem) int {
-	if x.Tool == "codex" && x.Kind == "instr" {
+	switch {
+	case x.Tool == "codex" && x.Kind == "instr":
 		return KiB(x.N)
 	}
 	return x.N
@@ -195,7 +255,7 @@ func (s *Story) setupPlain(f *Finding) Plain {
 	}
 	src := setupSrc[f.Setup.Tool+"/"+f.Setup.Kind]
 	return Plain{Action: s.T(s.setupKey(f, "action"), kv...), Short: s.T(s.setupKey(f, "short"), kv...), Hook: s.T(s.setupKey(f, "hook"), kv...),
-		Why: s.T(s.setupKey(f, "why"), kv...), SrcName: src[0], SrcURL: src[1]}
+		Why: s.T(s.setupKey(f, "why"), kv...), SrcName: s.T("su.docs", "tool", src[0]), SrcURL: src[1]}
 }
 
 // setupBig is the fix's number: "22 / 72", "236" or "32 KiB".
@@ -206,6 +266,10 @@ func (s *Story) setupBig(f *Finding) string {
 		return fmt.Sprintf("%d / %d", x.K, x.N)
 	case x.Tool == "codex":
 		return fmt.Sprintf("%d KiB", KiB(x.N))
+	case x.Kind == "rulesize":
+		return s.T("su.bytes", "b", Thousands(x.N))
+	case x.Kind == "rulefmt":
+		return fmt.Sprintf("%d / %d", x.K, x.N)
 	}
 	return itoa(x.N)
 }
@@ -227,6 +291,9 @@ func (s *Story) setupCardK(f *Finding) string {
 	}
 	if x.Kind == "skills" {
 		return s.T("su.card.skills", s.setupArgs(x)...)
+	}
+	if x.Tool == "agy" {
+		return s.T("su.card.agy."+x.Kind, s.setupArgs(x)...)
 	}
 	return s.T("su.card."+x.Tool+".instr", s.setupArgs(x)...)
 }
@@ -253,8 +320,11 @@ func (s *Story) setupViz(f *Finding) string {
 	x := f.Setup
 	var v string
 	switch {
-	case x.Kind == "skills":
+	case x.Kind == "skills" || x.Kind == "rulefmt":
 		v = squares(x.K, x.N, 25, "f-agent_drift", false)
+	case x.Kind == "rulesize":
+		over := min((x.OverBy()+999)/1000, 76) // at most 100 squares
+		v = squares(over, agysetup.Limit/1000+over, 25, "f-agent_drift", true)
 	case x.Tool == "codex":
 		n := KiB(x.Limit)
 		v = squares(n, n, 16, "f-leak", false)
@@ -276,7 +346,13 @@ func (s *Story) setupNames(f *Finding) string {
 	if len(ns) == 0 {
 		return ""
 	}
-	shown := ns[:min(5, len(ns))]
+	shown := s.shownNames(ns[:min(5, len(ns))])
+	if f.Kind == "SETUP_RULEFMT" {
+		if len(ns) > len(shown) {
+			return s.T("pl.SETUP_RULEFMT.names", "names", strings.Join(shown, ", "), "more", len(ns)-len(shown))
+		}
+		return s.T("pl.SETUP_RULEFMT.names_all", "names", strings.Join(shown, ", "))
+	}
 	if len(ns) > len(shown) {
 		return s.T("pl.SETUP_SKILLS.names", "names", strings.Join(shown, ", "), "more", len(ns)-len(shown))
 	}
@@ -288,11 +364,11 @@ func (s *Story) setupCount(f *Finding) string {
 	x := f.Setup
 	kv := append(s.setupArgs(x), "date", x.SeenAt.In(time.Local).Format("2006-01-02"))
 	out := s.T(s.setupKey(f, "count"), kv...)
-	if x.Project == "" { // your user-level file: no project
+	if x.Project == "" && !x.agyPersonal() { // your user-level file: no project
 		out = strings.TrimSuffix(strings.TrimSuffix(out, " ()"), "()")
 	}
 	if len(x.OverIn) > 0 {
-		out += " " + s.T("su.also", "list", strings.Join(x.OverIn, ", "))
+		out += " " + s.T("su.also", "list", strings.Join(s.shownNames(x.OverIn), ", "))
 	}
 	return out
 }
@@ -305,15 +381,33 @@ func (s *Story) setupEvidence(f *Finding) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, `<h3>%s</h3><p class="tooldo">%s</p>`, E(s.T("how_fix")), ticks(E(s.T(s.setupKey(f, "do")))))
+	if f.Kind == "SETUP_RULEFMT" { // the lines to put in, to copy
+		b.WriteString(s.draftBox(&Draft{Label: s.T("pl.SETUP_RULEFMT.block"), Line: ruleTop, Code: true}))
+	}
 	if n := s.setupNames(f); n != "" {
 		fmt.Fprintf(&b, `<p class="tooldo t2">%s</p>`, E(n))
 	}
 	if l := s.idleFix(f); len(l) > 0 {
 		fmt.Fprintf(&b, `<p class="tooldo t2">%s</p>`, E(strings.Join(l, " ")))
 	}
-	fmt.Fprintf(&b, `<details class="more5" data-fold><summary>%s %s</summary><dl class="facts5"><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd></dl><h3>%s</h3>%s</details>`,
-		iconChev, E(s.T("more")), E(s.T("su.what")), E(s.setupCount(f)), E(s.T("how_sure")), s.badge(f.Level), E(s.T("all_sources")), s.sourcesHTML(f))
+	more := ""
+	if m, ok := s.S[s.setupKey(f, "more")]; ok { // how to use what the fix only names
+		more = `<p class="tooldo t2">` + ticks(E(m)) + `</p>`
+	}
+	fmt.Fprintf(&b, `<details class="more5" data-fold><summary>%s %s</summary>%s<dl class="facts5"><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd></dl><h3>%s</h3>%s</details>`,
+		iconChev, E(s.T("more")), more, E(s.T("su.what")), E(s.setupCount(f)), E(s.T("how_sure")), s.setupBadge(f), E(s.T("all_sources")), s.sourcesHTML(f))
 	return `<div class="evb">` + b.String() + `</div>`
+}
+
+// ruleTop is the frontmatter a rule file in rules/ needs to be read, as the format fix shows it.
+const ruleTop = "---\ntrigger: always_on\n---"
+
+// setupBadge is the fix's certainty: an Antigravity CLI row is counted from the files, not the logs.
+func (s *Story) setupBadge(f *Finding) string {
+	if f.Setup.Tool != "agy" {
+		return s.badge(f.Level)
+	}
+	return fmt.Sprintf(`<span class="badge %s" title="%s"><i></i>%s</span>`, f.Level, E(s.X.T["sure_file_d"]), E(s.X.T["sure_"+f.Level]))
 }
 
 // againstLabel is "Another way" for an alternative, else "Evidence against".
@@ -337,6 +431,13 @@ func (s *Story) setupRows() []setupRow {
 	for _, f := range s.Setup {
 		fix[f.Setup] = f.ID
 	}
+	// an Antigravity CLI fix among the first three links to its place there (its card is not in Other things worth
+	// fixing then)
+	for i, f := range s.Top {
+		if f.Side == "setup" && f.Setup.Tool == "agy" {
+			fix[f.Setup] = fmt.Sprintf("s-fix%d", i+1)
+		}
+	}
 	var rows []setupRow
 	for _, x := range s.setupShown() {
 		kv := s.setupArgs(x)
@@ -353,25 +454,66 @@ func (s *Story) setupRows() []setupRow {
 			r.Line = s.T("su."+x.Tool+".skills.line", kv...)
 		case x.Tool == "claude":
 			r.Name, r.Value, r.Line = s.X.Tool(x.Tool)+" · CLAUDE.md", s.T("su.claude.instr.val", kv...), s.T("su.claude.instr.line", kv...)
+		case x.Tool == "agy":
+			r.Name, r.Line = s.X.Tool(x.Tool)+" · "+s.T("su.agy."+x.Kind+".name"), s.T("su.agy."+x.Kind+".line", kv...)
+			r.Value = s.T(map[bool]string{true: "su.agy." + x.Kind + ".over", false: "su.agy." + x.Kind + ".ok"}[x.Over], kv...)
+			switch {
+			case x.Kind == "rulefmt" && x.N == 0: // only files not judged
+				r.Value = s.T("su.agy.rulefmt.none", "n", x.Skipped)
+			case x.Kind == "rulefmt" && x.Skipped > 0:
+				r.Value += s.T("su.agy.rulefmt.skipped", kv...)
+			}
+			if x.Kind == "rulesize" && x.Over {
+				r.Line = s.T("su.agy.rulesize.line.over", kv...)
+			}
+			if x.Kind == "rulefmt" && !x.Over && x.N > 0 { // every file checked is read: it has the line
+				r.Line = s.T("su.agy.rulefmt.line.ok", kv...)
+			}
+			if x.Kind == "rulefmt" && x.N == 0 { // nothing checked: no line to hold the files to, only the state
+				r.Line = ""
+			}
 		default:
 			r.Name, r.Value, r.Line = s.X.Tool(x.Tool)+" · AGENTS.md", s.T("su.codex.instr.val", kv...), s.T("su.codex.instr.line", kv...)
 			if x.N < 1024 {
 				r.Value = s.T("su.codex.instr.small", kv...)
 			}
 		}
-		r.State = s.T("su.ok")
-		if x.Over {
-			r.State = s.T("su.over")
-			if x.Tool == "codex" && x.Kind == "instr" {
-				r.State = s.T("su.atlimit")
-			}
-		}
+		r.State = s.T(setupState(x))
 		rows = append(rows, r)
 		if x.Idle != nil {
 			rows = append(rows, s.idleRow(x, r))
 		}
 	}
 	return rows
+}
+
+// setupState is the key of a row's state word, by kind, over the line or not.
+func setupState(x *SetupItem) string {
+	switch {
+	case x.Kind == "rulesize" && x.Over:
+		return "su.agy.over"
+	case x.Kind == "rulesize":
+		return "su.agy.ok"
+	case x.Kind == "rulefmt" && x.Over:
+		return "su.notread"
+	case x.Kind == "rulefmt" && x.N == 0:
+		return "su.agy.notjudged"
+	case x.Kind == "rulefmt":
+		return "su.fmtok"
+	case x.Over && x.Tool == "codex" && x.Kind == "instr":
+		return "su.atlimit"
+	case x.Over:
+		return "su.over"
+	}
+	return "su.ok"
+}
+
+// stateLine is a row's state and, when it has one, the line it is held to ("Over: 200 lines").
+func (r setupRow) stateLine(state string) string {
+	if r.Line == "" {
+		return state
+	}
+	return state + ": " + r.Line
 }
 
 // idleRow is the unused-skills row under a tool's skill list: a count to look at, not a vendor line crossed.
@@ -521,6 +663,17 @@ func (s *Story) idleFix(f *Finding) []string {
 	return append([]string{s.T("pl.SETUP_SKILLS.idle", s.idleArgs(x)...)}, s.idleGroups(x, true)...)
 }
 
+// setupSub is the block's line under its title, with a sentence on the Antigravity CLI rows when there are any:
+// they are the files as they are now, not the logs of the period.
+func (s *Story) setupSub() string {
+	for _, x := range s.setupShown() {
+		if x.Tool == "agy" {
+			return s.T("su.sub") + " " + s.T("su.sub.agy")
+		}
+	}
+	return s.T("su.sub")
+}
+
 // setupBlock is "Your setup" in Look things up (every state: the within rows are the quiet "checked" state).
 func (s *Story) setupBlock() string {
 	rows := s.setupRows()
@@ -528,7 +681,7 @@ func (s *Story) setupBlock() string {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `<div class="setup9" id="setup"><h3>%s</h3><p class="lsub">%s</p><ul class="su9">`, E(s.T("su.h")), E(s.T("su.sub")))
+	fmt.Fprintf(&b, `<div class="setup9" id="setup"><h3>%s</h3><p class="lsub">%s</p><ul class="su9">`, E(s.T("su.h")), E(s.setupSub()))
 	for _, r := range rows {
 		cls, ic := "ok", "✓"
 		if r.Over {
@@ -545,8 +698,8 @@ func (s *Story) setupBlock() string {
 				cls, ic = "idle", "i"
 			}
 		}
-		fmt.Fprintf(&b, `<li class="%s"%s><span class="ci" role="img" aria-label="%s">%s</span><span class="nm">%s</span><span class="vv">%s</span><span class="ln">%s: %s · %s%s</span>`,
-			cls, id, E(r.State), ic, E(r.Name), E(r.Value), E(r.State), E(r.Line), aLink(r.URL, r.DocName), fx)
+		fmt.Fprintf(&b, `<li class="%s"%s><span class="ci" role="img" aria-label="%s">%s</span><span class="nm">%s</span><span class="vv">%s</span><span class="ln">%s · %s%s</span>`,
+			cls, id, E(r.State), ic, E(r.Name), E(r.Value), E(r.stateLine(r.State)), aLink(r.URL, r.DocName), fx)
 		if r.Idle != nil {
 			b.WriteString(s.idleHTML(r))
 		}
@@ -558,17 +711,20 @@ func (s *Story) setupBlock() string {
 
 // setupMD is the same block as a Markdown table.
 func (s *Story) setupMD() []string {
+	was := s.mdNames
+	s.mdNames = false // the table's cells go through mq
 	rows := s.setupRows()
+	s.mdNames = was
 	if len(rows) == 0 {
 		return nil
 	}
-	md := []string{"### " + s.T("su.h"), "", s.T("su.sub"), "", "| | | |", "|:--|:--|:--|"}
+	md := []string{"### " + s.T("su.h"), "", s.setupSub(), "", "| | | |", "|:--|:--|:--|"}
 	for _, r := range rows {
 		st := r.State
 		if r.Over {
 			st = "**" + st + "**"
 		}
-		md = append(md, "| "+r.Name+" | "+mq(r.Value)+" | "+st+": "+r.Line+" · "+link(r.DocName, r.URL)+" |")
+		md = append(md, "| "+r.Name+" | "+mq(r.Value)+" | "+r.stateLine(st)+" · "+link(r.DocName, r.URL)+" |")
 	}
 	md = append(md, "")
 	for _, r := range rows {
@@ -602,6 +758,12 @@ func (s *Story) setupFixMD(f *Finding) []string {
 		return r
 	}
 	r := []string{"**" + s.T("how_fix") + ":** " + s.T(s.setupKey(f, "do")), ""}
+	if f.Kind == "SETUP_RULEFMT" {
+		r = append(r, "```", ruleTop, "```", "")
+	}
+	if m, ok := s.S[s.setupKey(f, "more")]; ok {
+		r = append(r, "**"+s.T("more")+":** "+m, "")
+	}
 	if n := s.setupNames(f); n != "" {
 		r = append(r, n, "")
 	}

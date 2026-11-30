@@ -302,7 +302,7 @@ func (t *Tables) BuildWaste() {
 	t.Waste = rows
 }
 
-// imageWaste adds the carry-over of images (docs/31 B2), bounded by what the logs show. An image enters the context
+// imageWaste adds the carry-over of images, bounded by what the logs show. An image enters the context
 // at the response that first reads it (not counted) and is then carried by each later response of its thread until a
 // compaction, until the input falls by about its size (it left the context), or for at most 200 responses. Each
 // later response is charged at its own cache-read price (its own model and long-context tier) for the image tokens it

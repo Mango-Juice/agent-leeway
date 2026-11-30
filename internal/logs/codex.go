@@ -424,7 +424,7 @@ func parseCodex(path string) (*File, error) {
 				su.mentions(argText(it.Get("arguments")))
 				res := it.Get("result").Or(py.Value{K: py.Obj, O: &py.Object{}})
 				c := Call{TS: tsOf(ts), CallID: FromValue(it.Get("id")), Name: Some("mcp:" + py.PyStr(it.Get("server")) + "." + py.PyStr(it.Get("tool"))),
-					Kind: "mcp", Target: Some("mcp:" + H(py.DumpsOpt(it.Get("arguments"), py.DumpOpts{EnsureASCII: true, SortKeys: true}))), InChars: -1}
+					Kind: "mcp", Target: Some("mcp:" + callKey(it.Get("arguments"))), InChars: -1}
 				if res.K == py.Obj {
 					c.Failed = TriOf(res.Get("isError").Truthy())
 					c.OutChars = py.Len(outText(res.Get("content")))

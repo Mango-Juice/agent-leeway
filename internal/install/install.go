@@ -30,9 +30,6 @@ import (
 // marker identifies a SKILL.md written by agent-leeway.
 const marker = "<!-- agent-leeway skill "
 
-// Skill renders the SKILL.md text for this build (install lines and version filled in).
-func Skill() []byte { return SkillFor(meta.Version, "claude") }
-
 // SkillForAgent is the copy installed for one agent (claude or codex): it judges that agent's sessions by default.
 func SkillForAgent(agent string) []byte { return SkillFor(meta.Version, agent) }
 

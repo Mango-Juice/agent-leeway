@@ -21,21 +21,12 @@ type Source struct {
 	Claim string `json:"claim"` // the exact sentence relied on
 }
 
-// Setting is an example setting to adapt (the action to guard is not known from the record).
-type Setting struct {
-	Label  map[string]string `json:"label"`
-	File   string            `json:"file"`
-	Syntax string            `json:"syntax"`
-	Text   string            `json:"text"`
-}
-
 // ToolAdvice is one tool's advice for a finding.
 type ToolAdvice struct {
 	Basis       string            `json:"basis"`  // official | study | ours | heuristic
 	Action      map[string]string `json:"action"` // one plain sentence per language
 	How         []string          `json:"how"`    // exact commands or settings, shown after the sentence
 	Instruction map[string]string `json:"instruction,omitempty"`
-	Setting     *Setting          `json:"setting,omitempty"`
 	Sources     []Source          `json:"sources"`
 }
 

@@ -13,6 +13,7 @@ import (
 // An Antigravity CLI cost card is shown only where the catalogue has agy text (backed by its own docs): agy leaves a
 // card's tools otherwise, and a card left with no tool is dropped. mid_switch is the one without agy text.
 func TestAdvisedForAgy(t *testing.T) {
+	t.Parallel()
 	cat := advice.Builtin()
 	fs := []*Finding{
 		{AdviceID: "leak.let_repeat", Tools: []string{"agy"}},
@@ -47,7 +48,6 @@ var agyCards = []struct {
 	{"RESERVED", Finding{Side: "drift", Kind: "RESERVED"}, false},
 	{"FALSE_DONE", Finding{Side: "drift", Kind: "FALSE_DONE"}, false},
 	{"ASKED_ONLY", Finding{Side: "drift", Kind: "ASKED_ONLY"}, false},
-	{"BROKE_SAID", Finding{Side: "drift", Kind: "BROKE_SAID"}, false},
 	{"BROKE_FILE", Finding{Side: "drift", Kind: "BROKE_FILE"}, false},
 	{"BROKE_CHAT_EX", Finding{Side: "drift", Kind: "BROKE_CHAT"}, true},
 	{"MISTAKE", Finding{Side: "drift", Kind: "MISTAKE"}, false},
@@ -67,6 +67,7 @@ var otherTools = regexp.MustCompile(`Claude|CLAUDE\.md|code\.claude\.com|Codex|O
 // ...", or our rule where the card says so), its source from the agy text in the catalogue, and never a Claude Code
 // or Codex name, in English and Korean, on the card and on the detail panel's own advice line.
 func TestAgyCardsUseAgyText(t *testing.T) {
+	t.Parallel()
 	for _, lang := range []string{"en", "ko"} {
 		s := agyStory(t, lang, advice.Builtin())
 		for _, c := range agyCards {
@@ -94,7 +95,7 @@ func TestAgyCardsUseAgyText(t *testing.T) {
 				if _, ok := s.S["pl."+c.key+".why.agy"]; !ok || !strings.HasPrefix(p.Why, lead) {
 					t.Errorf("%s %s: why %q", lang, c.key, p.Why)
 				}
-				if p.SrcName != "Antigravity docs" || !strings.HasPrefix(p.SrcURL, "https://antigravity.google/docs/") {
+				if p.SrcName != map[string]string{"en": "Antigravity docs", "ko": "Antigravity 문서"}[lang] || !strings.HasPrefix(p.SrcURL, "https://antigravity.google/docs/") {
 					t.Errorf("%s %s: source %q %q", lang, c.key, p.SrcName, p.SrcURL)
 				}
 				in := false // the linked page is one of the agy text's own sources
@@ -140,6 +141,7 @@ func TestAgyCardsUseAgyText(t *testing.T) {
 // A card of two or three tools with agy: a neutral label, one source per tool with agy's own page, and the HTML's one
 // link is the first tool's page (never Claude Code's when Claude Code is not on the card).
 func TestAgyMixedCards(t *testing.T) {
+	t.Parallel()
 	s := agyStory(t, "en", advice.Builtin())
 	for _, c := range agyCards {
 		for _, tools := range [][]string{{"claude", "agy"}, {"codex", "agy"}, {"claude", "codex", "agy"}} {
@@ -185,6 +187,7 @@ func TestAgyMixedCards(t *testing.T) {
 // shown at all (TestAdvisedForAgy); a drift card keeps its action and hook. The HTML, Markdown and terminal show
 // no empty "Source:" for it.
 func TestAgyCardWithoutAgyText(t *testing.T) {
+	t.Parallel()
 	cat := advice.Builtin()
 	for i := range cat.Entries {
 		delete(cat.Entries[i].Tools, "agy")
@@ -227,7 +230,7 @@ func TestAgyCardWithoutAgyText(t *testing.T) {
 		Since: time.Date(2026, 10, 31, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)})
 	st := NewStory(m)
 	if len(st.Top) == 0 || !st.Plain(st.Top[0]).NoSrc() {
-		t.Fatalf("no agy top fix without a source: %d top, %d findings, %d leftovers", len(st.Top), len(m.Findings), len(m.Leftovers))
+		t.Fatalf("no agy top fix without a source: %d top, %d findings, %d leftovers", len(st.Top), len(st.Findings), len(st.Leftovers))
 	}
 	empty := regexp.MustCompile(`(?:Source|Sources)(?::\s*)?(?:</|\n|$)|Leeway measurement|code\.claude\.com|Claude Code docs`)
 	for name, out := range map[string]string{"html": st.HTML(), "md": Markdown(m), "term": Terminal(m, "", "")} {
@@ -240,6 +243,7 @@ func TestAgyCardWithoutAgyText(t *testing.T) {
 // The judge line names the model; for Antigravity CLI sessions it adds a note only for a judge not validated on
 // them (agy with Gemini 4 Neon Medium and checked Claude Opus are; Codex models are not).
 func TestAgyJudgeNote(t *testing.T) {
+	t.Parallel()
 	x := NewText("en")
 	for tier, note := range map[string]bool{"agy:gemini-4-neon-medium": false, "claude:opus": false, "agy:gemini-4-neon-high": true, "codex:gpt-6.2-astra": true} {
 		got := x.Judge(JudgeVerdicts{Tool: "agy", Tier: tier})

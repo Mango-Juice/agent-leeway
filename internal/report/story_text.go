@@ -4,7 +4,7 @@ import (
 	"strings"
 )
 
-// The terminal summary and the Markdown report follow the HTML's section order (docs/24 §17.8).
+// The terminal summary and the Markdown report follow the HTML's section order.
 
 func (s *Story) scale(lv string) string {
 	if lv == "none" {
@@ -70,8 +70,11 @@ func joinDot(a, b string) string {
 // Terminal is the summary printed by `report` and `drift`: the rating and the two axes, the first fix with its
 // example and source, the other fixes in one line each, one going-well line, warnings and the report path.
 // html is the report file ("" when no report was written).
-func Terminal(m *Model, md, html string) string {
-	s := NewStory(m)
+func Terminal(m *Model, md, html string) string { return NewStory(m).Terminal(md, html) }
+
+// Terminal is the terminal summary of this story (see the function Terminal).
+func (s *Story) Terminal(md, html string) string {
+	m := s.M
 	st := s.St
 	out := []string{s.T("kicker") + ": " + strings.ToUpper(s.T("rating."+st.Overall)) + "   (" + s.T("period", "a", m.From, "b", m.To) + ")", ""}
 	if pl := s.PartsLine(); pl != "" { // first, so an agent relaying the summary keeps the order: what is done, what is not
@@ -166,8 +169,13 @@ func Terminal(m *Model, md, html string) string {
 
 // Markdown is the report as Markdown, in the HTML's order: the opening (rating table, first fix, the others),
 // then each fix with its cases, what is going well, the whole picture and the look-up material.
-func Markdown(m *Model) string {
-	s := NewStory(m)
+func Markdown(m *Model) string { return NewStory(m).Markdown() }
+
+// Markdown is the Markdown report of this story (see the function Markdown).
+func (s *Story) Markdown() string {
+	s.mdNames = true
+	defer func() { s.mdNames = false }()
+	m := s.M
 	st := s.St
 	scl := func(lv string) string {
 		if lv == "na" {
@@ -176,7 +184,7 @@ func Markdown(m *Model) string {
 		if lv == "few" {
 			return s.T("cost_few_word")
 		}
-		return "**" + s.T("scale."+itoa(map[string]int{"good": 0, "watch": 1, "attention": 2}[lv])) + "**"
+		return "**" + s.T("scale."+itoa(levelOrder[lv])) + "**"
 	}
 	md := []string{"# " + s.T("kicker") + ": " + s.T("rating."+st.Overall), "", s.T("period", "a", m.From, "b", m.To), ""}
 	md = append(md,

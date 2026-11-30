@@ -7,9 +7,9 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
 )
 
-// Review of PR #15 (5e1eb1b): a relative path joins only a folder the call runs in (its working folder, a
+// A relative path joins only a folder the call runs in (its working folder, a
 // `cd <root>`), a leading ".." is resolved against that folder, and any percent escape in a file: URL is decoded.
-func TestCodexUseRelativeReview7(t *testing.T) {
+func TestCodexUseRelativeRunFolder(t *testing.T) {
 	t.Setenv("HOME", "/home/u")        // privacy-ok: made-up path
 	t.Setenv("USERPROFILE", "/home/u") // privacy-ok: made-up path
 	list := []logs.SkillLine{

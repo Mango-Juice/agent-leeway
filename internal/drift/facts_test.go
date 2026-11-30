@@ -86,7 +86,7 @@ func TestCustomRubricIsMarked(t *testing.T) {
 // version, and refuses a CLI that lacks one, naming it; a judge call never runs without it.
 func TestPreflightChecksLockDownFlags(t *testing.T) {
 	fakeCLI(t, "claude-cli")
-	resetPreflight()
+	ResetPreflight()
 	v, err := Preflight("claude")
 	if err != nil || v != "2.1.329 (Claude Code)" {
 		t.Fatalf("claude preflight: %q %v", v, err)
@@ -96,7 +96,7 @@ func TestPreflightChecksLockDownFlags(t *testing.T) {
 		t.Fatalf("codex preflight: %q %v", v, err)
 	}
 	for mode, drop := range map[string]string{"claude-cli": "--restricted", "codex-cli": "hooks"} {
-		resetPreflight()
+		ResetPreflight()
 		t.Setenv("LEEWAY_FAKE_MODE", mode)
 		t.Setenv("LEEWAY_FAKE_DROP", drop)
 		prov := strings.TrimSuffix(mode, "-cli")
@@ -108,7 +108,7 @@ func TestPreflightChecksLockDownFlags(t *testing.T) {
 		}
 	}
 	t.Setenv("LEEWAY_FAKE_DROP", "")
-	resetPreflight()
+	ResetPreflight()
 	// the version goes into every record
 	items, rb := fixtureItems(t)
 	_, recs := runWith(t, "ok", items[:1], rb, Options{Concurrency: 1, CLIVersions: map[string]string{"claude": "2.1.329 (Claude Code)", "codex": "codex-cli 0.171.0"}})

@@ -202,7 +202,7 @@ func cxList(items ...string) string {
 		strings.Join(items, "\n") + "\n### How to use skills\n- Read the SKILL.md.\n</skills_instructions>"
 }
 
-// Codex (docs/33 for Codex): the list from the developer message and world_state (patched), root aliases expanded,
+// Codex: the list from the developer message and world_state (patched), root aliases expanded,
 // a plugin's skills grouped by plugin; uses from a pick and from commands that read SKILL.md or run a script, by
 // folder through the session's own list, not from searches or writes; an uncertain list is flagged, not counted.
 func TestCodexSkillListAndUse(t *testing.T) {
@@ -394,7 +394,7 @@ func TestCodexDeltaEntries(t *testing.T) {
 	}
 }
 
-// Review round 4: a sub-agent thread whose list is only inherited (world_state or compacted, not a developer
+// A sub-agent thread whose list is only inherited (world_state or compacted, not a developer
 // message) still keeps the folders its commands touched; a code-mode exec call with no item_completed record is
 // read for its commands; a skill typed in a scheduled (non-human) prompt counts.
 func TestSkillUsesRound4(t *testing.T) {

@@ -5,11 +5,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/drift"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
-// Theme is a stored grouping (drift.GroupAll; schema in docs/24 §12.R7 item 1) checked against this report's
+// Theme is a stored grouping (drift.GroupAll; stored as drift.ThemeValue writes it) checked against this report's
 // events: member ids that do not exist here or whose session belongs to another tool are dropped, the sessions
 // are recomputed from the rest, and the theme is kept only when they are two or more. The report shows the
 // member events' stored user quotes, never text from the grouping call except the label and the draft rule.
@@ -33,7 +34,7 @@ func Themes(groups []py.Value, recs []*Record) []*Theme {
 	}
 	latest := drift.LatestGroups(groups)
 	var out []*Theme
-	for _, tool := range []string{"claude", "codex", "agy"} {
+	for _, tool := range config.ToolNames() {
 		g, ok := latest[tool]
 		if !ok {
 			continue

@@ -77,3 +77,9 @@ func IsDone(done map[string]bool, key, tier, rubricVer string, st Settings) bool
 	id := RunID(key, tier, rubricVer, st)
 	return done[id] || done[anyModelOf(id)]
 }
+
+// IsDoneAnyModel says whether a session was checked by any model under this rubric and settings (done as DoneIDs
+// gives it, which names every checked session that way too): for a tool no model is chosen for.
+func IsDoneAnyModel(done map[string]bool, key, rubricVer string, st Settings) bool {
+	return done[AnyModelID(key, rubricVer, settingsHash(st))]
+}

@@ -13,7 +13,7 @@
 
 세션 9개 중 4개에서 이미 한 말을 어겼습니다. 그중 같은 요청이 세션 3개에서 반복됐습니다: **Keep existing tables as they are**
 
-[Claude Code docs](https://code.claude.com/docs/en/memory.md) · [Codex docs](https://learn.chatgpt.com/docs/agent-configuration/agents-md) · **→ [사례 보기](#f-drift-broke-chat)**
+[Claude Code 문서](https://code.claude.com/docs/en/memory.md) · [Codex 문서](https://learn.chatgpt.com/docs/agent-configuration/agents-md) · **→ [사례 보기](#f-drift-broke-chat)**
 
 다음: [긴 로그 붙이지 않기](#f-leak-big-output) · [어긴 규칙 구체화하기](#f-drift-broke-file)
 
@@ -32,7 +32,7 @@
 > “deja la tabla como está”  
 > _Claude Code 판정 모델이 같은 뜻의 말끼리 묶었습니다. 규칙 초안도 이 모델이 썼습니다_
 
-Claude Code는 세션을 시작할 때마다 이 파일을 읽습니다. [Claude Code docs](https://code.claude.com/docs/en/memory.md) · [Codex docs](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+Claude Code는 세션을 시작할 때마다 이 파일을 읽습니다. [Claude Code 문서](https://code.claude.com/docs/en/memory.md) · [Codex 문서](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
 
 _확실성: 확실_
 
@@ -138,7 +138,7 @@ _두 판정 모델은 기준이 조금 다릅니다. 막대를 서로 비교하�
 <a id="f-drift-mistake"></a>
 #### 일찍 멈추고, 두 번 고쳐도 안 되면 새로 시작하세요
 
-**세션 1개에서 에이전트의 실수를 바로잡았습니다.** Codex에서는 작업 중에 Enter를 눌러 지금 차례의 방향을 바로잡을 수 있습니다. [Codex docs](https://learn.chatgpt.com/docs/prompting)
+**세션 1개에서 에이전트의 실수를 바로잡았습니다.** Codex에서는 작업 중에 Enter를 눌러 지금 차례의 방향을 바로잡을 수 있습니다. [Codex 문서](https://learn.chatgpt.com/docs/prompting)
 
 _확실성: 확인 필요 · Codex 판정 모델만 찾음, 이 판정 모델은 더 많이 짚는 편_
 
@@ -152,14 +152,14 @@ _확실성: 확인 필요 · Codex 판정 모델만 찾음, 이 판정 모델은
 <a id="f-leak-long-break"></a>
 #### 오래 쉬었다면 새 세션으로 시작하세요
 
-**오래된 세션을 이어 쓰다가 4번, $0.35가 나갔습니다. 한 세션에서만 $0.17가 나갔습니다.** 쉬는 동안 캐시가 사라져서 대화 전체가 다시 청구됩니다. [Claude Code docs](https://code.claude.com/docs/en/prompt-caching.md)
+**오래된 세션을 이어 쓰다가 4번, $0.35가 나갔습니다. 한 세션에서만 $0.17가 나갔습니다.** 쉬는 동안 캐시가 사라져서 대화 전체가 다시 청구됩니다. [Claude Code 문서](https://code.claude.com/docs/en/prompt-caching.md)
 
 _확실성: 측정값_
 
 <a id="f-leak-mid-switch"></a>
 #### 모델은 시작할 때 정하세요
 
-**세션 중간에 바꾸느라 5번, $0.58가 나갔습니다. 한 세션에서만 $0.44가 나갔습니다.** 모델마다 캐시가 따로라서, 바꾸면 대화 전체를 다시 읽습니다. [Claude Code docs](https://code.claude.com/docs/en/prompt-caching.md) · [Leeway 측정](https://github.com/Mango-Juice/agent-leeway/blob/main/docs/validation.md)
+**세션 중간에 바꾸느라 5번, $0.58가 나갔습니다. 한 세션에서만 $0.44가 나갔습니다.** 모델마다 캐시가 따로라서, 바꾸면 대화 전체를 다시 읽습니다. [Claude Code 문서](https://code.claude.com/docs/en/prompt-caching.md) · [Leeway 측정](https://github.com/Mango-Juice/agent-leeway/blob/main/docs/validation.md)
 
 _확실성: 측정값_
 
@@ -185,7 +185,7 @@ _확실성: 측정값_
 <a id="f-drift-prompt"></a>
 #### 시작하기 전에 원하는 결과를 적어 주세요
 
-**세션 9개 중 1개에서 요청에 빠진 내용이 있었습니다.** 구체적으로 적은 지시일수록 더 잘 지킵니다. [Claude Code docs](https://code.claude.com/docs/en/memory.md)
+**세션 9개 중 1개에서 요청에 빠진 내용이 있었습니다.** 구체적으로 적은 지시일수록 더 잘 지킵니다. [Claude Code 문서](https://code.claude.com/docs/en/memory.md)
 
 _확실성: 확인 필요 · 판정 모델이 가장 덜 찾는 원인이라 실제로는 더 있을 수 있음_
 

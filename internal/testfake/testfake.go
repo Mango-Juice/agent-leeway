@@ -30,6 +30,12 @@ func Main(mode string) int {
 		f.Close()
 	}
 	if mode == "claude-cli" || mode == "codex-cli" || mode == "agy-cli" { // the CLIs' own help and version output (preflight)
+		// LEEWAY_FAKE_VERSION_HOLD=<file>: --version notes <file>.reached, then waits until <file> exists (for up to
+		// a minute), so a test can act while a run is checking its judge CLI
+		if p := os.Getenv("LEEWAY_FAKE_VERSION_HOLD"); p != "" && strings.Contains(strings.Join(os.Args[1:], " "), "--version") {
+			_ = os.WriteFile(p+".reached", []byte("checking"), 0o600)
+			WaitFor(func() bool { _, err := os.Stat(p); return err == nil })
+		}
 		if out, ok := cliInfo(mode, os.Args[1:]); ok {
 			fmt.Print(out)
 			return 0
@@ -246,12 +252,13 @@ func cliInfo(mode string, args []string) (string, bool) {
 	return "", false
 }
 
-// agyCLI answers one stream-json message the way agy 1.5.19 does (event shapes from docs/35 and the headless docs),
-// and saves the run like agy: brain/<id>/…/transcript_full.jsonl and conversations/<id>.db (which names the
+// agyCLI answers one stream-json message the way agy 1.5.19 does (event shapes from the headless docs and recorded
+// runs), and saves the run like agy: brain/<id>/…/transcript_full.jsonl and conversations/<id>.db (which names the
 // workspace folder) under $HOME/.gemini/antigravity-cli. LEEWAY_FAKE_AGY: tool-done, tool-blocked, credit,
-// always-proceed, strict, no-save, tool-done-sleep (a tool runs, then the run hangs until it is killed), no-init
-// (fails before any conversation).
-// LEEWAY_FAKE_AGY_MODEL: the model the run answers with (default: the --model asked for).
+// always-proceed, strict, no-perm, no-save, tool-done-sleep (a tool runs, then the run hangs until it is killed), no-init
+// (fails before any conversation). LEEWAY_FAKE_AGY_LOCK_LOG: a judge log made read-only after the run's "started"
+// line. LEEWAY_FAKE_AGY_MODEL: the model the run answers with (default: the --model asked
+// for).
 func agyCLI(in string) int {
 	var msg struct {
 		Event   string `json:"event"`
@@ -304,6 +311,8 @@ func agyCLI(in string) int {
 	switch behave {
 	case "always-proceed", "strict":
 		perm = behave
+	case "no-perm": // the run says no mode
+		perm = ""
 	}
 	model, answered := "", "gemini-4-neon-high"
 	for i, a := range os.Args {
@@ -316,6 +325,14 @@ func agyCLI(in string) int {
 	}
 	model = `,"model":` + py.Dumps(py.String(answered))
 	fmt.Println(`{"event":"init","conversation_id":"` + conv + `","init":{"cwd":` + py.Dumps(py.String(cwd)) + `,"tools":["manage_task"],"permission_mode":"` + perm + `","agent":"leeway-judge"` + model + `}}`)
+	if p := os.Getenv("LEEWAY_FAKE_AGY_LOCK_LOG"); p != "" { // once Leeway has written the run's "started" line, the
+		// judge log turns read-only, so only the run's closing line fails to be written
+		if !WaitFor(func() bool { b, _ := os.ReadFile(p); return strings.Contains(string(b), `"outcome":"started"`) }) {
+			fmt.Fprintln(os.Stderr, "fake agy: no started line in the judge log") // the test would pass for another reason
+			os.Exit(3)
+		}
+		_ = os.Chmod(p, 0o400)
+	}
 	switch behave {
 	case "tool-partial-wait": // a run still going: its transcript has the tool call, the blocked result comes later
 		home, _ := os.UserHomeDir()
@@ -348,6 +365,9 @@ func agyCLI(in string) int {
 	case "tool-done-sleep":
 		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"DONE","step_type":"tool","tool_name":"read_file"}}`)
 		os.Stdout.Sync()
+		if p := os.Getenv("LEEWAY_FAKE_AGY_MARK"); p != "" { // the tool step is out: a test may end the run now
+			_ = os.WriteFile(p, []byte("tool done"), 0o600)
+		}
 		time.Sleep(time.Minute)
 	case "tool-done":
 		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"` + conv + `","step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"read_file"}}`)
@@ -394,4 +414,26 @@ func agyCLI(in string) int {
 	fmt.Println(`{"event":"result","result":{"conversation_id":"` + conv + `","status":"SUCCESS","response":` + py.Dumps(py.String(answer)) +
 		`,"duration_seconds":3,"num_turns":1,"usage":{"input_tokens":900,"output_tokens":50,"thinking_tokens":40,"cache_read_tokens":100,"total_tokens":1050}}}`)
 	return 0
+}
+
+// WaitFor polls cond every 10 ms for up to a minute (a slow machine's bound, not a sleep) and says whether it held.
+func WaitFor(cond func() bool) bool {
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+		if cond() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+}
+
+// QuickExit makes the processes a test starts (fake CLIs and the CLI under test, all copies of the test binary)
+// end without the race detector's one-second pause at exit (GORACE atexit_sleep_ms, 1000 by default), which
+// made a race run of the cli and drift tests spend most of its time waiting. A GORACE the caller set that
+// already names atexit_sleep_ms is kept. It changes nothing outside race builds.
+func QuickExit() {
+	if g := os.Getenv("GORACE"); !strings.Contains(g, "atexit_sleep_ms") {
+		os.Setenv("GORACE", strings.TrimSpace(g+" atexit_sleep_ms=0"))
+	}
 }

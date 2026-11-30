@@ -5,18 +5,18 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/text/unicode/norm"
-
 	"github.com/Mango-Juice/agent-leeway/internal/py"
+	"golang.org/x/text/unicode/norm"
 )
 
-// Codex's skill list and skill uses (docs/33 for Codex). Neither is documented as a log format; the shapes follow
+// Codex's skill list and skill uses. Neither is documented as a log format; the shapes follow
 // Codex's source and what its rollouts hold, keyed on which fields are present, not on the CLI version.
 //
 // Listed: the union, over the session, of the lists Codex sent: a developer message holding <skills_instructions>,
@@ -144,14 +144,6 @@ func (c *codexSkills) listHashes(dir string) {
 }
 
 // hasString says xs holds s.
-func hasString(xs []string, s string) bool {
-	for _, x := range xs {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
 
 // cxSource is a listed skill's group: the plugin it came with (".../plugins/cache/<marketplace>/<plugin>/..."),
 // else "" (a skill of its own).
@@ -528,7 +520,7 @@ func (cp *callPaths) add(tok string) {
 	case abs:
 		if afterCd {
 			cp.anchor(clean)
-		} else if len(cp.roots) < cxMaxRoots && !hasString(cp.roots, clean) {
+		} else if len(cp.roots) < cxMaxRoots && !slices.Contains(cp.roots, clean) {
 			cp.roots, cp.anchored = append(cp.roots, clean), append(cp.anchored, false)
 		}
 	case strings.Contains(tok, "/") && !strings.Contains(tok, "://"): // "foo/" counts: the slash says it is a folder
@@ -543,7 +535,7 @@ func (cp *callPaths) add(tok string) {
 				break
 			}
 			pre := lead + strings.Join(append(append([]string(nil), rp[:d-1]...), last), "/")
-			if len(cp.rels) < cxMaxRels && !hasString(cp.rels, pre) {
+			if len(cp.rels) < cxMaxRels && !slices.Contains(cp.rels, pre) {
 				cp.rels = append(cp.rels, pre)
 			}
 		}

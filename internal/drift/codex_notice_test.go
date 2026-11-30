@@ -15,7 +15,7 @@ import (
 // not a lock-down stop); a real tool item still stops the run.
 func TestCodexNoticeIsNotToolUse(t *testing.T) {
 	fakeCLI(t, "codex-cli")
-	resetPreflight()
+	ResetPreflight()
 
 	t.Setenv("LEEWAY_FAKE_CODEX", "notice-ok")
 	notes := &Notes{}
@@ -54,7 +54,7 @@ func TestCodexNoticeInARun(t *testing.T) {
 		t.Skip("fixture has fewer than 2 Codex sessions")
 	}
 	fakeCLI(t, "codex-cli")
-	resetPreflight()
+	ResetPreflight()
 	t.Setenv("LEEWAY_FAKE_CODEX", "notice-ok")
 	t.Setenv("LEEWAY_FAKE_TEXT", `{"verdict": "as_intended", "events": [], "summary": "ok"}`)
 	var log []string
@@ -84,7 +84,7 @@ func TestNoticeMaskedAndDiagnostics(t *testing.T) {
 		t.Errorf("notice not masked or capped: %q", s)
 	}
 	fakeCLI(t, "codex-cli")
-	resetPreflight()
+	ResetPreflight()
 	p, err := EnableDebug(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

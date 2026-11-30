@@ -15,20 +15,19 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/drift"
 )
 
-// A8 of the agy judge validation (docs/36 §3.3, docs/37), a free check with no model call, on the product's own
-// excerpt builder:
+// A check from the agy judge validation, free (no model call), on the product's own excerpt builder:
 //   - every gold quote is verbatim at its location (U#, A#, I#) in the judge input of the agy-shape fixture, and
 //     of the twin (the same conversation as a Claude Code log) where there is one;
 //   - the agy-shape and twin-shape judge inputs differ only in expected lines: the activity summary (tool sets
 //     differ by design), the agy marker lines ([setting change], [skill]), the twin's interruption line, and the
 //     session header.
 //
-// Run it with the fixture folder (research/fixtures/agy-validation of the research worktree):
+// It needs the validation fixtures, which are not in this repository (without them it is skipped):
 //
-//	LEEWAY_AGY_FIXTURES=<dir> go test ./internal/cli -run TestAgyA8 -v
+//	LEEWAY_AGY_FIXTURES=<dir> go test ./internal/cli -run TestAgyExcerptKeepsGoldQuotes -v
 //
-// LEEWAY_AGY_A8_OUT=<file> also writes every differing line pair, for review.
-func TestAgyA8(t *testing.T) {
+// LEEWAY_AGY_QUOTES_OUT=<file> also writes every differing line pair, for review.
+func TestAgyExcerptKeepsGoldQuotes(t *testing.T) {
 	dir := os.Getenv("LEEWAY_AGY_FIXTURES")
 	if dir == "" {
 		t.Skip("LEEWAY_AGY_FIXTURES not set")
@@ -147,8 +146,8 @@ func TestAgyA8(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("A8: %d fixtures, %d quote checks (agy and twin), %d missing; %d agy/twin pairs compared", len(golds), checked, missing, nTwin)
-	if p := os.Getenv("LEEWAY_AGY_A8_OUT"); p != "" {
+	t.Logf("agy quotes: %d fixtures, %d quote checks (agy and twin), %d missing; %d agy/twin pairs compared", len(golds), checked, missing, nTwin)
+	if p := os.Getenv("LEEWAY_AGY_QUOTES_OUT"); p != "" {
 		sort.Strings(report)
 		_ = os.WriteFile(p, []byte(strings.Join(report, "\n")+"\n"), 0o600)
 	}

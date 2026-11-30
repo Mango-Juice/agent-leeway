@@ -13,7 +13,7 @@ import (
 )
 
 // cacheVersion changes whenever parsing rules change, so old entries are ignored.
-const cacheVersion = 19
+const cacheVersion = 20
 
 // FileCache keeps each parsed log file under <dir>/files, keyed by path and checked against the file's
 // size and modification time: an unchanged file is not read again. Local only.
@@ -88,10 +88,16 @@ func (c *FileCache) Put(path string, f *File, before Stamp) {
 	if gob.NewEncoder(&buf).Encode(entry{Version: cacheVersion, Binary: meta.Version, Path: path, Size: size, MTime: mt, File: *f}) != nil {
 		return
 	}
-	tmp := c.name(path) + ".tmp"
-	if os.WriteFile(tmp, buf.Bytes(), 0o600) == nil {
-		_ = os.Rename(tmp, c.name(path))
+	// a temporary file of its own (0600), so two runs storing the same file at once never write into one
+	tmp, err := os.CreateTemp(filepath.Dir(c.name(path)), filepath.Base(c.name(path))+".tmp-*")
+	if err != nil {
+		return
 	}
+	_, werr := tmp.Write(buf.Bytes())
+	if cerr := tmp.Close(); werr == nil && cerr == nil && os.Rename(tmp.Name(), c.name(path)) == nil {
+		return
+	}
+	_ = os.Remove(tmp.Name())
 }
 
 func init() {

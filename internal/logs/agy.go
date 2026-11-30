@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/Mango-Juice/agent-leeway/internal/py"
@@ -157,7 +158,7 @@ func ParseAgyWith(path, judgeDir string) (*File, error) {
 			}
 			if c.Name.S == "invoke_subagent" {
 				for _, id := range agyUUIDRE.FindAllString(text, -1) {
-					if id != conv && !containsStr(children, id) {
+					if id != conv && !slices.Contains(children, id) {
 						children = append(children, id)
 					}
 				}
@@ -633,20 +634,11 @@ func agyCall(c py.Value, ts int64) Call {
 			call.Cwd, call.HasCwd = Some(cwd), true
 		}
 	case "search_web":
-		call.Kind, call.Target = "search", Some("search:"+H(py.DumpsOpt(a, py.DumpOpts{EnsureASCII: true, SortKeys: true})))
+		call.Kind, call.Target = "search", Some("search:"+callKey(a))
 	case "invoke_subagent", "send_message":
 		call.Kind = "agent"
 	}
 	return call
-}
-
-func containsStr(xs []string, s string) bool {
-	for _, x := range xs {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // LinkAgy marks the conversations a parent started with invoke_subagent as its sub-agents: they join the parent's
@@ -692,4 +684,15 @@ func LinkAgy(files []*File) {
 			}
 		}
 	}
+}
+
+// AgyStoredWorkspace is the workspace folder agy stored for a conversation in its database (next to the brain
+// folder: <agy folder>/conversations/<id>.db), read the way agyWorkspace reads it, or "" when it is unknown, is not
+// a folder that exists, or is your home folder. Unlike a working folder taken from the commands a conversation ran,
+// it is the folder agy itself started in.
+func AgyStoredWorkspace(brain, conv string) string {
+	if brain == "" || conv == "" || strings.ContainsAny(conv, `/\`) {
+		return ""
+	}
+	return agyWorkspace(filepath.Join(brain, conv, ".system_generated", "logs", "transcript_full.jsonl"), conv).S
 }

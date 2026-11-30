@@ -2,6 +2,29 @@
 
 All notable changes to Leeway (`agent-leeway`) are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.2] - 2026-11-30
+
+### Added
+- "Your setup" has two Antigravity CLI rows, read from the rule files when the report is made: *Rule file size* (agy cuts a `GEMINI.md`, `AGENTS.md` or `rules/*.md` file past 24,000 bytes; the size shows in bytes, as a lower bound) and *Rule file format* (agy drops a file in `rules/` without frontmatter or with a `trigger` it does not know, without a word). A file over the line, or a dropped rule, becomes a fix with the Antigravity docs as its source. Both say a thing only about a file whose shape is fully understood (counted low, includes not followed; a format note only for a file with no frontmatter or with the simplest one), in the workspace agy stored for the project and with no `rules.json` manifest or personal folder that could rearrange it; plugin rules are not read. Only names, byte counts and the reason are kept. Without agy sessions in the report (`"agy": false`, `--tool`) nothing is read. Reports without agy are unchanged.
+
+### Changed
+- A Claude Code or Antigravity CLI log line with tens of thousands of keys is read in milliseconds instead of seconds.
+- `leak` lists spend per tool in the order Claude Code, Codex, Antigravity CLI (it was by name, agy first), in the spend line and in `--json` `by_tool`. The keys and values of `by_tool` are the same; only a script that reads the JSON as text in key order would see a change.
+- Release packaging: the Homebrew and Scoop update refuses a release tag older than the version already published, stops when it cannot read that version, and checks each archive's build provenance attestation besides its checksum.
+
+### Fixed
+- `LEEWAY_JUDGE_CMD` (the development setting that replaces the judge CLI, docs/development.md) set to only spaces counts as unset, instead of ending `drift --yes` with a crash.
+- A judgment or grouping result that cannot be written to the cache (`results.jsonl`, `groups.jsonl`) is no longer lost without a word: the check says so, judges no further session (so nothing more is spent), says to make the cache folder writable before running again, and exits 1. A comparison record that cannot be saved (the salt for `--project`, the check records or a report's saved numbers; said once per run, in the run's language, exit code unchanged), an agy judge log line or a deny hook log that cannot be written, a `prices --edit` that cannot write (with the reason), and a `settings.json` that cannot be read (it used to count as no settings) or has more text after its settings are said on standard error, in the language settings.json or `LANG` names. A `settings.json` that starts with a byte order mark (as older Windows editors save it) is read.
+- A report that cannot be written whole (a full disk) no longer leaves a half-written `.md` or `.html`: each file is written to a temporary file and renamed onto its name, and both are removed on a failure.
+- `prices` names the Antigravity CLI's fallback model under "Unknown models are priced like" and the Gemini caching page under Sources.
+- The report's HTML, the built-in price table (and so a `prices --edit` copy) and the judge list no longer cite the project's internal design notes, which are not in this repository; they point to `docs/validation.md` or say nothing. A copy made earlier still reads the same.
+- agy judging: a run that says no permission mode is stopped with its own line ("agy did not say which permission mode the run used …") instead of the line for another mode with an empty `""`; both lines are also in Korean. Which runs stop is unchanged.
+- Windows: when the `agy` found is a `.cmd` or `.bat` shim, an agy judge call now says that this is why it cannot run (Leeway's own `--settings` argument has quotes cmd.exe would interpret) and what to do, instead of advising a temporary folder without such characters. Judging with such an agy still does not run.
+- Claude Code's session metadata records (`data-flow-records`, `data-flow-incomplete`, `derived-from`, `frame-link`, seen in Claude Code 2.1.332) are no longer reported as "log records of a type this version does not know"; they hold no usage. A session's id is taken from its turns, so such a record naming another session cannot merge two sessions; a file whose turns carry no id still takes the first one any record names, as before.
+- `prices` says a `prices.json` that cannot be read in Korean too, as the `settings.json` warnings do.
+- Korean reports name the vendors' docs a card cites in Korean, on every card ("Claude Code 문서", "Codex 문서", "Antigravity 문서" instead of "… docs"); the titles of the cited pages in "All sources" stay as published. English reports are unchanged.
+- In the Markdown report, file and project names in "Your setup" fixes (headings, sentences, the names listed) have Markdown's signs escaped (`|`, `<`, `>`, `&`, `` ` ``, `*`, `_`, `~`, `[`, `]`), so a file named with them reads as it is and cannot become a tag or a link. In every report and on the terminal, a line break, tab, other control character or direction mark in such a name shows as one `�` in its place, so such a name does not break the line or run into the text around it. Names without these characters read as before.
+
 ## [0.2.1] - 2026-11-30
 
 ### Changed

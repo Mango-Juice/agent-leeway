@@ -43,6 +43,13 @@ func Main(args []string, out, errw io.Writer) int {
 	}
 	for _, c := range commands {
 		if c.name == args[0] {
+			if err := config.SettingsError(); err != nil && !c.hidden { // before --lang is parsed: settings or LANG
+				key := "settings_unreadable"
+				if errors.Is(err, config.ErrSettingsTrailing) {
+					key = "settings_trailing"
+				}
+				fmt.Fprintln(errw, fmtT(messages.CliIn(config.Language(""), key), "path", config.SettingsPath(), "err", err.Error()))
+			}
 			return c.run(args[1:], out, errw)
 		}
 	}

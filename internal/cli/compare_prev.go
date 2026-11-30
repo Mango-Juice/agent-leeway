@@ -18,6 +18,7 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/drift"
 	"github.com/Mango-Juice/agent-leeway/internal/leak"
+	"github.com/Mango-Juice/agent-leeway/internal/messages"
 	"github.com/Mango-Juice/agent-leeway/internal/pipeline"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 	"github.com/Mango-Juice/agent-leeway/internal/report"
@@ -68,12 +69,12 @@ func compareWithPrevious(o *driftOpts, tb *pipeline.Tables, x leakSet, m *report
 		return agg("agy", s, u), true
 	}
 	c.Cost, c.CostWhy = costCompare(cache, src, claudePrev, saving, report.AggOf(x.R), report.AggOf(x.P), agyFor, since, now, hours, c.CostArgs)
-	saveSnapshots(cache, src, since, now, hours, nowAggs, map[string]bool{"claude": claudeNow, "codex": true})
+	o.store.unsaved(saveSnapshots(cache, src, since, now, hours, nowAggs, map[string]bool{"claude": claudeNow, "codex": true}))
 
 	if o.project != "" {
 		c.DriftArgs["project"] = o.project
 	}
-	c.Drift, c.DriftWhy = driftCompare(cache, src, tb, m.Records, all, now, hours, inWin, scopeOf(cache, o.project, o.includeAuto), c.DriftArgs)
+	c.Drift, c.DriftWhy = driftCompare(cache, o.store, src, tb, m.Records, all, now, hours, inWin, scopeOf(cache, o), c.DriftArgs)
 	return c
 }
 
@@ -157,10 +158,10 @@ func costCompare(cache string, src map[string]string, claudePrev, saving bool, n
 // driftCompare is the in-depth side: per tool, the current checked sessions against the baseline check. Two tools are
 // combined when both compare with one check run; otherwise the one that can be compared is named (no card line) and
 // one line says why the other is not.
-func driftCompare(cache string, src map[string]string, tb *pipeline.Tables, cur []*report.Record, all []py.Value, now time.Time, hours int, inWin map[string]int, scope string, args map[string]any) (*report.CmpSide, string) {
+func driftCompare(cache string, store *compareStore, src map[string]string, tb *pipeline.Tables, cur []*report.Record, all []py.Value, now time.Time, hours int, inWin map[string]int, scope string, args map[string]any) (*report.CmpSide, string) {
 	recs := loadChecks(cache)
 	var tools []string
-	for _, t := range []string{"claude", "codex"} {
+	for _, t := range config.RecordedTools() {
 		if hasTool(cur, t) {
 			tools = append(tools, t)
 		}
@@ -176,7 +177,7 @@ func driftCompare(cache string, src map[string]string, tb *pipeline.Tables, cur 
 	}
 	got := map[string]res{}
 	for _, t := range tools {
-		recs = deriveChecks(cache, src[t], t, tb, all, recs) // records an earlier version's checks left only in the cache
+		recs = deriveChecks(cache, store, src[t], t, tb, all, recs) // records an earlier version's checks left only in the cache
 		var mine []*report.Record
 		for _, r := range cur {
 			if r.Tool == t {
@@ -295,32 +296,70 @@ func currentCheck(tool, src string, mine []*report.Record, recs []report.CheckAg
 	return &cur, "", nil
 }
 
+// compareStore is one run's writes to the comparison records (cache/compare): the salt, read or made once, and the
+// writes that fail. A failure is said once per run, on standard error, in the run's language (unsaved), and does not
+// change the exit code: the run's own results are saved; only a later comparison may be missing. A nil store (a
+// test that builds driftOpts itself) says nothing.
+type compareStore struct {
+	errw     io.Writer
+	salt     string
+	saltRead bool
+	said     bool
+}
+
+func newCompareStore(errw io.Writer) *compareStore { return &compareStore{errw: errw} }
+
+// unsaved says a failed comparison write, the first of the run.
+func (c *compareStore) unsaved(err error) {
+	if err == nil || c == nil || c.said {
+		return
+	}
+	c.said = true
+	fmt.Fprintln(c.errw, fmtT(messages.Cli["compare_unsaved"], "msg", err.Error()))
+}
+
+// saltOf is the install's salt, read or made once per run (when it cannot be saved, the value of this run).
+func (c *compareStore) saltOf(cache string) string {
+	if c != nil && c.saltRead {
+		return c.salt
+	}
+	s, err := installSalt(cache)
+	c.unsaved(err)
+	if c != nil {
+		c.salt, c.saltRead = s, true
+	}
+	return s
+}
+
 // scopeOf is a check's scope: "all", or "project:" and a salted hash of the --project text (the salt is random per
 // install, kept in the cache, so the hash cannot be matched against guessed names); "+auto" when automations count.
-func scopeOf(cache, project string, includeAuto bool) string {
+func scopeOf(cache string, o *driftOpts) string {
 	s := "all"
-	if project != "" {
-		sum := sha256.Sum256([]byte(installSalt(cache) + "\x00" + strings.ToUpper(project)))
+	if o.project != "" {
+		sum := sha256.Sum256([]byte(o.store.saltOf(cache) + "\x00" + strings.ToUpper(o.project)))
 		s = "project:" + hex.EncodeToString(sum[:])[:12]
 	}
-	if includeAuto {
+	if o.includeAuto {
 		s += "+auto"
 	}
 	return s
 }
 
-// installSalt is a random value made once per cache folder (compare/salt).
-func installSalt(cache string) string {
+// installSalt is a random value made once per cache folder (compare/salt). When it cannot be saved, the value of
+// this run is returned with the error (a later run makes another, so its project scope will not match).
+func installSalt(cache string) (string, error) {
 	p := filepath.Join(snapDir(cache), "salt")
 	if b, err := os.ReadFile(p); err == nil && len(strings.TrimSpace(string(b))) >= 16 {
-		return strings.TrimSpace(string(b))
+		return strings.TrimSpace(string(b)), nil
 	}
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	s := hex.EncodeToString(b)
-	_ = os.MkdirAll(snapDir(cache), 0o700)
-	_ = os.WriteFile(p, []byte(s+"\n"), 0o600)
-	return s
+	_ = os.MkdirAll(snapDir(cache), 0o700) // a failure shows in the write
+	if err := os.WriteFile(p, []byte(s+"\n"), 0o600); err != nil {
+		return s, err
+	}
+	return s, nil
 }
 
 // ---- check records: cache/compare/checks.jsonl, one line per tool per in-depth check
@@ -384,11 +423,11 @@ func readLine(rd *bufio.Reader, limit int) ([]byte, error) {
 
 // appendChecks adds records, keeping only those of the last keepDays days (the file is rewritten when an old one is
 // dropped; otherwise appended, starting a new line if the last one was left unfinished).
-func appendChecks(cache string, now time.Time, recs ...report.CheckAgg) {
+func appendChecks(cache string, now time.Time, recs ...report.CheckAgg) error {
 	if len(recs) == 0 {
-		return
+		return nil
 	}
-	_ = os.MkdirAll(snapDir(cache), 0o700)
+	_ = os.MkdirAll(snapDir(cache), 0o700) // a failure shows in the write
 	p := checksPath(cache)
 	old := loadChecks(cache)
 	var keep []report.CheckAgg
@@ -405,27 +444,37 @@ func appendChecks(cache string, now time.Time, recs ...report.CheckAgg) {
 			b.WriteByte('\n')
 		}
 		tmp := p + ".tmp"
-		if os.WriteFile(tmp, []byte(b.String()), 0o600) == nil {
-			_ = os.Rename(tmp, p)
+		err := os.WriteFile(tmp, []byte(b.String()), 0o600)
+		if err == nil {
+			err = os.Rename(tmp, p)
 		}
-		return
+		if err != nil {
+			os.Remove(tmp) // a write or a rename that failed leaves no temporary file
+		}
+		return err
 	}
 	f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return
+		return err
 	}
-	defer f.Close()
 	if st, err := f.Stat(); err == nil && st.Size() > 0 {
 		last := make([]byte, 1)
 		if _, err := f.ReadAt(last, st.Size()-1); err == nil && last[0] != '\n' {
-			_, _ = f.WriteAt([]byte{'\n'}, st.Size())
+			_, _ = f.WriteAt([]byte{'\n'}, st.Size()) // a failure shows in the writes below
 		}
 	}
-	_, _ = f.Seek(0, io.SeekEnd)
+	_, err = f.Seek(0, io.SeekEnd)
 	for _, r := range recs {
+		if err != nil {
+			break
+		}
 		b, _ := json.Marshal(r)
-		_, _ = f.Write(append(b, '\n'))
+		_, err = f.Write(append(b, '\n'))
 	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // saveCheckRecords writes, after an in-depth check, one record per tool that this run judged at least one session
@@ -435,9 +484,9 @@ func saveCheckRecords(o *driftOpts, tb *pipeline.Tables, since, now time.Time, t
 	cache := o.cacheDir()
 	src := snapSources(&o.logOpts)
 	results := drift.LoadResults(cache)
-	scope := scopeOf(cache, o.project, o.includeAuto)
+	scope := scopeOf(cache, o)
 	var out []report.CheckAgg
-	for _, tool := range []string{"claude", "codex"} {
+	for _, tool := range config.RecordedTools() {
 		tier, ok := tiers[tool]
 		if !ok {
 			continue
@@ -499,7 +548,7 @@ func saveCheckRecords(o *driftOpts, tb *pipeline.Tables, since, now time.Time, t
 		r.Family = report.ModelFamily(r.Tier, r.Model)
 		out = append(out, r)
 	}
-	appendChecks(cache, now, out...)
+	o.store.unsaved(appendChecks(cache, now, out...))
 }
 
 // oneJudge keeps one record per session: the one judged with this tier (or answered for it) and rubric.
@@ -528,7 +577,7 @@ func oneJudge(recs []*report.Record, tier, rubric string) []*report.Record {
 // sessions are exactly the min(50, N) most recent of the N sessions of that window, none checked before it, with one
 // judge and one rubric. Anything else (another --since or --max-sessions, the rest of a continued check, results
 // from other log folders or a made-up clock) is left: that user simply starts fresh.
-func deriveChecks(cache, src, tool string, tb *pipeline.Tables, all []py.Value, recs []report.CheckAgg) []report.CheckAgg {
+func deriveChecks(cache string, store *compareStore, src, tool string, tb *pipeline.Tables, all []py.Value, recs []report.CheckAgg) []report.CheckAgg {
 	known := map[string]bool{}
 	for _, r := range recs {
 		if r.Tool == tool && r.Source == src {
@@ -633,7 +682,7 @@ func deriveChecks(cache, src, tool string, tb *pipeline.Tables, all []py.Value, 
 		}
 		add = append(add, r)
 	}
-	appendChecks(cache, time.Now(), add...)
+	store.unsaved(appendChecks(cache, time.Now(), add...))
 	return append(recs, add...)
 }
 
@@ -737,22 +786,27 @@ func snapNameSet(tool, src string, start time.Time, hours, set int) string {
 	return fmt.Sprintf("%s-%s-%s-%dh.c%d.json", tool, src, start.UTC().Format("2006-01-02"), hours, set)
 }
 
-// saveSnapshots writes each tool's window whose logs cover it (ok) and that has any spend.
-func saveSnapshots(cache string, src map[string]string, since, now time.Time, hours int, aggs map[string]report.Agg, ok map[string]bool) {
+// saveSnapshots writes each tool's window whose logs cover it (ok) and that has any spend; the error is the first
+// write that failed (the others are still tried).
+func saveSnapshots(cache string, src map[string]string, since, now time.Time, hours int, aggs map[string]report.Agg, ok map[string]bool) error {
+	var first error
 	pruneSnapshots(cache, now)
 	for tool, a := range aggs {
 		if !ok[tool] || a.Total <= 0 {
 			continue
 		}
-		_ = os.MkdirAll(snapDir(cache), 0o700)
+		_ = os.MkdirAll(snapDir(cache), 0o700) // a failure shows in the write
 		s := snapshot{Start: since.UTC().Format(time.RFC3339), Hours: hours, End: now.UTC().Format(time.RFC3339), TotalUSD: a.Total, LeakUSD: a.Leak,
 			MaxLeak: a.MaxLeak, Sessions: a.Sessions, Habits: a.Habits, Causes: leak.CauseSet}
 		if a.Total > 0 {
 			s.MaxShare = a.MaxLeak / a.Total
 		}
 		b, _ := json.MarshalIndent(s, "", " ")
-		_ = os.WriteFile(filepath.Join(snapDir(cache), snapName(tool, src[tool], since, hours)), b, 0o600)
+		if err := os.WriteFile(filepath.Join(snapDir(cache), snapName(tool, src[tool], since, hours)), b, 0o600); err != nil && first == nil {
+			first = err
+		}
 	}
+	return first
 }
 
 // readSnapshots is every saved report window of a tool from these log folders whose file name agrees with its fields

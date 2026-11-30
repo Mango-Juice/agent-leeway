@@ -21,6 +21,7 @@ func read(t *testing.T, p string) string {
 
 // The committed file equals what the current go.mod builds link.
 func TestThirdPartyLicensesUpToDate(t *testing.T) {
+	t.Parallel()
 	want, err := Generate(root())
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +33,7 @@ func TestThirdPartyLicensesUpToDate(t *testing.T) {
 
 // NOTICE names every linked module at the version in go.mod.
 func TestNoticeListsLinkedModules(t *testing.T) {
+	t.Parallel()
 	var notice string
 	for _, p := range []string{"NOTICE.md", filepath.Join("public", "NOTICE.md")} {
 		if b, err := os.ReadFile(filepath.Join(root(), p)); err == nil {
@@ -63,6 +65,7 @@ func TestNoticeListsLinkedModules(t *testing.T) {
 
 // Every release archive carries the license files, and the installers keep them.
 func TestReleaseShipsLicenseFiles(t *testing.T) {
+	t.Parallel()
 	gr := read(t, ".goreleaser.yaml")
 	m := regexp.MustCompile(`(?m)^\s+files: \[(.*)\]`).FindStringSubmatch(gr)
 	if m == nil {
@@ -92,6 +95,7 @@ func TestReleaseShipsLicenseFiles(t *testing.T) {
 // Formula and manifest commits (packages.yml) use a bot identity, never the owner's, and the release run
 // itself publishes nothing to a tap or bucket.
 func TestPublisherCommitsUseBotIdentity(t *testing.T) {
+	t.Parallel()
 	w := read(t, filepath.Join(".github", "workflows", "packages.yml"))
 	name := regexp.MustCompile(`git config user.name "(.+)"`).FindStringSubmatch(w)
 	email := regexp.MustCompile(`git config user.email "(.+)"`).FindStringSubmatch(w)
@@ -105,6 +109,7 @@ func TestPublisherCommitsUseBotIdentity(t *testing.T) {
 
 // The release workflow keeps secrets and the OIDC token away from tests and project code.
 func TestReleaseWorkflowAttests(t *testing.T) {
+	t.Parallel()
 	w := read(t, filepath.Join(".github", "workflows", "release.yml"))
 	for _, s := range []string{"tags: [\"v*\"]", "permissions: {}", "goreleaser/goreleaser-action@", `version: "v2.20.3"`, "actions/attest@",
 		"subject-checksums: checksums.txt", "git diff --exit-code " + FileName, "needs: test", "needs: build"} {
@@ -136,6 +141,7 @@ func TestReleaseWorkflowAttests(t *testing.T) {
 // Every archive file and every file the Homebrew formula installs exists at the root of the exported tree
 // (the release is built from it; NOTICE.md is public/NOTICE.md in this repository).
 func TestArchiveFilesExistInExportedTree(t *testing.T) {
+	t.Parallel()
 	top := map[string]bool{}
 	if !fileExists(filepath.Join(root(), "scripts", "public_allowlist.txt")) { // already the exported tree
 		ents, _ := os.ReadDir(root())
@@ -185,6 +191,7 @@ var noticePending = map[string]string{}
 
 // Every action in every workflow is pinned to a full commit SHA, with the version kept in a comment.
 func TestWorkflowActionsPinnedToSHA(t *testing.T) {
+	t.Parallel()
 	pinned := regexp.MustCompile(`^[\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+(\.\d+)*$`)
 	files, _ := filepath.Glob(filepath.Join(root(), ".github", "workflows", "*.y*ml"))
 	if len(files) < 4 { // ci, release, packages, pages

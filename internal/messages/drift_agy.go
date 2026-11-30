@@ -53,6 +53,10 @@ var driftAgy = map[string]map[string]string{
 		"agy_model_other":           "agy answered with another model than the one asked for, so the check stopped; the {done} sessions already checked are kept. To go on, choose the model yourself (--model agy=agy:<model>, agy=claude or agy=codex) and run the dry run again.",
 		"agy_no_judge_model":        "{n} Antigravity CLI session(s) not judged: --model agy= names no model, and agy's own default model is not used without being named. Choose one with --model agy=agy (Gemini 4 Neon Medium), agy=agy:<model>, agy=claude or agy=codex.",
 		"grouping_agy":              "Grouping is not available for Antigravity CLI sessions; the agy grouping setting is ignored.",
+		"agy_shim":                  "the agy found is a batch shim ({name}), so agy judging cannot run: Leeway's own agy arguments (the --settings JSON) have characters cmd.exe would interpret. Put agy's native executable first on PATH, or judge agy sessions with --model agy=claude or agy=codex",
+		"agy_perm_other":            "agy ran with permission mode {perm}, not the {want} that Leeway set; agy judging is stopped",
+		"agy_perm_none":             "agy did not say which permission mode the run used, so it cannot be told it was the {want} that Leeway set; agy judging is stopped",
+		"agy_log_unwritten":         "An agy judge record could not be written ({msg}); a later check may not know this judge run or what it tried. Check the cache folder before judging with agy again.",
 	},
 	"ko": {
 		"agy_off":          "Antigravity CLI 세션 {n}개는 점검하지 않았습니다. agy 직접 판정은 기본으로 꺼져 있습니다(켜기: --model agy=agy).",
@@ -100,12 +104,16 @@ var driftAgy = map[string]map[string]string{
 		"agy_model_other":           "agy가 요청한 것과 다른 모델로 답해서 점검을 멈췄습니다. 이미 점검한 세션 {done}개는 그대로 둡니다. 계속하려면 모델을 직접 고르고(--model agy=agy:<모델>, agy=claude 또는 agy=codex) dry-run을 다시 실행하세요.",
 		"agy_no_judge_model":        "Antigravity CLI 세션 {n}개는 판정하지 않았습니다: --model agy=에 모델이 없고, agy의 기본 모델은 이름을 정하지 않으면 쓰지 않습니다. --model agy=agy(Gemini 4 Neon Medium), agy=agy:<모델>, agy=claude, agy=codex 중 하나로 고르세요.",
 		"grouping_agy":              "Antigravity CLI 세션은 뜻으로 묶기를 하지 않습니다. agy 묶기 설정은 무시합니다.",
+		"agy_shim":                  "찾은 agy 실행 파일이 .cmd나 .bat 형태({name})라 agy 판정을 실행할 수 없습니다: Leeway가 agy에 넘기는 인수(--settings JSON)에 cmd.exe가 해석하는 문자가 있습니다. agy의 실행 파일(.exe)을 PATH 앞에 두거나, --model agy=claude 또는 agy=codex로 agy 세션을 판정하세요",
+		"agy_perm_other":            "agy가 Leeway가 정한 {want}가 아닌 {perm} 권한 모드로 돌았습니다. agy 판정을 멈춥니다",
+		"agy_perm_none":             "agy가 이번 실행의 권한 모드를 알리지 않아 Leeway가 정한 {want}였는지 알 수 없습니다. agy 판정을 멈춥니다",
+		"agy_log_unwritten":         "agy 판정 기록을 쓰지 못했습니다({msg}). 다음 점검이 이 판정 실행이나 그 실행이 시도한 것을 모를 수 있습니다. agy로 다시 판정하기 전에 캐시 폴더를 확인하세요.",
 	},
 }
 
 func init() {
 	for k, v := range driftAgy["en"] {
-		driftEN[k] = v
+		Drift[k] = v // the same map as driftEN, whichever init runs first
 	}
 	for k, v := range driftAgy["ko"] {
 		driftKO[k] = v

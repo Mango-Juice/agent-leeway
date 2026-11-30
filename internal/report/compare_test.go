@@ -175,7 +175,7 @@ func TestCompareRendering(t *testing.T) {
 	time.Local = time.UTC
 	defer func() { time.Local = old }()
 	s := storyLang(t, "en")
-	s.M.Compare = cmpBoth("better")
+	s.Compare = cmpBoth("better")
 	h := html.UnescapeString(s.HTML())
 	for _, want := range []string{
 		`<p class="chg better"><span class="ci" role="img" aria-label="Better than the 1 Sep check">✓</span>`,
@@ -190,27 +190,27 @@ func TestCompareRendering(t *testing.T) {
 	if strings.Contains(h, "compared with the 30 days before") || strings.Contains(h, `title=`) && strings.Contains(h, `class="chg`) && strings.Contains(h, `chg better" title`) {
 		t.Error("the date line no longer carries a comparison note")
 	}
-	term := strings.Join(strings.Fields(Terminal(s.M, "", "")), " ")
-	md := Markdown(s.M)
+	term := strings.Join(strings.Fields(s.Terminal("", "")), " ")
+	md := s.Markdown()
 	for _, want := range []string{"better, 33% → 21% vs 1 Sep check", "better, 15% → 8.0% vs prior 30 days"} {
 		if !strings.Contains(term, want) || !strings.Contains(md, want) {
 			t.Errorf("terminal/Markdown missing %q", want)
 		}
 	}
 	// neutral
-	s.M.Compare = cmpBoth("neutral")
+	s.Compare = cmpBoth("neutral")
 	h = html.UnescapeString(s.HTML())
 	if !strings.Contains(h, `<p class="chg neutral"><span class="was">33% → 21% · vs 1 Sep check</span></p>`) || strings.Contains(h, "Similar") {
 		t.Errorf("neutral line")
 	}
-	if term := strings.Join(strings.Fields(Terminal(s.M, "", "")), " "); !strings.Contains(term, "(33% → 21% vs 1 Sep check)") && !strings.Contains(term, "33% → 21% vs 1 Sep check") {
+	if term := strings.Join(strings.Fields(s.Terminal("", "")), " "); !strings.Contains(term, "(33% → 21% vs 1 Sep check)") && !strings.Contains(term, "33% → 21% vs 1 Sep check") {
 		t.Errorf("terminal neutral: %s", term)
 	}
 	// a dated report, the selection line, the model note
 	c := cmpBoth("better")
 	c.Cost.Base, c.Cost.BaseAt, c.Cost.BaseFrom, c.Cost.BaseTo = BaseReport, sep1, sep1.AddDate(0, 0, -30), sep1
 	c.Drift.InWindow, c.Drift.Updated, c.Drift.Pill = 150, true, false
-	s.M.Compare = c
+	s.Compare = c
 	h = html.UnescapeString(s.HTML())
 	for _, want := range []string{"vs 1 Sep report", "Compared with the 1 Sep report (2 Aug – 1 Sep)", "Each check: the 24 most recent of about 150.", "The judging model was updated."} {
 		if !strings.Contains(h, want) {
@@ -221,13 +221,13 @@ func TestCompareRendering(t *testing.T) {
 		t.Error("model updated: no card line")
 	}
 	// nothing to compare: one line each
-	s.M.Compare = &Compare{Hours: month, CostWhy: "cmp_first", DriftWhy: "cmp_why_scope_one", DriftArgs: map[string]any{"project": "app"}}
+	s.Compare = &Compare{Hours: month, CostWhy: "cmp_first", DriftWhy: "cmp_why_scope_one", DriftArgs: map[string]any{"project": "app"}}
 	h = html.UnescapeString(s.HTML())
 	if strings.Contains(h, `<p class="chg`) || !strings.Contains(h, "Next report compares with this one.") ||
 		!strings.Contains(h, "The last check covered all projects; this one covers app only.") {
 		t.Error("reasons")
 	}
-	if md := Markdown(s.M); strings.Contains(md, "Compared with |") {
+	if md := s.Markdown(); strings.Contains(md, "Compared with |") {
 		t.Error("no card line: no Markdown column")
 	}
 }
@@ -241,7 +241,7 @@ func TestCompareKorean(t *testing.T) {
 	c := cmpBoth("better")
 	c.Drift.State = "neutral"
 	c.Cost.Base, c.Cost.BaseAt, c.Cost.BaseFrom, c.Cost.BaseTo = BaseReport, sep1, sep1.AddDate(0, 0, -30), sep1
-	s.M.Compare = c
+	s.Compare = c
 	h := html.UnescapeString(s.HTML())
 	for _, want := range []string{`aria-label="9월 1일 리포트보다 나아짐">✓`, `<span aria-hidden="true">나아짐 </span><span class="was">· 15% → 8.0% · 9월 1일 리포트 대비`,
 		`<p class="chg neutral"><span class="was">33% → 21% · 9월 1일 점검 대비</span></p>`, "9월 1일 점검(8월 2일 – 9월 1일)과 비교: 그때 세션 21개, 지금 24개", "21개 중 7개 → 24개 중 5개",
@@ -259,7 +259,7 @@ func TestCompareSpanWording(t *testing.T) {
 			s := storyLang(t, lang)
 			c := cmpBoth("better")
 			c.Hours = hours
-			s.M.Compare = c
+			s.Compare = c
 			if h := s.HTML(); !strings.Contains(h, want[i]) || strings.Contains(h, " 1 days") {
 				t.Errorf("%d hours, %s: want %q", hours, lang, want[i])
 			}
@@ -272,7 +272,7 @@ func TestCompareSpanWording(t *testing.T) {
 func TestCompareFirstScreenCost(t *testing.T) {
 	count := func(lang string, c *Compare) int {
 		s := storyLang(t, lang)
-		s.M.Compare = c
+		s.Compare = c
 		h := s.HTML()
 		i := strings.Index(h, `<section class="sec verdict"`)
 		j := strings.Index(h[i:], "</section>")
@@ -342,7 +342,7 @@ func TestDetailRows(t *testing.T) {
 		t.Errorf("sorted by rate change: %+v", c.Rows)
 	}
 	s := storyLang(t, "en")
-	s.M.Compare = &Compare{Hours: month, Drift: c, Cost: &CmpSide{State: "neutral", Now: 0.1, Prev: 0.105, NNow: 20, NPrv: 20, Pill: true, Base: BasePrior,
+	s.Compare = &Compare{Hours: month, Drift: c, Cost: &CmpSide{State: "neutral", Now: 0.1, Prev: 0.105, NNow: 20, NPrv: 20, Pill: true, Base: BasePrior,
 		Rows: []CmpRow{{Key: "long_break", Now: 5, Prev: 5.2, State: "neutral"}}}}
 	h := html.UnescapeString(s.HTML())
 	if !strings.Contains(h, "<b>4 of 21 → 12 of 63</b>") {
@@ -358,7 +358,7 @@ func TestOtherToolNote(t *testing.T) {
 	s := storyLang(t, "en")
 	c := cmpBoth("better")
 	c.Drift.Tool, c.Drift.Pill, c.Drift.Other, c.Drift.OtherWhy = "claude", false, "codex", "cmp_why_other_day"
-	s.M.Compare = c
+	s.Compare = c
 	if h := html.UnescapeString(s.HTML()); !strings.Contains(h, "Codex is not compared: its last check was made on another day.") {
 		t.Error("other tool note")
 	}

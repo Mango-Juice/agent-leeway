@@ -140,10 +140,10 @@ func TestGroupingChecks(t *testing.T) {
 	}
 }
 
-// g2: a theme stands only on the person's own words. Members whose "stated" words are missing, or are not in
+// The second grouping prompt (GroupVersion g2): a theme stands only on the person's own words. Members whose "stated" words are missing, or are not in
 // their own quotes or cited instruction, do not count; a theme left with fewer than two sessions is dropped.
 func TestGroupingNeedsStatedWords(t *testing.T) {
-	// the failure class of docs/27: agent mistakes about different facts, the person only corrected each fact
+	// the failure the second prompt's re-check was made for: agent mistakes about different facts, the person only corrected each fact
 	evs := []GroupEvent{
 		{ID: "e1", Session: "s1", Cause: "agent_error", Quotes: []string{"The config lives in src/, not lib/."}, Summary: "The agent claimed the config was in lib/ without checking."},
 		{ID: "e2", Session: "s2", Cause: "agent_error", Quotes: []string{"That helper was removed last week."}, Summary: "The agent said a helper still existed without checking."},

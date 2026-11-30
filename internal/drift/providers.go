@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Mango-Juice/agent-leeway/internal/config"
+	"github.com/Mango-Juice/agent-leeway/internal/messages"
 	"github.com/Mango-Juice/agent-leeway/internal/proc"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
@@ -34,9 +35,40 @@ func (e *ErrLimit) Error() string { return e.Msg }
 
 // ErrConfig marks a judge CLI that rejected its arguments, is too old, or acted (used a tool) although
 // tools are switched off: no further calls should start, and nothing is recorded.
-type ErrConfig struct{ Msg string }
+type ErrConfig struct {
+	Msg   string // as stored (English)
+	Local string // as shown, in the user's language ("": Msg)
+}
 
 func (e *ErrConfig) Error() string { return e.Msg }
+
+// Shown is the text in the user's language.
+func (e *ErrConfig) Shown() string {
+	if e.Local != "" {
+		return e.Local
+	}
+	return e.Msg
+}
+
+// localErr is a plain judge call error with a stored (English) text and a shown one.
+type localErr struct{ msg, local string }
+
+func (e *localErr) Error() string { return e.msg }
+func (e *localErr) Shown() string { return e.local }
+
+// textOf is a drift message as stored (English, the rule of messages.SetLang) and as shown.
+func textOf(key string, kv ...any) (stored, shown string) {
+	return fmtMsg(messages.DriftEN(key), kv...), fmtMsg(messages.Drift[key], kv...)
+}
+
+// shownText is an error's text in the user's language when it has one, else its (stored) text.
+func shownText(err error) string {
+	var l interface{ Shown() string }
+	if errors.As(err, &l) {
+		return l.Shown()
+	}
+	return err.Error()
+}
 
 func classify(msg string) error {
 	msg = strings.TrimSpace(msg)
@@ -59,7 +91,7 @@ const cmdMeta = "&|<>^%!\"\r\n"
 func Resolve(provider string) (string, error) {
 	name := provider
 	if runtime.GOOS == "windows" {
-		// the native installer's location (docs/16), then any .exe on PATH, before a .cmd shim
+		// the native installer's location, then any .exe on PATH, before a .cmd shim
 		if provider == "claude" {
 			p := filepath.Join(config.Home(), ".local", "bin", "claude.exe")
 			if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
@@ -75,7 +107,7 @@ func Resolve(provider string) (string, error) {
 
 // Available reports whether sessions of this provider can be judged here.
 func Available(provider string) bool {
-	if os.Getenv("LEEWAY_JUDGE_CMD") != "" {
+	if JudgeCmd() != "" {
 		return true
 	}
 	_, err := Resolve(provider)
@@ -129,7 +161,7 @@ func call(ctx context.Context, tier, system, prompt string, timeout time.Duratio
 		return "", config.Usage{}, err
 	}
 	defer os.RemoveAll(wd) // runs on success, error, timeout and cancel (SIGTERM and SIGHUP cancel too)
-	if fake := os.Getenv("LEEWAY_JUDGE_CMD"); fake != "" {
+	if fake := JudgeCmd(); fake != "" {
 		text, u, err := callFake(ctx, fake, tier, model, system, prompt, wd, timeout)
 		return text, u, asModelErr(tier, err, proc.Result{})
 	}
@@ -333,16 +365,20 @@ func parseClaude(r proc.Result, judgeModel string) (string, config.Usage, error)
 	u := d.Get("usage")
 	var models, judgeKeys []string
 	var extra []config.ModelTokens
-	if mu := d.Get("modelUsage"); mu.K == py.Obj {
+	mu := d.Get("modelUsage")
+	tokens := func(k string) config.ModelTokens {
+		e := mu.Get(k)
+		return config.ModelTokens{Model: k, Input: num(e.Get("inputTokens")), CacheRead: num(e.Get("cacheReadInputTokens")),
+			CacheWrite: num(e.Get("cacheCreationInputTokens")), Output: num(e.Get("outputTokens"))}
+	}
+	if mu.K == py.Obj {
 		models = mu.O.Keys
 		for _, k := range models {
 			if k == judgeModel || (judgeModel != "" && strings.HasPrefix(k, judgeModel)) {
 				judgeKeys = append(judgeKeys, k)
 				continue
 			}
-			e := mu.Get(k)
-			extra = append(extra, config.ModelTokens{Model: k, Input: num(e.Get("inputTokens")), CacheRead: num(e.Get("cacheReadInputTokens")),
-				CacheWrite: num(e.Get("cacheCreationInputTokens")), Output: num(e.Get("outputTokens"))})
+			extra = append(extra, tokens(k))
 		}
 	}
 	model := strings.Join(judgeKeys, ",")
@@ -354,7 +390,7 @@ func parseClaude(r proc.Result, judgeModel string) (string, config.Usage, error)
 		// an alias ("opus", "default"): the main model is the one with the most output; the rest are helpers
 		main := models[0]
 		for _, k := range models {
-			if num(d.Get("modelUsage").Get(k).Get("outputTokens")) > num(d.Get("modelUsage").Get(main).Get("outputTokens")) {
+			if num(mu.Get(k).Get("outputTokens")) > num(mu.Get(main).Get("outputTokens")) {
 				main = k
 			}
 		}
@@ -364,9 +400,7 @@ func parseClaude(r proc.Result, judgeModel string) (string, config.Usage, error)
 			if k == main {
 				continue
 			}
-			e := d.Get("modelUsage").Get(k)
-			extra = append(extra, config.ModelTokens{Model: k, Input: num(e.Get("inputTokens")), CacheRead: num(e.Get("cacheReadInputTokens")),
-				CacheWrite: num(e.Get("cacheCreationInputTokens")), Output: num(e.Get("outputTokens"))})
+			extra = append(extra, tokens(k))
 		}
 	}
 	cc := u.Get("cache_creation")
@@ -483,6 +517,9 @@ func claudeEvents(r proc.Result) []string {
 	}
 	return out
 }
+
+// JudgeCmd is LEEWAY_JUDGE_CMD, the fake judge of tests and dry runs; a value of only spaces counts as unset.
+func JudgeCmd() string { return strings.TrimSpace(os.Getenv("LEEWAY_JUDGE_CMD")) }
 
 // callFake runs LEEWAY_JUDGE_CMD (split on spaces; no shell).
 func callFake(ctx context.Context, fake, tier, model, system, prompt, wd string, timeout time.Duration) (string, config.Usage, error) {

@@ -41,8 +41,8 @@ func fakeAgy(t *testing.T) (home, argv string) {
 	t.Setenv("LEEWAY_CACHE", filepath.Join(t.TempDir(), "cache"))
 	argv = filepath.Join(t.TempDir(), "argv")
 	t.Setenv("LEEWAY_FAKE_ARGV", argv)
-	resetPreflight()
-	t.Cleanup(resetPreflight)
+	ResetPreflight()
+	t.Cleanup(ResetPreflight)
 	return home, argv
 }
 
@@ -154,7 +154,7 @@ func TestAgyJudgeSafety(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s (version change %v): %s %v", c.behave, c.vfile, got, err)
 		}
-		if c.behave == "no-save" { // no transcript yet: the run stays open for the run that closes it (rule 2)
+		if c.behave == "no-save" { // no transcript yet: the run stays open for the run that closes it (judge log rule 2)
 			if b, _ := os.ReadFile(AgyJudgeLog()); strings.Count(string(b), `"outcome":"started"`) != 1 || len(agyChecks(t)) != 0 {
 				t.Errorf("no-save: the run was closed without its transcript:\n%s", b)
 			}

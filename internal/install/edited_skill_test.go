@@ -1,7 +1,5 @@
 package install
 
-// Regression test for docs/20 M4 and docs/19 C11.
-
 import (
 	"os"
 	"path/filepath"

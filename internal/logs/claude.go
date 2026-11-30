@@ -16,7 +16,10 @@ var (
 		"custom-title": true, "agent-name": true, "tag": true, "pr-link": true, "last-prompt": true, "mode": true,
 		"session-owner": true, "tools-used": true, "permission-mode": true, "ai-title": true, "artifact-autoreact-ledger": true,
 		"result": true, "continued-in": true, "atis-latch": true, "api-request-blob": true, "relocated": true, "started": true,
-		"api-request": true, "bridge-session": true, "file-history-delta": true, "launched": true, "artifact-comment-monitor": true}
+		"api-request": true, "bridge-session": true, "file-history-delta": true, "launched": true, "artifact-comment-monitor": true,
+		// session metadata Claude Code 2.1.332 writes: a response's data sources, a session's origin, an artifact frame
+		// link; no usage, no message, nothing a request or response points to
+		"data-flow-records": true, "data-flow-incomplete": true, "derived-from": true, "frame-link": true}
 )
 
 // IsSubagentPath reports whether a Claude transcript is a sub-agent thread (…/subagents/…).
@@ -40,7 +43,7 @@ func ParseClaude(path string) (*File, error) {
 	callByID := map[string]int{}
 	compaction := false
 	var events []Event
-	var lastModel, lastShape py.Value
+	var lastModel, lastShape, anySID py.Value
 	su := newSetup()
 	err := ReadLines(path, &st, func(o py.Value) {
 		if o.K != py.Obj {
@@ -74,8 +77,16 @@ func ParseClaude(path string) (*File, error) {
 				events = append(events, Event{et, "new_user_turn"})
 			}
 		}
-		if sid := o.Get("sessionId"); sid.Truthy() && b.meta.sessionID.IsNull() {
-			b.meta.sessionID = sid
+		// the session id comes from a turn: a metadata record may name another session (derived-from names its origin).
+		// A file whose turns name none takes the first one any record names, as before, so it is not left out.
+		if sid := o.Get("sessionId"); sid.Truthy() {
+			if inStrs(typ, "user", "assistant") {
+				if b.meta.sessionID.IsNull() {
+					b.meta.sessionID = sid
+				}
+			} else if anySID.IsNull() {
+				anySID = sid
+			}
 		}
 		if isStr(typ, "cost-state") {
 			b.meta.costUSD, b.meta.linesAdded = o.Get("totalCostUSD"), o.Get("totalLinesAdded")
@@ -161,13 +172,13 @@ func ParseClaude(path string) (*File, error) {
 						kind, path_, target = "read", Some(mm[1]), Some("read:"+H(cmd))
 					}
 				case nameV.K == py.Str && claudeSearchTools[name]:
-					kind, target = "search", Some("search:"+H(py.DumpsOpt(inp, py.DumpOpts{EnsureASCII: true, SortKeys: true})))
+					kind, target = "search", Some("search:"+callKey(inp))
 				case name == "Skill" && nameV.K == py.Str:
 					su.skillUse(inp)
 				case inStrs(nameV, "Agent", "Task", "SendMessage"):
 					kind = "agent"
 				case nameV.K == py.Str && strings.HasPrefix(name, "mcp__"):
-					kind, target = "mcp", Some("mcp:"+H(py.DumpsOpt(inp, py.DumpOpts{EnsureASCII: true, SortKeys: true})))
+					kind, target = "mcp", Some("mcp:"+callKey(inp))
 				}
 				ci := b.addCall(Call{TS: tsOf(ts), CallID: FromValue(c.Get("id")), Name: FromValue(nameV), Kind: kind, Target: target,
 					Path: path_, InChars: py.Len(py.Dumps(inp))}, step)
@@ -278,6 +289,9 @@ func ParseClaude(path string) (*File, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if b.meta.sessionID.IsNull() {
+		b.meta.sessionID = anySID
 	}
 	if sub {
 		b.meta.source = py.String("subagent")

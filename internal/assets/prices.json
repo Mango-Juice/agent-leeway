@@ -15,12 +15,12 @@
   "claude:opus": {
    "usd": 0.2431,
    "sessions": 40,
-   "note": "docs/13 rubric v2, owner sessions, first run each; unchanged at the 2026-11-22 prices"
+   "note": "rubric v2 (docs/validation.md), the developer's own sessions, first run each; unchanged at the 2026-11-22 prices"
   },
   "codex:gpt-6.2-astra": {
    "usd": 0.2081,
    "sessions": 80,
-   "note": "docs/13 rubric v2, owner sessions, first run each, restated at the 2026-11-22 price (was 0.038 at the GPT-5 rate)"
+   "note": "rubric v2 (docs/validation.md), the developer's own sessions, first run each, restated at the 2026-11-22 price (was 0.038 at the GPT-5 rate)"
   }
  },
  "caching": {

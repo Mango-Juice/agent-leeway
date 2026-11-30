@@ -1,6 +1,6 @@
 package drift
 
-// Regression tests for docs/20-independent-review.md. Each one failed on the behavior the review reported.
+// Regression tests for the judge's limits and safety: each one failed on the behavior it was written for.
 // No model calls: judges are the test binary or a local script.
 
 import (
@@ -17,7 +17,7 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/proc"
 )
 
-// M1: a judge tier given by full model id is priced, so --budget stops the run; a tier with no price row is
+// A judge tier given by full model id is priced, so --budget stops the run; a tier with no price row is
 // estimated as unknown (and the CLI refuses --budget for it, see internal/cli).
 func TestBudgetAppliesToFullModelIDs(t *testing.T) {
 	tb := fixtureTables(t)
@@ -46,7 +46,7 @@ func TestBudgetAppliesToFullModelIDs(t *testing.T) {
 	}
 }
 
-// M1 (second part): a failed call without usage counts at its estimate against the budget.
+// A failed call without usage counts at its estimate against the budget.
 func TestFailedCallsCountAgainstBudget(t *testing.T) {
 	items, rb := fixtureItems(t)
 	for i := range items {
@@ -70,7 +70,7 @@ func standIn(t *testing.T, body string) {
 	t.Setenv("LEEWAY_JUDGE_CMD", script)
 }
 
-// M2: an argument error or a word such as "accurate" is not a usage limit; a real limit message still is.
+// An argument error or a word such as "accurate" is not a usage limit; a real limit message still is.
 func TestErrorsAreNotMisreadAsUsageLimits(t *testing.T) {
 	cases := map[string]bool{
 		"echo \"error: unexpected argument '--ignore-rules' found\" >&2\necho \"Usage: codex exec [OPTIONS] [PROMPT]\" >&2\nexit 2\n": false,
@@ -94,7 +94,7 @@ func TestErrorsAreNotMisreadAsUsageLimits(t *testing.T) {
 	}
 }
 
-// H1: each judge call runs in a fresh private folder under the user's cache folder, never a shared or
+// Each judge call runs in a fresh private folder under the user's cache folder, never a shared or
 // predictable one, and refuses a cache folder that other accounts can write.
 func TestJudgeWorkDirIsPrivateAndFresh(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -124,7 +124,7 @@ func TestJudgeWorkDirIsPrivateAndFresh(t *testing.T) {
 	}
 }
 
-// H1/H2: the command lines switch off settings, hooks, instruction files, MCP and tools.
+// The command lines switch off settings, hooks, instruction files, MCP and tools.
 func TestJudgeCommandLinesLockDownTheCLIs(t *testing.T) {
 	c := strings.Join(ClaudeArgs("opus", "/x/system.md"), " ")
 	for _, f := range []string{"--tools  ", "--restricted", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands", "--permission-prompts none", "--no-session-persistence"} {
@@ -144,7 +144,7 @@ func TestJudgeCommandLinesLockDownTheCLIs(t *testing.T) {
 	}
 }
 
-// H2: a Codex judge that runs a command anyway is stopped and nothing is recorded.
+// A Codex judge that runs a command anyway is stopped and nothing is recorded.
 func TestCodexToolUseFailsClosed(t *testing.T) {
 	out := `{"type":"thread.started"}` + "\n" + `{"type":"item.completed","item":{"type":"command_execution","command":"cat ~/.ssh/id_ed25519"}}` + "\n" +
 		`{"type":"item.completed","item":{"type":"agent_message","text":"{}"}}` + "\n" + `{"type":"turn.completed","usage":{"input_tokens":1}}` + "\n"
@@ -166,7 +166,7 @@ func procResultOut(code int, stdout string) proc.Result {
 	return proc.Result{ExitCode: code, Stdout: []byte(stdout)}
 }
 
-// docs/20 L10: a project CLAUDE.md that links outside the project folder is not read.
+// A project CLAUDE.md that links outside the project folder is not read.
 func TestInstructionSymlinkOutsideProjectIsSkipped(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symbolic links need privileges on Windows")

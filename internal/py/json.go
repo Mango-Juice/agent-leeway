@@ -66,6 +66,21 @@ func (o *Object) set(key string, v Value) {
 	o.Vals = append(o.Vals, v)
 }
 
+// manyKeys is where parsing an object starts to keep an index of its keys: an object with thousands of keys (an
+// odd log line) would otherwise take time in the square of their number.
+const manyKeys = 16
+
+// setIndexed is set with idx, the position of every key so far.
+func (o *Object) setIndexed(idx map[string]int, key string, v Value) {
+	if i, ok := idx[key]; ok {
+		o.Vals[i] = v
+		return
+	}
+	idx[key] = len(o.Keys)
+	o.Keys = append(o.Keys, key)
+	o.Vals = append(o.Vals, v)
+}
+
 // Set adds or replaces a key (keeping its first position).
 func (o *Object) Set(key string, v Value) { o.set(key, v) }
 
@@ -223,6 +238,7 @@ func (p *parser) value(depth int) (Value, error) {
 	case c == '{':
 		p.i++
 		o := &Object{}
+		var idx map[string]int // past a few keys, where each key is: a repeated key is found without a scan
 		p.ws()
 		if p.i < len(p.s) && p.s[p.i] == '}' {
 			p.i++
@@ -247,7 +263,18 @@ func (p *parser) value(depth int) (Value, error) {
 			if err != nil {
 				return Value{}, err
 			}
-			o.set(k, v)
+			switch {
+			case idx != nil:
+				o.setIndexed(idx, k, v)
+			case len(o.Keys) >= manyKeys:
+				idx = make(map[string]int, 2*len(o.Keys))
+				for i, k := range o.Keys {
+					idx[k] = i
+				}
+				o.setIndexed(idx, k, v)
+			default:
+				o.set(k, v)
+			}
 			p.ws()
 			if p.i >= len(p.s) {
 				return Value{}, errSyntax

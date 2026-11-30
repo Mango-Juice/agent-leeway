@@ -7,8 +7,7 @@ const TermWidth = 96
 
 func plain(s string) string { return s }
 
-// cardsTerm is the "What to fix first" cards: title (and the repeated name), size and confidence, one Do line
-// per tool.
+// cardsTerm is the "What to fix first" cards: title, size and confidence, one Do line per tool.
 func cardsTerm(x Text, m *Model, top []*Finding) []string {
 	var out []string
 	if len(top) == 0 {
@@ -16,9 +15,6 @@ func cardsTerm(x Text, m *Model, top []*Finding) []string {
 	}
 	for i, f := range top {
 		head := itoa(i+1) + ". " + x.Title(f)
-		if f.Repeated != nil {
-			head += " — “" + f.Repeated.Text + "”"
-		}
 		out = append(out, Wrap(head, TermWidth, "")...)
 		out = append(out, Wrap(x.Size(m, f)+" · "+x.Level(f.Level), TermWidth, "   ")...)
 		for _, a := range f.Advice {
@@ -36,7 +32,7 @@ func cardsTerm(x Text, m *Model, top []*Finding) []string {
 func TerminalLeak(m *Model) string {
 	x := NewText(m.Lang)
 	out := []string{x.T["leak_only_head"]}
-	out = append(out, cardsTerm(x, m, Top(nil, m.Leak))...)
+	out = append(out, cardsTerm(x, m, TopLeaks(m.Leak))...)
 	for _, w := range x.Stale(m) {
 		out = append(out, Wrap("! "+w, TermWidth, "")...)
 	}

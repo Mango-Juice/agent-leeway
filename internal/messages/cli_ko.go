@@ -52,6 +52,7 @@ var driftKO = map[string]string{
 	"group_limit":           "묶기, {tool}: 사용량 한도로 멈췄습니다. 리포트는 문제를 하나씩 보여 줍니다.",
 	"group_not_run":         "묶기, {tool}: 실행하지 않았습니다({msg}).",
 	"group_failed":          "묶기, {tool}: 실패했습니다({msg}). 리포트는 문제를 하나씩 보여 줍니다.",
+	"group_unsaved":         "묶기, {tool}: 결과를 저장하지 못했습니다({msg}). 리포트는 문제를 하나씩 보여 줍니다.",
 	"group_done":            "묶기, {tool}: 여러 세션에 걸친 주제 {n}개.",
 	"group_done_dropped":    "묶기, {tool}: 여러 세션에 걸친 주제 {n}개, 검사에서 뺀 것 {d}개.",
 	"stale_prices":          "참고: 가격표가 {days}일 지났습니다({read}에 확인). `agent-leeway prices`를 제공사 페이지와 비교하거나 agent-leeway를 업데이트하세요.",
@@ -70,6 +71,7 @@ var driftKO = map[string]string{
 	"judged":                "{n}개 점검, 실제 비용 ${usd:.2f}{reason}",
 	"stopped":               " · 멈춤: {reason}",
 	"resume_hint":           "같은 명령을 다시 실행하면 이어서 합니다. 이미 점검한 세션은 건너뜁니다.",
+	"resume_hint_unsaved":   "캐시 폴더에 다시 쓸 수 있게 고친 뒤 같은 명령을 실행하면 이어서 합니다. 이미 점검한 세션은 건너뜁니다.",
 	"stop_budget":           "예산 상한 ${b:.2f}에 도달",
 	"stop_limit":            "제공사가 사용량 한도 응답을 보내 바로 멈췄습니다({msg})",
 	"stop_cancel":           "취소됨(실행 중이던 호출은 기록하지 않음, 다시 실행하면 이어서 함)",
@@ -89,6 +91,7 @@ var driftKO = map[string]string{
 	"judge_model_tool":      "{tool} 세션 예상 판정 모델: {name}",
 	"model_newest":          " (최신)",
 	"stop_config":           "점검 CLI를 안전하게 실행할 수 없습니다: {msg}",
+	"stop_unsaved":          "판정 결과를 저장하지 못했습니다({msg}). 돈을 더 쓰지 않도록 다음 세션은 판정하지 않습니다(그 호출의 비용은 셌습니다)",
 	"stop_fail":             "점검 호출이 연달아 두 번 실패했습니다. 마지막 오류: {err} (원인을 확인한 뒤 다시 실행하면 이어서 함)",
 	"progress":              "  {i}/{n} {tool} {project}: {verdict} (${usd:.3f})",
 	"failed":                "  실패: {tier} ({err})",
@@ -99,7 +102,6 @@ var driftKO = map[string]string{
 }
 
 var cliKO = map[string]string{
-	"description":      "AI 코딩 에이전트 로그(Claude Code, Codex)를 가끔 점검합니다: 기계적인 비용 누수와 의도 이탈.",
 	"since_format":     "--since 형식: 30d, 2w, 12h",
 	"rubric_exists":    "{path}이(가) 이미 있어 아무것도 바꾸지 않았습니다. 다른 이름을 쓰거나, 바꾸려면 --force를 붙이세요(이전 파일은 백업으로 남김).",
 	"rubric_backed_up": "이전 파일을 {path}에 남겼습니다.",
@@ -132,9 +134,9 @@ var cliKO = map[string]string{
 		"  - drift는 로그에 지시 파일이 없는 Claude Code 세션에 프로젝트 폴더의 현재 CLAUDE.md, CLAUDE.local.md, AGENTS.md(와 전역 CLAUDE.md)를 붙입니다. --no-current-instructions로 끌 수 있습니다.\n" +
 		"  - 대화에 남은 스크린샷은 로그에 있는 이미지 헤더에서 가로, 세로 크기만 읽습니다. PNG, GIF, WebP는 앞부분만, JPEG는 프레임 헤더가 나올 때까지 구간 헤더를 최대 4 MB, 64개까지 따라갑니다. 이미지는 디코딩하거나 저장하거나 해시하거나 보내지 않습니다.\n" +
 		"  - 모든 명령은 로그에 나온 프로젝트 폴더(agy는 대화 데이터베이스의 작업 폴더도)에서 프로젝트 이름을 알려고 `git rev-parse`(읽기만 함)를 실행합니다.\n" +
-		"  - Antigravity CLI: agy의 대화 데이터베이스(conversations/<id>.db와 -wal)는 메시지가 하나뿐인 대화에서 Leeway 자신의 판정 실행을 그 폴더로 알아보려고, 그리고 대화 기록에 작업 폴더가 없는 대화에서 agy가 저장한 작업 폴더를 알려고만 읽습니다(데이터베이스나 -wal이 64 MB를 넘으면 읽지 않고, 지금 있는 폴더이면서 홈 폴더가 아닐 때만 씁니다). 쓰는 것은 그 작업 폴더 경로뿐입니다. 전체 경로는 로그 분석 캐시에 남고, 리포트에는 거기서 만든 프로젝트 이름이 나옵니다. 데이터베이스의 다른 내용은 남기지 않습니다.\n" +
+		"  - Antigravity CLI: agy의 대화 데이터베이스(conversations/<id>.db와 -wal)는 메시지가 하나뿐인 대화에서 Leeway 자신의 판정 실행을 그 폴더로 알아보려고, 그리고 대화 기록에 작업 폴더가 없는 대화(와 \"내 설정\"의 Antigravity CLI 줄을 위해 agy 프로젝트마다 가장 최근 세션부터, 저장된 작업 폴더가 나올 때까지 그 앞 세션들)에서 agy가 저장한 작업 폴더를 알려고만 읽습니다(데이터베이스나 -wal이 64 MB를 넘으면 읽지 않고, 지금 있는 폴더이면서 홈 폴더가 아닐 때만 씁니다). 쓰는 것은 그 작업 폴더 경로뿐입니다. 전체 경로는 로그 분석 캐시에 남고, 리포트에는 거기서 만든 프로젝트 이름이 나옵니다. 데이터베이스의 다른 내용은 남기지 않습니다.\n" +
 		"  - `report`는 지워진 로그와 사용하지 않은 기간을 구분하려고 Claude Code settings.json에서 설정 하나(cleanupPeriodDays, 대화 기록을 두는 기간)와 그 파일의 날짜를 읽습니다. 또 Claude Code가 로그를 지운 뒤에도 비교할 수 있도록 기간마다 비용을 숫자로만(사용액, 샌 비용, 습관별 금액, 세션 수. 글은 없음) 캐시의 compare/*.json에 저장합니다.\n" +
-		"  - \"내 설정\"을 위해 `report`는 Claude Code의 사용자, 프로젝트, 로컬 settings.json에서 skillOverrides만, Codex config.toml에서 project_doc_max_bytes 한 줄만 읽습니다. 로그에서는 스킬 수, 설명 없이 실린 스킬 이름, 직접 부른 스킬의 이름과 횟수, CLAUDE.md 줄 수와 경로, AGENTS.md 크기와 마지막 줄바꿈 여부만 씁니다. Codex는 목록에 있는 스킬의 이름과 폴더, 그리고 도구 호출 입력에서 skills나 .system 폴더 다음의 폴더 이름과 SKILL.md나 scripts를 담은 폴더 이름(글자, 숫자, . _ - + @ 로만 된 이름만), 경로가 지나는 폴더마다의 해시와, 호출이 실행되는 폴더에 그 호출 속 상대 경로의 앞 최대 세 마디를 이은 해시(소금 없는 64비트 값)를 남깁니다. 해시는 스킬의 전체 경로를 알아보려고 두며, 알려진 경로라면 해시해서 맞춰 볼 수 있습니다. 명령과 그 밖의 글은 남기지 않습니다. 이 값은 로그 분석 캐시와 리포트에만 남고 비교 기록에는 넣지 않습니다.\n" +
+		"  - \"내 설정\"을 위해 `report`는 Claude Code의 사용자, 프로젝트, 로컬 settings.json에서 skillOverrides만, Codex config.toml에서 project_doc_max_bytes 한 줄만 읽습니다. Antigravity CLI 줄을 위해서는 리포트를 만들 때 agy가 대화 데이터베이스에 저장한 프로젝트의 작업 폴더를 읽습니다(위와 같음). 거기서 저장소 뿌리까지와 ~/.gemini에서 AGENTS.md, GEMINI.md, rules/*.md를 통째로 메모리에 읽어 바이트 수를 세고 rules/ 안 파일의 맨 위 머리말을 보며, rules.json이 있는지 봅니다. 저장소 뿌리의 .gemini/config.json은 통째로 읽되 personal_customization_dir 한 값만 써서 사용자 이름을 채우고 그 폴더가 있는지 봅니다. 포함한 파일은 열지 않습니다. 남기는 것은 파일 이름, 바이트 수, 걸린 이유뿐이고 리포트에만 남습니다. 로그에서는 스킬 수, 설명 없이 실린 스킬 이름, 직접 부른 스킬의 이름과 횟수, CLAUDE.md 줄 수와 경로, AGENTS.md 크기와 마지막 줄바꿈 여부만 씁니다. Codex는 목록에 있는 스킬의 이름과 폴더, 그리고 도구 호출 입력에서 skills나 .system 폴더 다음의 폴더 이름과 SKILL.md나 scripts를 담은 폴더 이름(글자, 숫자, . _ - + @ 로만 된 이름만), 경로가 지나는 폴더마다의 해시와, 호출이 실행되는 폴더에 그 호출 속 상대 경로의 앞 최대 세 마디를 이은 해시(소금 없는 64비트 값)를 남깁니다. 해시는 스킬의 전체 경로를 알아보려고 두며, 알려진 경로라면 해시해서 맞춰 볼 수 있습니다. 명령과 그 밖의 글은 남기지 않습니다. 이 값은 로그 분석 캐시와 리포트에만 남고 비교 기록에는 넣지 않습니다.\n" +
 		"  - 정밀 점검을 할 때마다 drift는 도구별로 숫자만 담은 기록을 캐시의 compare/checks.jsonl에 덧붙입니다. 0.1.5/0.1.6에서 한 점검의 결과로 기록을 다시 만들 때는 report도 덧붙입니다. 기록에는 개수, 판정 모델과 규칙집, 기간, 세션을 고른 방식, 범위, 점검한 세션의 날짜와 세션 id가 들어갑니다(id는 그대로 저장하며, 결과 캐시에 이미 있는 것과 같습니다). 프로젝트 하나를 고른 범위는 설치마다 한 번 만드는 임의의 솔트(compare/salt)를 섞은 해시로만 저장하고, 이름은 저장하지 않습니다. 리포트도 비용을 숫자로만 compare/*.json에 저장합니다(가장 큰 세션 하나의 비중 포함). 글이나 경로는 없고, 400일보다 오래된 기록은 지웁니다.\n" +
 		"  - LEEWAY_JUDGE_CMD를 설정하면 점검 CLI 대신 로컬 프로그램을 씁니다(drift가 알려 줌). LEEWAY_RELEASE_API는 `self-update --check`가 묻는 곳을 바꿉니다.\n" +
 		"  - 가격은 로컬 가격표({prices})에서 가져오며 아무것도 내려받지 않습니다.",
@@ -152,25 +154,29 @@ var cliKO = map[string]string{
 	"skip_more":             "  ... 그리고 {n}개 더",
 	"skip_unreadable_n":     "열 수 없는 로그 파일 {n}개를 건너뛰었습니다.",
 	"broken_lines":          "참고: JSON 객체가 아닌 로그 줄 {n}개를 건너뛰었습니다(대개 아직 쓰이는 중인 세션).",
+	"settings_unreadable":   "경고: {path}를 읽지 못했습니다({err}). 그 설정이 적용되지 않을 수 있습니다.",
+	"prices_unreadable":     "경고: {path}를 읽지 못했습니다({err}). 내장 가격표를 씁니다.",
+	"settings_trailing":     "경고: {path}의 설정 뒤에 다른 글이 있습니다. 첫 JSON 객체만 쓰고 나머지는 읽지 않습니다.",
+	"compare_unsaved":       "경고: 비교 기록을 저장하지 못했습니다({msg}). 캐시 폴더에 쓸 수 있게 될 때까지 다음 리포트가 이번 실행과 비교하지 못할 수 있습니다.",
 	"unknown_records":       "참고: 이 버전이 모르는 종류의 로그 기록 {n}개를 무시했습니다({kinds}). 새 에이전트 버전은 다르게 기록할 수 있으니 알려 주세요.",
 	"usage_format_changed":  "경고: Codex 로그 {n}개가 이 버전이 읽지 못하는 새 형식으로만 토큰 사용량을 기록해, 그 사용액이 합계에서 빠졌습니다.",
 }
 
 var privacyKO = "개인정보: 로그, 캐시, 리포트는 이 컴퓨터에만 있습니다. 밖으로 나가는 것은 두 가지입니다. 정밀 점검은 고른 세션마다 해당 제공사의 공식 CLI(claude -p 또는 codex exec)로 보내고, CLI는 설정된 곳(로그인한 계정, 또는 설정한 base URL이나 프록시)으로 CLI 자체 원격 측정과 함께 보냅니다. 점검 뒤에는 제공사마다 한 번, 그 제공사에서 점검한 문제(판정 모델이 이미 본 인용과 요약)로 묶기 호출을 합니다(--no-grouping으로 건너뜀). 그리고 `self-update --check`는 GitHub에 최신 릴리스 태그를 묻습니다. 그 밖에는 네트워크에 연결하지 않습니다(자세한 내용은 `privacy`)."
 
+var privacyAgyKO = "개인정보: 로그, 캐시, 리포트는 이 컴퓨터에만 있습니다. 밖으로 나가는 것은 두 가지입니다. 정밀 점검은 고른 세션마다 그 세션의 판정을 맡은 공식 CLI(자기 세션에는 claude -p 또는 codex exec, Antigravity CLI 세션에는 agy 자신이나 --model agy=로 고른 CLI)로 보내고, CLI는 설정된 곳(로그인한 계정, 또는 설정한 base URL이나 프록시)으로 CLI 자체 원격 측정과 함께 보냅니다. 점검 뒤에는 제공사마다 한 번, 그 제공사에서 점검한 문제(판정 모델이 이미 본 인용과 요약)로 묶기 호출을 합니다(--no-grouping으로 건너뜀). 그리고 `self-update --check`는 GitHub에 최신 릴리스 태그를 묻습니다. 그 밖에는 네트워크에 연결하지 않습니다(자세한 내용은 `privacy`)."
+
 var lowerTierKO = "아래 등급 판정 모델은 대화 기록에 없는 인용을 더 자주 지어냅니다. 인용된 위치를 직접 확인하세요."
 
 var verdictKO = map[string]string{"agent_drift": "에이전트 이탈", "prompt_gap": "지시 부족", "minor_drift": "작은 이탈", "as_intended": "의도대로", "undeterminable": "판단 불가"}
 
+// The English tables, kept for SetLang("en"). Set by variable initialization (which follows dependencies, not file
+// names), so the merges in the init functions of other files may run in any order.
 var (
-	driftEN, cliEN, verdictEN map[string]string
-	privacyEN, lowerTierEN    string
-)
-
-func init() {
 	driftEN, cliEN, verdictEN = Drift, Cli, Verdict
-	privacyEN, lowerTierEN = Privacy, LowerTierWarning
-}
+	privacyEN, privacyAgyEN   = Privacy, PrivacyAgy
+	lowerTierEN               = LowerTierWarning
+)
 
 func merged(en, ko map[string]string) map[string]string {
 	out := make(map[string]string, len(en))
@@ -185,14 +191,26 @@ func merged(en, ko map[string]string) map[string]string {
 	return out
 }
 
+// CliIn is a cli text in lang ("ko" or "en"), for a line said before SetLang (a key missing in Korean is English).
+func CliIn(lang, key string) string {
+	if v, ok := cliKO[key]; ok && lang == "ko" {
+		return v
+	}
+	return cliEN[key]
+}
+
+// DriftEN is a drift text in English, whatever SetLang chose: for text that is stored (a judge log outcome, a
+// results.jsonl error) while the screen shows Drift[key].
+func DriftEN(key string) string { return driftEN[key] }
+
 // SetLang switches the interface text of the drift and report commands (and the shared folder and privacy lines)
 // to lang ("ko" or "en"). Text that is part of the judge input or of stored results stays English.
 func SetLang(lang string) {
 	if lang == "ko" {
 		Drift, Cli, Verdict = merged(driftEN, driftKO), merged(cliEN, cliKO), merged(verdictEN, verdictKO)
-		Privacy, LowerTierWarning = privacyKO, lowerTierKO
+		Privacy, PrivacyAgy, LowerTierWarning = privacyKO, privacyAgyKO, lowerTierKO
 		return
 	}
 	Drift, Cli, Verdict = driftEN, cliEN, verdictEN
-	Privacy, LowerTierWarning = privacyEN, lowerTierEN
+	Privacy, PrivacyAgy, LowerTierWarning = privacyEN, privacyAgyEN, lowerTierEN
 }

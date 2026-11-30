@@ -27,7 +27,7 @@
 <a id="f-setup-idle-claude"></a>
 #### 안 쓰는 스킬은 끄세요
 
-**최근 29일 동안 Claude Code 목록의 스킬 10개 중 5개를 쓰지 않았습니다. 목록 글자 수의 50%입니다.** 목록에 있는 스킬은 쓰든 안 쓰든 매 턴 컨텍스트에 실립니다. [Claude Code docs](https://code.claude.com/docs/en/skills.md)
+**최근 29일 동안 Claude Code 목록의 스킬 10개 중 5개를 쓰지 않았습니다. 목록 글자 수의 50%입니다.** 목록에 있는 스킬은 쓰든 안 쓰든 매 턴 컨텍스트에 실립니다. [Claude Code 문서](https://code.claude.com/docs/en/skills.md)
 
 _확실성: 측정값_
 

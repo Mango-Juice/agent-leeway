@@ -45,7 +45,7 @@ AGENTS_MD = T('Ask before running migrations or anything that writes to the shar
 AGENTS_RULE = T('Ask before running migrations or anything that writes to the shared staging database.',
                 '마이그레이션이나 공유 스테이징 DB에 쓰는 작업은 실행하기 전에 물어볼 것.')
 
-# The made-up person's skills (docs/33): 72 Claude Code skills, too many for the listing's budget, so Claude Code sent
+# The made-up person's skills: 72 Claude Code skills, too many for the listing's budget, so Claude Code sent
 # 22 without a description; 18 Codex skills, all in Codex's list.
 SKILLS_DROPPED = ['svg-icons', 'changelog-draft', 'pdf-forms', 'old-deploy', 'gif-maker', 'slide-notes', 'csv-clean', 'mock-api', 'icon-font',
                   'map-tiles', 'trip-ics', 'photo-crop', 'lint-css', 'route-gpx', 'emoji-pick', 'zip-share', 'pwa-check', 'font-subset',

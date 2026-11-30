@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -134,4 +136,87 @@ func TestWriteOrder(t *testing.T) {
 			t.Fatalf("run %d:\n%s\nfirst:\n%s", i+1, got, first)
 		}
 	}
+}
+
+// packages.yml verifies each archive's build provenance attestation, with the permission to read it.
+func TestPackagesWorkflowVerifiesAttestations(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "packages.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := string(b); !strings.Contains(w, `gh attestation verify "$f" -R "$GITHUB_REPOSITORY"`) || !strings.Contains(w, "attestations: read") {
+		t.Error("packages.yml does not verify the archives' attestations")
+	}
+}
+
+// workflowStep is the run: | body of the step named name: its lines indented deeper than the step's "- name:".
+func workflowStep(t *testing.T, w, name string) string {
+	t.Helper()
+	lines := strings.Split(w, "\n")
+	for i, l := range lines {
+		if strings.TrimSpace(l) != "- name: "+name {
+			continue
+		}
+		indent := len(l) - len(strings.TrimLeft(l, " "))
+		var body []string
+		in := false
+		for _, m := range lines[i+1:] {
+			if strings.TrimSpace(m) != "" && len(m)-len(strings.TrimLeft(m, " ")) <= indent {
+				break // the next step, or the end of the steps
+			}
+			if in {
+				body = append(body, m)
+			} else if strings.TrimSpace(m) == "run: |" {
+				in = true
+			}
+		}
+		if len(body) == 0 {
+			t.Fatalf("step %q has no run: | body", name)
+		}
+		return strings.Join(body, "\n")
+	}
+	t.Fatalf("no step %q", name)
+	return ""
+}
+
+// packages.yml refuses a tag older than the version bucket/agent-leeway.json already has (a run by hand for an old
+// tag would take users back), lets the same and newer tags through, and stops when it cannot read the version.
+func TestPackagesWorkflowRefusesOlderTag(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the step runs in bash on Linux")
+	}
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "packages.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := workflowStep(t, string(b), "refuse a tag older than the current files")
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "bucket"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("no jq here (the runner has it)")
+	}
+	bucket := filepath.Join(dir, "bucket", "agent-leeway.json")
+	try := func(body, tag string, ok bool) {
+		t.Helper()
+		if err := os.WriteFile(bucket, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", "-c", step)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "TAG="+tag)
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != ok {
+			t.Errorf("%q, %s: passed %v, want %v\n%s", body, tag, err == nil, ok, out)
+		}
+	}
+	for tag, ok := range map[string]bool{"v0.1.13": false, "v0.1.9": false, "v0.2.0": true, "v0.2.1": true, "v0.10.0": true} {
+		try("{\n    \"version\": \"0.2.0\",\n    \"x\": 1\n}\n", tag, ok)
+	}
+	// the version as the last key, on one line, or missing: read, or the step stops (never passes unchecked)
+	try("{\"x\": 1, \"version\": \"0.2.0\"}", "v0.1.13", false)
+	try("{\"x\": 1, \"version\": \"0.2.0\"}", "v0.2.1", true)
+	try("{\"x\": 1}", "v0.2.1", false)
+	try("not json", "v0.2.1", false)
 }

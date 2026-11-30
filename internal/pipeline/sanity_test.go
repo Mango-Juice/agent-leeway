@@ -7,7 +7,7 @@ import (
 )
 
 func TestCompareDetectsDifferences(t *testing.T) {
-	legacy(t) // the Python reference's prices (docs/17 section 4)
+	legacy(t) // the Python reference's prices
 	tb := buildFixtures(t, nil)
 	out := t.TempDir()
 	tb.Waste[3].MissCost += 0.001

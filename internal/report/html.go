@@ -8,9 +8,11 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Mango-Juice/agent-leeway/internal/config"
 )
 
-// The HTML report (docs/24 §17): one self-contained page of full-screen sections. Everything is in the markup in
+// The HTML report: one self-contained page of full-screen sections. Everything is in the markup in
 // reading order; the inline script only adds snapping (when every section fits), the position dots, the case
 // stepper and the evidence dialog. No external resource is referenced (CSP: inline style and script only).
 
@@ -246,7 +248,11 @@ func (s *Story) draftBox(d *Draft) string {
 	if d == nil {
 		return ""
 	}
-	return fmt.Sprintf(`<div class="copybox draft"><div class="copyhead"><span>%s</span>%s</div><pre>%s</pre></div>`, E(d.Label), s.copyButton(), E(d.Line))
+	pre := "<pre>"
+	if d.Code { // only on such a box, so the stylesheet of every report stays as it is
+		pre = `<pre style="font-family:var(--mono)">`
+	}
+	return fmt.Sprintf(`<div class="copybox draft"><div class="copyhead"><span>%s</span>%s</div>%s%s</pre></div>`, E(d.Label), s.copyButton(), pre, E(d.Line))
 }
 
 // evidenceBody is "what happened" (one case at a time), "how to fix it" and the details.
@@ -361,12 +367,12 @@ func (s *Story) Notes() []string {
 // report asked for one tool, that the other tool's judged results are kept out of it and how to see them.
 func (s *Story) LeftOutLines() []string {
 	var out []string
-	for _, t := range []string{"claude", "codex", "agy"} {
+	for _, t := range config.ToolNames() {
 		if n := s.M.LeftOut[t]; n > 0 {
 			out = append(out, s.T("unjudged", "n", n, "tool", s.X.Tool(t), "flag", "agent-leeway drift --tool all"))
 		}
 	}
-	for _, t := range []string{"claude", "codex", "agy"} {
+	for _, t := range config.ToolNames() {
 		if n := s.M.OtherJudged[t]; n > 0 && s.M.Tool != "" {
 			out = append(out, s.T("other_judged", "this", s.X.Tool(s.M.Tool), "n", n, "tool", s.X.Tool(t), "cmd", "agent-leeway report --tool "+t))
 		}
@@ -381,7 +387,7 @@ func (s *Story) LeftOutLines() []string {
 // that shows what would be judged (nothing is sent). It ends the terminal summary so an agent sees it.
 func (s *Story) NotJudgedLine() string {
 	var parts, tools []string
-	for _, t := range []string{"claude", "codex", "agy"} {
+	for _, t := range config.ToolNames() {
 		if n := s.M.Unjudged[t]; n > 0 {
 			parts = append(parts, s.T("nj_one", "n", n, "tool", s.X.Tool(t)))
 			tools = append(tools, t)
@@ -436,6 +442,14 @@ func (s *Story) FirstAction() (action, why, label string, p Plain) {
 	return action, why, label, p
 }
 
+// whyHTML is a fix's reason in HTML: a setup fix's reason may mark `rules/` as code, as its Markdown does.
+func (s *Story) whyHTML(f *Finding, why string) string {
+	if f.Side == "setup" {
+		return ticks(E(why))
+	}
+	return E(why)
+}
+
 // firstPanel is the dark "Fix first" panel on the first screen.
 func (s *Story) firstPanel() string {
 	act, why, label, p := s.FirstAction()
@@ -445,7 +459,7 @@ func (s *Story) firstPanel() string {
 	} else if strings.HasPrefix(p.SrcURL, "https://") {
 		src = fmt.Sprintf(`<a href="%s" rel="noreferrer" title="%s">%s</a>`, E(p.SrcURL), E(p.SrcName), E(s.T("source")))
 	}
-	whyH := E(why)
+	whyH := s.whyHTML(s.Top[0], why)
 	if label != "" {
 		whyH += ` <strong>` + E(label) + `</strong>`
 	}
@@ -511,8 +525,12 @@ func (s *Story) HTML() string {
 	var out strings.Builder
 
 	// 1 overall: what is rated, the rating, two cards; the hint names the first fix
-	title := fmt.Sprintf(`<div class="title"><p class="kicker" id="s-verdict-h">%s</p><p class="period">%s</p><h1 class="r-%s">%s</h1></div>`,
-		E(s.T("kicker")), E(s.T("period", "a", m.From, "b", m.To)), st.Overall, E(s.T("rating."+st.Overall)))
+	costOnly := "" // nothing judged: the rating is the cost axis alone, said under it
+	if !s.DriftRun() && st.Cost != "na" {
+		costOnly = `<p class="period">` + E(s.T("rating_cost_only")) + `</p>`
+	}
+	title := fmt.Sprintf(`<div class="title"><p class="kicker" id="s-verdict-h">%s</p><p class="period">%s</p><h1 class="r-%s">%s</h1>%s</div>`,
+		E(s.T("kicker")), E(s.T("period", "a", m.From, "b", m.To)), st.Overall, E(s.T("rating."+st.Overall)), costOnly)
 	var c1 string
 	if s.DriftRun() {
 		c1 = fmt.Sprintf(`<div class="card5"><p class="lab">%s</p><p class="fact">%s</p>%s%s<p class="dist">%s</p>`, E(s.T("c_drift")), E(s.T("f_drift", "n", st.Serious, "j", m.J)),
@@ -528,9 +546,6 @@ func (s *Story) HTML() string {
 			s.noneCmd(E, func(c string) string { return "<code>" + E(c) + "</code>" }))
 	}
 	c1 += `</div>`
-	if !s.DriftRun() && st.Cost != "na" {
-		title = strings.Replace(title, `</h1></div>`, `</h1><p class="period">`+E(s.T("rating_cost_only"))+`</p></div>`, 1)
-	}
 	cards := c1
 	kLeak := int(math.Round(st.Share * 100))
 	if m.HasLeak {
@@ -606,9 +621,12 @@ func (s *Story) HTML() string {
 		if f.Side == "leak" {
 			big = "big leak"
 		}
-		inner := fmt.Sprintf(`<p class="step">%s</p><div class="fix"><div><p class="%s">%s</p><p class="hk">%s</p>%s</div><div>%s<div class="act6"><p class="lab">%s</p><h2 id="%s-h">%s</h2>%s<p class="why">%s %s</p><a class="btn5" href="#%s" data-ev="%s">%s <span aria-hidden="true">→</span></a></div></div></div><div class="ev6" id="%s" data-title="%s" data-kick="%s">%s</div>`,
-			E(secs[i+1].name), big, E(s.BigNum(f)), E(ctx), viz, qhtml, E(s.T("do")), sid, E(q.Action), s.draftBox(dr), E(q.Why),
-			s.srcA(q), evid, evid, E(btn), evid, E(q.Action), E(secs[i+1].name), body)
+		// the number and its picture, then the thing said and what to do, then the evidence (opened by the button)
+		size := fmt.Sprintf(`<div><p class="%s">%s</p><p class="hk">%s</p>%s</div>`, big, E(s.BigNum(f)), E(ctx), viz)
+		act := fmt.Sprintf(`<div class="act6"><p class="lab">%s</p><h2 id="%s-h">%s</h2>%s<p class="why">%s %s</p><a class="btn5" href="#%s" data-ev="%s">%s <span aria-hidden="true">→</span></a></div>`,
+			E(s.T("do")), sid, E(q.Action), s.draftBox(dr), s.whyHTML(f, q.Why), s.srcA(q), evid, evid, E(btn))
+		ev := fmt.Sprintf(`<div class="ev6" id="%s" data-title="%s" data-kick="%s">%s</div>`, evid, E(q.Action), E(secs[i+1].name), body)
+		inner := `<p class="step">` + E(secs[i+1].name) + `</p><div class="fix">` + size + `<div>` + qhtml + act + `</div></div>` + ev
 		h := ""
 		if i+2 < N {
 			txt := secs[i+2].name
@@ -640,7 +658,7 @@ func (s *Story) HTML() string {
 		j++
 	}
 
-	// 6 the whole picture and 7 look things up (round 8 layout, html8.go); both may be taller than one screen
+	// 6 the whole picture and 7 look things up (html_sections.go); both may be taller than one screen
 	out.WriteString(sec(j, "pic6 tall8", s.pictureSection(), hint(j, "", "")))
 	j++
 	out.WriteString(sec(j, "look6 tall8", s.lookSection(), ""))
@@ -655,7 +673,7 @@ func (s *Story) HTML() string {
 	body := nav.String() + `<main>` + out.String() + `</main>` + dlg
 	return `<!doctype html><html lang="` + s.Lang + `"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
 		`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">` +
-		`<meta name="referrer" content="no-referrer"><meta name="color-scheme" content="light dark"><title>` + E(s.T("kicker")+" · "+m.To) + `</title><style>` + pageCSS + css8 + cmpCSS +
+		`<meta name="referrer" content="no-referrer"><meta name="color-scheme" content="light dark"><title>` + E(s.T("kicker")+" · "+m.To) + `</title><style>` + pageCSS + sectionCSS + cmpCSS +
 		setupCSS + `</style></head><body>` + body + `<script>(function(){` + pageJS + `})();</script></body></html>`
 }
 

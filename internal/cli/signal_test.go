@@ -11,10 +11,13 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Mango-Juice/agent-leeway/internal/testfake"
 )
 
-// docs/20 H3: SIGTERM (what a tool timeout sends) and SIGHUP end the judge process trees, and nothing
-// half-done is recorded, the same as Ctrl-C.
+// SIGTERM (what a tool timeout sends) and SIGHUP end the judge process trees, and nothing half-done is recorded,
+// the same as Ctrl-C. The test waits for events (the judge started, the process ended, the judge's child is gone),
+// each for up to a minute, never for a fixed time.
 func TestTerminationEndsJudgesAndRecordsNothing(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
 		tmp := fixtureEnv(t)
@@ -26,13 +29,7 @@ func TestTerminationEndsJudgesAndRecordsNothing(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		deadline := time.Now().Add(20 * time.Second)
-		for time.Now().Before(deadline) {
-			if b, err := os.ReadFile(pid); err == nil && len(b) > 0 {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
+		testfake.WaitFor(func() bool { b, err := os.ReadFile(pid); return err == nil && len(b) > 0 })
 		b, err := os.ReadFile(pid)
 		if err != nil {
 			_ = cmd.Process.Kill()
@@ -44,12 +41,13 @@ func TestTerminationEndsJudgesAndRecordsNothing(t *testing.T) {
 		go func() { done <- cmd.Wait() }()
 		select {
 		case <-done:
-		case <-time.After(15 * time.Second):
+		case <-time.After(time.Minute):
 			_ = cmd.Process.Kill()
 			t.Fatalf("%v: agent-leeway did not stop", sig)
 		}
-		time.Sleep(300 * time.Millisecond)
-		if syscall.Kill(gpid, 0) == nil {
+		ended := false // the killed child may stay in the process table until it is reaped
+		ended = testfake.WaitFor(func() bool { return syscall.Kill(gpid, 0) != nil })
+		if !ended {
 			_ = syscall.Kill(gpid, syscall.SIGKILL)
 			t.Errorf("%v: the judge's child %d is still running", sig, gpid)
 		}

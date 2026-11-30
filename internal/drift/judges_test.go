@@ -77,7 +77,7 @@ func TestRefusedModelStopsTheRun(t *testing.T) {
 		}
 	}
 	fakeCLI(t, "codex-cli")
-	resetPreflight()
+	ResetPreflight()
 	t.Setenv("LEEWAY_FAKE_CODEX", "refuse")
 	_, _, _, err := Call(context.Background(), "codex:gpt-6.2-astra", "s", "p", time.Minute)
 	if me, ok := IsErrModel(err); !ok || me.Tier != "codex:gpt-6.2-astra" {

@@ -13,7 +13,7 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
-// TestReplayLocalCaches repeats research/oracle/export_replay.py on real cached judgments
+// TestReplayLocalCaches repeats the Python reference's replay check (not in this repository) on real cached judgments
 // (LEEWAY_REPLAY=<its output>): recomputed verdicts and sizes, and for owner-sample sessions the re-rendered
 // transcript (by hash) and the citation check on it. Local only; skipped otherwise.
 func TestReplayLocalCaches(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/drift"
 	"github.com/Mango-Juice/agent-leeway/internal/leak"
 	"github.com/Mango-Juice/agent-leeway/internal/messages"
+	"github.com/Mango-Juice/agent-leeway/internal/pipeline"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 	"github.com/Mango-Juice/agent-leeway/internal/report"
 )
@@ -51,6 +53,7 @@ type driftOpts struct {
 	noGroup     bool
 	groupOnly   bool
 	grouping    string
+	store       *compareStore // this run's comparison records (salt once, a failed write said once)
 }
 
 func addDrift(fs *flag.FlagSet, o *driftOpts) {
@@ -83,7 +86,7 @@ func parseModels(s string) map[string]string {
 			continue
 		}
 		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
-		if k == "agy" && (v == "claude" || v == "codex" || v == "agy") {
+		if k == "agy" && slices.Contains(config.ToolNames(), v) {
 			// Antigravity CLI sessions judged by another provider's expected model (or agy's default)
 		} else if !strings.Contains(v, ":") {
 			v = k + ":" + v
@@ -150,17 +153,13 @@ func verdictCounts(D py.Value) string {
 // model that judges several tools' sessions (opus for Claude Code and, with agy=claude, Antigravity CLI sessions)
 // goes with the first of those tools.
 func judgeModels(recs []py.Value, D py.Value) string {
-	rank := map[string]int{"claude": 0, "codex": 1, "agy": 2}
 	best := map[string]int{}
 	for _, r := range recs {
 		m := r.Get("model").Or(r.Get("tier"))
 		if m.K != py.Str {
 			continue
 		}
-		x, ok := rank[r.Get("tool").S]
-		if !ok {
-			x = len(rank)
-		}
+		x := config.ToolRank(r.Get("tool").S)
 		if b, seen := best[m.S]; !seen || x < b {
 			best[m.S] = x
 		}
@@ -169,7 +168,7 @@ func judgeModels(recs []py.Value, D py.Value) string {
 		if x, ok := best[m]; ok {
 			return x
 		}
-		return len(rank)
+		return len(config.Tools)
 	}
 	ms := append([]string(nil), D.Get("models").O.Keys...)
 	sort.SliceStable(ms, func(a, b int) bool {
@@ -185,6 +184,7 @@ func cmdDrift(args []string, out, errw io.Writer, quietSummary bool) int {
 	fs := flag.NewFlagSet("drift", flag.ContinueOnError)
 	fs.SetOutput(errw)
 	var o driftOpts
+	o.store = newCompareStore(errw)
 	addCommon(fs, &o.logOpts)
 	addDrift(fs, &o)
 	if err := fs.Parse(args); err != nil {
@@ -197,53 +197,111 @@ func cmdDrift(args []string, out, errw io.Writer, quietSummary bool) int {
 	return runDrift(&o, out, errw, quietSummary)
 }
 
+// driftRun is one run of drift (and of the judging part of report): each step's findings, for the steps after it.
+type driftRun struct {
+	o            *driftOpts
+	out, errw    io.Writer
+	quietSummary bool
+	T            map[string]string
+	rc           int // the exit code when the run goes to the end
+
+	now, since time.Time
+	lo         logOpts // the log options the logs were read with
+	tb         *pipeline.Tables
+	tools      []string // the tools whose sessions are judged
+
+	tiers              map[string]string // tool -> judging tier (agy left out when its judging is off)
+	userSet            map[string]bool   // --model or settings.json "judge" chose the model: no automatic choice
+	agyNoModel, agyOff bool              // "agy=" names no model; no judge chosen for Antigravity CLI sessions
+
+	groupOn    map[string]bool
+	rb         *drift.Rubric
+	cache      string
+	agyBlocked string // why agy judging is refused ("" when it is not)
+
+	all, callers, sel []drift.Selected // the window's sessions, the calling conversation, the ones to judge
+	selectedTotal     int              // the window's sessions, the calling conversation included
+
+	versions                         map[string]string // judge CLI -> version
+	items, todo                      []drift.Item      // the judge inputs, and the ones this run judges
+	done                             map[string]bool   // judged already
+	lines                            []string          // the estimate's lines
+	pendingTotal, agyCap, agyPending int
+
+	stored    []py.Value        // results.jsonl as last read before judging (see results)
+	leftOut   map[string]int    // other tools' sessions read but not judged (tool -> count)
+	gTiers    map[string]string // the judged tools whose grouping is on
+	needGroup bool              // nothing left to judge, but grouping is to run
+}
+
 func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
-	rc := 0
 	messages.SetLang(config.Language(o.lang))
-	T := messages.Drift
 	if o.agyUnlock { // only records the release: nothing is judged in the same command
-		if o.dryRun {
-			say(errw, T["agy_unlock_dry"])
-			return 2
+		return agyUnlock(o, errw)
+	}
+	r := &driftRun{o: o, out: out, errw: errw, quietSummary: quietSummary, T: messages.Drift}
+	// each step says what it found to the steps after it; a step that ends the run gives its exit code
+	for _, step := range []func() (int, bool){r.readLogs, r.chooseTiers, r.loadRules, r.agyRefusal, r.splitSessions,
+		r.preflightJudges, r.limitSessions, r.printPlan, r.groupingPlan, r.judge} {
+		if rc, stop := step(); stop {
+			return rc
 		}
-		drift.AgyCache = o.cacheDir()
-		res, err := drift.AgyUnlock()
-		if err != nil {
-			say(errw, fmtT(T["agy_log_unreadable"], "msg", err.Error()))
-			return 1
-		}
-		if len(res.Released) == 0 {
-			say(errw, T["agy_unlock_none"])
-			return 0
-		}
-		say(errw, fmtT(T["agy_unlock_list"], "n", len(res.Released)))
-		for _, f := range releasedInOrder(res.Released) {
-			say(errw, fmtT(T["agy_unlock_item"], "id", f.ID, "at", f.At, "kind", T["agy_refusal_"+f.Kind], "v", f.Version))
-		}
-		if len(res.Failed) > 0 {
-			sayUnwritten(errw, res.Failed)
-			if len(res.Written) == 0 {
-				return 1
-			}
-			k := "agy_unlock_partial"
-			if res.DefaultWritten {
-				k = "agy_unlock_in_default"
-			}
-			say(errw, fmtT(T[k], "paths", strings.Join(res.Written, ", ")))
-			return 1
-		}
-		say(errw, T["agy_unlocked"])
+	}
+	if !quietSummary {
+		r.printSummary()
+	}
+	return r.rc
+}
+
+// agyUnlock is --agy-unlock: it records that agy judging is allowed again, and judges nothing.
+func agyUnlock(o *driftOpts, errw io.Writer) int {
+	T := messages.Drift
+	if o.dryRun {
+		say(errw, T["agy_unlock_dry"])
+		return 2
+	}
+	drift.AgyCache = o.cacheDir()
+	res, err := drift.AgyUnlock()
+	if err != nil {
+		say(errw, fmtT(T["agy_log_unreadable"], "msg", err.Error()))
+		return 1
+	}
+	if len(res.Released) == 0 {
+		say(errw, T["agy_unlock_none"])
 		return 0
 	}
+	say(errw, fmtT(T["agy_unlock_list"], "n", len(res.Released)))
+	for _, f := range releasedInOrder(res.Released) {
+		say(errw, fmtT(T["agy_unlock_item"], "id", f.ID, "at", f.At, "kind", T["agy_refusal_"+f.Kind], "v", f.Version))
+	}
+	if len(res.Failed) > 0 {
+		sayUnwritten(errw, res.Failed)
+		if len(res.Written) == 0 {
+			return 1
+		}
+		k := "agy_unlock_partial"
+		if res.DefaultWritten {
+			k = "agy_unlock_in_default"
+		}
+		say(errw, fmtT(T[k], "paths", strings.Join(res.Written, ", ")))
+		return 1
+	}
+	say(errw, T["agy_unlocked"])
+	return 0
+}
+
+// readLogs reads the window's logs, and names the tools to judge.
+func (r *driftRun) readLogs() (int, bool) {
+	o, T, errw := r.o, r.T, r.errw
 	if o.timeout <= 0 {
 		say(errw, T["timeout_positive"])
-		return 2
+		return 2, true
 	}
 	now := config.Now()
 	since, err := parseSince(o.since, now)
 	if err != nil {
 		say(errw, err.Error())
-		return 2
+		return 2, true
 	}
 	lo := o.logOpts
 	lo.agyDir = o.agy() // --tool agy turns the Antigravity CLI logs on
@@ -253,15 +311,19 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	tb, err := loadTables(&lo, since, errw)
 	if err != nil {
 		say(errw, err.Error())
-		return 1
+		return 1, true
 	}
-	tools := []string{"claude", "codex"}
-	if lo.agyDir != "" {
-		tools = append(tools, "agy")
-	}
+	tools := config.ReadTools(lo.agyDir != "")
 	if o.tool != "" {
 		tools = []string{o.tool}
 	}
+	r.now, r.since, r.lo, r.tb, r.tools = now, since, lo, tb, tools
+	return 0, false
+}
+
+// chooseTiers picks the judging tier of each tool (the expected model comes later, from the CLI's version).
+func (r *driftRun) chooseTiers() (int, bool) {
+	o, T, errw, tools := r.o, r.T, r.errw, r.tools
 	ov := parseModels(o.model)
 	tiers := map[string]string{}
 	userSet := map[string]bool{} // --model or settings.json "judge" chose the model: no automatic choice
@@ -283,47 +345,64 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 			say(errw, fmtT(T["no_cli"], "tool", p))
 		}
 	}
-	checkTiers := func() int { // on the final tiers
-		for _, t := range tools {
-			tier := tiers[t]
-			if t == "agy" && tier == "" {
-				continue
-			}
-			if _, m, _ := strings.Cut(tier, ":"); t == "agy" && judgeProvider(tier) == "agy" && !config.AgyEffortNamed(m) {
-				say(errw, fmtT(T["agy_no_effort"], "model", m))
-				return 2
-			}
-			if p := judgeProvider(tier); p != t && !(t == "agy" && (p == "claude" || p == "codex")) {
-				say(errw, fmtT(T["wrong_provider"], "tool", t, "tier", tier))
-				return 2
-			}
-			if strings.Contains(strings.ToLower(tier), "fable") {
-				say(errw, T["fable_refused"])
-				return 2
-			}
-			if config.JudgeLower[tier] {
-				say(errw, fmtT(T["lower_tier"], "tier", tier, "msg", messages.LowerTierWarning))
-			}
+	r.tiers, r.userSet, r.agyNoModel, r.agyOff = tiers, userSet, agyNoModel, agyOff
+	return 0, false
+}
+
+// checkTiers checks the final tiers: an exit code 2 when one cannot judge, after its reason.
+func (r *driftRun) checkTiers() int {
+	T, errw, tools, tiers := r.T, r.errw, r.tools, r.tiers
+	for _, t := range tools {
+		tier := tiers[t]
+		if t == "agy" && tier == "" {
+			continue
 		}
-		return 0
+		if _, m, _ := strings.Cut(tier, ":"); t == "agy" && judgeProvider(tier) == "agy" && !config.AgyEffortNamed(m) {
+			say(errw, fmtT(T["agy_no_effort"], "model", m))
+			return 2
+		}
+		if p := judgeProvider(tier); p != t && !(t == "agy" && (p == "claude" || p == "codex")) {
+			say(errw, fmtT(T["wrong_provider"], "tool", t, "tier", tier))
+			return 2
+		}
+		if strings.Contains(strings.ToLower(tier), "fable") {
+			say(errw, T["fable_refused"])
+			return 2
+		}
+		if config.JudgeLower[tier] {
+			say(errw, fmtT(T["lower_tier"], "tier", tier, "msg", messages.LowerTierWarning))
+		}
 	}
+	return 0
+}
+
+// loadRules reads the grouping switches and the rubric.
+func (r *driftRun) loadRules() (int, bool) {
+	o, T, errw := r.o, r.T, r.errw
 	groupOn, err := groupingState(o)
 	if err != nil {
 		say(errw, err.Error())
-		return 2
+		return 2, true
 	}
 	rb, err := loadRubric(o)
 	if err != nil {
 		say(errw, err.Error())
-		return 1
+		return 1, true
 	}
 	cache := o.cacheDir()
 	if _, ok := config.UserSettings().Grouping["agy"]; ok {
 		say(errw, T["grouping_agy"])
 	}
+	r.groupOn, r.rb, r.cache = groupOn, rb, cache
+	return 0, false
+}
+
+// agyRefusal is why agy judging is refused ("" when it is not), when agy itself judges.
+func (r *driftRun) agyRefusal() (int, bool) {
+	o, T, errw, tiers, cache := r.o, r.T, r.errw, r.tiers, r.cache
 	// agy judging refused after a judge run ran a tool or ran in another permission mode (drift.AgyBlocked)
 	agyBlocked := ""
-	if judgeProvider(tiers["agy"]) == "agy" && os.Getenv("LEEWAY_JUDGE_CMD") == "" {
+	if judgeProvider(tiers["agy"]) == "agy" && drift.JudgeCmd() == "" {
 		drift.AgyCache = cache
 		v, _ := drift.Preflight("agy") // "" when agy cannot run: a refusal of any version is said
 		// a real run records the closing of judge runs a killed Leeway left (a dry run only reads); the answer below is
@@ -331,13 +410,22 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 		if !o.dryRun {
 			if err := drift.CloseCutAgyRuns(time.Now()); err != nil {
 				say(errw, T["agy_cut_unrecorded"]+" "+err.Error())
-				return 1
+				return 1, true
 			}
 		}
 		if agyBlocked = drift.AgyBlocked(v); agyBlocked == "" {
 			agyBlocked = drift.AgyStillGoing(time.Now())
 		}
 	}
+	r.agyBlocked = agyBlocked
+	return 0, false
+}
+
+// splitSessions selects the window's sessions and sorts them into those to judge and those left out (no judge
+// CLI, agy judging off or refused), with what is said about the ones left out.
+func (r *driftRun) splitSessions() (int, bool) {
+	o, T, errw, tiers, rb := r.o, r.T, r.errw, r.tiers, r.rb
+	tb, since, now, tools, agyOff, agyNoModel, agyBlocked := r.tb, r.since, r.now, r.tools, r.agyOff, r.agyNoModel, r.agyBlocked
 	// --max-sessions counts sessions not judged yet (most recent first), so a second run continues with older
 	// sessions instead of finding the most recent ones already judged; the cut is made after the estimate below
 	all := drift.Select(tb, since, now.Add(time.Minute), tools, o.project, o.includeAuto, 0)
@@ -351,13 +439,13 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	// with judging off, an Antigravity CLI session already checked (by 0.2.0's agy judge, or by a judge chosen
 	// before) is not counted as not checked: the same rule as the sessions a run skips (--recheck: none is skipped,
 	// since no model is chosen to check them again)
-	offDone := drift.DoneIDs(drift.LoadResults(cache))
+	offDone := drift.DoneIDs(r.results())
 	if o.recheck {
 		offDone = map[string]bool{}
 	}
 	for _, s := range all {
 		switch {
-		case s.Tool == "agy" && tiers["agy"] == "" && agyOff && drift.IsDone(offDone, s.Key, "agy:", rb.Version, rb.Settings):
+		case s.Tool == "agy" && tiers["agy"] == "" && agyOff && drift.IsDoneAnyModel(offDone, s.Key, rb.Version, rb.Settings):
 			agyOffDone++
 		case s.Tool == "agy" && tiers["agy"] == "":
 			noAgyJudge++ // no judge for Antigravity CLI sessions: the user picks one (with its consent text)
@@ -369,7 +457,7 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 			missing[judgeProvider(tiers[s.Tool])]++
 		}
 	}
-	for _, t := range []string{"claude", "codex", "agy"} {
+	for _, t := range config.ToolNames() {
 		if missing[t] > 0 && len(sel) > 0 {
 			say(errw, fmtT(T["no_cli_skipped"], "n", missing[t], "tool", t))
 		}
@@ -385,7 +473,7 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 			say(errw, fmtT(T["agy_no_judge_model"], "n", noAgyJudge))
 		}
 		if len(sel) == 0 && !agyOff {
-			return 2
+			return 2, true
 		}
 	}
 	// judging is off for the agy sessions and nothing else is left to judge: not an error, unless other sessions
@@ -394,18 +482,18 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 		if noAgyJudge == 0 {
 			say(errw, T["nothing"])
 		}
-		return 0
+		return 0, true
 	}
 	if nAgyBlocked > 0 {
 		say(errw, agyBlocked)
 		if len(sel) == 0 {
-			return 2
+			return 2, true
 		}
 	}
 	if len(all) == 0 {
-		sayCallerLeftOut(errw, callers, tiers, drift.DoneIDs(drift.LoadResults(cache)), rb)
+		sayCallerLeftOut(errw, callers, tiers, drift.DoneIDs(r.results()), rb)
 		say(errw, T["none"])
-		return 0
+		return 0, true
 	}
 	if len(sel) == 0 {
 		n := len(all)
@@ -413,14 +501,22 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 			n -= noAgyJudge + agyOffDone
 		}
 		say(errw, fmtT(T["no_cli_any"], "n", n))
-		return 1
+		return 1, true
 	}
-	if os.Getenv("LEEWAY_JUDGE_CMD") != "" {
-		say(errw, fmtT(T["judge_cmd_set"], "cmd", os.Getenv("LEEWAY_JUDGE_CMD")))
+	r.all, r.callers, r.sel, r.selectedTotal = all, callers, sel, selectedTotal
+	return 0, false
+}
+
+// preflightJudges checks each judge CLI in use and settles the tiers on the model expected for its version
+// (r.tiers is changed in place).
+func (r *driftRun) preflightJudges() (int, bool) {
+	T, errw, tiers, sel, userSet, cache := r.T, r.errw, r.tiers, r.sel, r.userSet, r.cache
+	if drift.JudgeCmd() != "" {
+		say(errw, fmtT(T["judge_cmd_set"], "cmd", drift.JudgeCmd()))
 	}
 	versions := map[string]string{}
 	expected := map[string]drift.Candidate{}
-	for _, t := range []string{"claude", "codex", "agy"} { // each judge CLI in use (a provider, not a session's tool)
+	for _, t := range config.ToolNames() { // each judge CLI in use (a provider, not a session's tool)
 		need := false
 		for _, s := range sel {
 			need = need || judgeProvider(tiers[s.Tool]) == t
@@ -431,7 +527,7 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 		v, err := drift.Preflight(t)
 		if err != nil {
 			say(errw, fmtT(T["preflight_failed"], "msg", err.Error()))
-			return 1
+			return 1, true
 		}
 		older := drift.OlderThanTested(t, v)
 		switch {
@@ -443,14 +539,14 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 			say(errw, fmtT(T["cli_older"], "tool", messages.Tool[t], "v", drift.BareVersion(v), "tested", drift.BareVersion(drift.TestedCLIs[t])))
 		}
 		versions[t] = v
-		if t == "agy" && os.Getenv("LEEWAY_JUDGE_CMD") == "" && drift.BareVersion(v) != drift.AgyTested {
+		if t == "agy" && drift.JudgeCmd() == "" && drift.BareVersion(v) != drift.AgyTested {
 			say(errw, fmtT(T["agy_untested"], "v", drift.BareVersion(v), "tested", drift.AgyTested))
 		}
-		if _, judged := tiers[t]; judged && !userSet[t] && os.Getenv("LEEWAY_JUDGE_CMD") == "" && t != "agy" { // the expected judging model (judges.json)
+		if _, judged := tiers[t]; judged && !userSet[t] && drift.JudgeCmd() == "" && t != "agy" { // the expected judging model (judges.json)
 			cands := expectedCandidates(t, v, older, cache)
 			if len(cands) == 0 {
 				say(errw, fmtT(T["no_model_left"], "tool", messages.Tool[t]))
-				return 1
+				return 1, true
 			}
 			tiers[t] = cands[0].Tier
 			expected[t] = cands[0]
@@ -458,7 +554,7 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 		if tiers["agy"] == t && t != "agy" { // "agy=claude": the model expected for that provider
 			if c, ok := expected[t]; ok {
 				tiers["agy"] = c.Tier
-			} else if cands := expectedCandidates(t, v, older, cache); len(cands) > 0 && os.Getenv("LEEWAY_JUDGE_CMD") == "" {
+			} else if cands := expectedCandidates(t, v, older, cache); len(cands) > 0 && drift.JudgeCmd() == "" {
 				tiers["agy"] = cands[0].Tier
 			} else {
 				tiers["agy"] = config.JudgeDefault[t]
@@ -468,22 +564,33 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	if tiers["agy"] == "agy" {
 		tiers["agy"] = config.JudgeDefault["agy"] // agy itself, with the model validated for its sessions
 	}
-	if rc := checkTiers(); rc != 0 {
-		return rc
+	if rc := r.checkTiers(); rc != 0 {
+		return rc, true
 	}
+	r.versions = versions
+	r.tiers = tiers // the same map, with each judged tool settled on its expected model
+	return 0, false
+}
+
+// limitSessions makes the judge inputs and keeps the sessions this run judges (not judged yet, up to
+// --max-sessions and the Antigravity CLI cap). With --tool agy and no --max-sessions it sets o.maxSessions to the
+// Antigravity CLI default, which the plan and a rerun after a refused model read.
+func (r *driftRun) limitSessions() (int, bool) {
+	o, T, errw, tiers, sel, rb, tb := r.o, r.T, r.errw, r.tiers, r.sel, r.rb, r.tb
 	items := drift.Prepare(drift.NewRenderer(tb), sel, rb, tiers, !o.noCurrent)
 	if o.budget > 0 {
 		for _, tool := range sortedKeys(tiers) { // the first unpriced tier in a fixed order
 			t := tiers[tool]
 			if _, ok := config.JudgeUSD(t, config.Usage{}); !ok && config.MeasuredUSDPerSession(t) == 0 {
 				say(errw, fmtT(T["budget_unpriced"], "tier", t, "b", o.budget))
-				return 2
+				return 2, true
 			}
 		}
 	}
-	done := drift.DoneIDs(drift.LoadResults(cache)) // checked by any model of the tool counts (no paying twice)
+	r.reread()                         // as it is now, after the judge CLI checks (see results)
+	done := drift.DoneIDs(r.results()) // checked by any model of the tool counts (no paying twice)
 	if o.recheck {
-		done = drift.DoneIDsExact(drift.LoadResults(cache))
+		done = drift.DoneIDsExact(r.results())
 	}
 	lines, todo, _ := drift.EstimateLines(items, done, rb.Version, rb.Settings, o.budget)
 	pendingTotal := len(todo)
@@ -492,7 +599,7 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	agyCap, agyPending := 0, countTool(todo, "agy")
 	if !flagGiven(o, "max-sessions") && agyPending > 0 {
 		if o.tool == "agy" {
-			o.maxSessions = drift.AgyDefaultMaxSessions
+			o.maxSessions = drift.AgyDefaultMaxSessions // the option itself: the plan's limit line and a rerun see it
 		} else if agyPending > drift.AgyDefaultMaxSessions {
 			agyCap = drift.AgyDefaultMaxSessions
 		}
@@ -529,10 +636,20 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	if o.groupOnly {
 		if o.noGroup {
 			say(errw, T["group_only_conflict"])
-			return 2
+			return 2, true
 		}
 		lines, todo = nil, nil
 	}
+	r.items, r.sel, r.done, r.lines, r.todo = items, sel, done, lines, todo
+	r.pendingTotal, r.agyCap, r.agyPending = pendingTotal, agyCap, agyPending
+	return 0, false
+}
+
+// printPlan says what the run would judge, with which models, where the sessions go and what it costs.
+func (r *driftRun) printPlan() (int, bool) {
+	o, T, errw, tiers, sel, rb, tb, items, todo, done := r.o, r.T, r.errw, r.tiers, r.sel, r.rb, r.tb, r.items, r.todo, r.done
+	lo, since, now, lines := r.lo, r.since, r.now, r.lines
+	selectedTotal, pendingTotal, agyCap, agyPending, callers := r.selectedTotal, r.pendingTotal, r.agyCap, r.agyPending, r.callers
 	scope, limit := T["scope_all"], ""
 	if !o.includeAuto {
 		scope = T["scope_direct"]
@@ -559,14 +676,14 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 		say(errw, fmtT(T["by_tool"], "claude", perTool["claude"], "codex", perTool["codex"]))
 	}
 	nTools := 0
-	for _, t := range []string{"claude", "codex", "agy"} {
+	for _, t := range config.ToolNames() {
 		if countTool(todo, t) > 0 {
 			nTools++
 		}
 	}
-	for _, t := range []string{"claude", "codex", "agy"} { // the model expected to judge: name and checked status only
+	for _, t := range config.ToolNames() { // the model expected to judge: name and checked status only
 		tier, ok := tiers[t]
-		if !ok || os.Getenv("LEEWAY_JUDGE_CMD") != "" || countTool(todo, t) == 0 {
+		if !ok || drift.JudgeCmd() != "" || countTool(todo, t) == 0 {
 			continue
 		}
 		key := "judge_model"
@@ -579,11 +696,11 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 		if p := judgeProvider(tiers["agy"]); p == "agy" { // chosen by the user: Google's notice first, every time
 			say(errw, T["agy_notice"]+" "+fmtT(T["agy_consent_agy"], "n", n))
 		} else {
-			say(errw, fmtT(T["agy_consent_ext"], "n", n, "provider", map[string]string{"claude": "Anthropic", "codex": "OpenAI"}[p], "cli", messages.Tool[p]))
+			say(errw, fmtT(T["agy_consent_ext"], "n", n, "provider", config.ToolCompany(p), "cli", messages.Tool[p]))
 		}
 	}
 	leftOut := map[string]int{}
-	for _, ot := range []string{"claude", "codex", "agy"} { // the other tools' sessions read but not judged in this run
+	for _, ot := range config.ToolNames() { // the other tools' sessions read but not judged in this run
 		if o.tool != "" && ot != o.tool && perTool[ot] > 0 {
 			leftOut[ot] = perTool[ot]
 			say(errw, fmtT(T["left_out"], "n", perTool[ot], "tool", messages.Tool[ot]))
@@ -615,20 +732,37 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	if note := stalePricesNote(now); note != "" {
 		say(errw, note)
 	}
-	// the grouping step: one call per provider after judging, under the same agreement
-	windowRecs := func() []py.Value {
-		keys := map[string]bool{}
-		for _, s := range sel {
-			keys[s.Key] = true
-		}
-		var recs []py.Value
-		for _, r := range drift.LoadResults(cache) {
-			if keys[r.Get("key").S] {
-				recs = append(recs, r)
-			}
-		}
-		return recs
+	r.leftOut = leftOut
+	return 0, false
+}
+
+// results is results.jsonl as last read before judging (read on first use). This run writes it only when it
+// judges, but another Leeway on the same cache may write it at any time: limitSessions reads it again (reread)
+// after the judge CLIs were checked, which takes seconds, so a session another run judged meanwhile is skipped.
+// After judging it is read again where the new results count.
+func (r *driftRun) results() []py.Value {
+	if r.stored == nil {
+		r.reread()
 	}
+	return r.stored
+}
+
+// reread reads results.jsonl now, for results and the steps after.
+func (r *driftRun) reread() {
+	r.stored = drift.LoadResults(r.cache)
+	if r.stored == nil {
+		r.stored = []py.Value{}
+	}
+}
+
+// windowRecs are the results of the selected sessions among results.
+func (r *driftRun) windowRecs(results []py.Value) []py.Value { return drift.ResultsOf(results, r.sel) }
+
+// groupingPlan is the grouping step's plan: which tools are grouped after judging, and whether grouping alone
+// is needed when nothing is left to judge.
+func (r *driftRun) groupingPlan() (int, bool) {
+	o, T, errw, tiers, sel, todo, groupOn, cache := r.o, r.T, r.errw, r.tiers, r.sel, r.todo, r.groupOn, r.cache
+	// the grouping step: one call per provider after judging, under the same agreement
 	needGroup := false
 	gTiers := map[string]string{} // the judged tools whose grouping is on
 	for t, tier := range tiers {
@@ -638,7 +772,7 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	}
 	if len(tiers) > 0 {
 		var st []string
-		for _, t := range []string{"claude", "codex"} {
+		for _, t := range config.GroupedTools() {
 			if _, ok := tiers[t]; ok {
 				st = append(st, messages.Tool[t]+" "+map[bool]string{true: T["state_on"], false: T["state_off"]}[groupOn[t]])
 			}
@@ -649,7 +783,7 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	}
 	if o.groupOnly && len(gTiers) == 0 {
 		say(errw, T["grouping_none_on"])
-		return 0
+		return 0, true
 	}
 	if len(gTiers) > 0 {
 		perTool := map[string]int{}
@@ -657,7 +791,7 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 			perTool[s.Tool]++
 		}
 		est, names := 0.0, []string{}
-		for _, t := range []string{"claude", "codex"} {
+		for _, t := range config.GroupedTools() {
 			if perTool[t] > 0 && groupOn[t] {
 				est += drift.GroupEstimateUSD(tiers[t], perTool[t])
 				names = append(names, messages.Tool[t])
@@ -668,27 +802,35 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 		}
 		if len(todo) == 0 {
 			stored := drift.LoadGroups(cache)
-			recs := windowRecs()
-			for _, t := range []string{"claude", "codex"} {
+			recs := r.windowRecs(r.results())
+			for _, t := range config.GroupedTools() {
 				evs := drift.GroupInput(recs, t)
 				if perTool[t] == 0 || !groupOn[t] || !drift.Groupable(evs) {
 					continue
 				}
 				h := drift.GroupHash(tiers[t], drift.GroupPrompt(evs))
 				hit := false
-				for _, r := range stored {
-					hit = hit || (r.Get("input_hash").S == h && !r.Get("error").Truthy())
+				for _, g := range stored {
+					hit = hit || (g.Get("input_hash").S == h && !g.Get("error").Truthy())
 				}
 				needGroup = needGroup || !hit
 			}
 		}
 	}
+	r.gTiers, r.needGroup = gTiers, needGroup
+	return 0, false
+}
+
+// judge writes the inputs when asked, asks before judging (or ends a dry run), judges, and groups.
+func (r *driftRun) judge() (int, bool) {
+	o, T, errw, tiers, todo, rb, cache := r.o, r.T, r.errw, r.tiers, r.todo, r.rb, r.cache
+	tb, since, now, versions, gTiers, needGroup := r.tb, r.since, r.now, r.versions, r.gTiers, r.needGroup
 	say(errw, privacyLine(countTool(todo, "agy") > 0))
 	if o.writeInputs != "" {
 		n, err := drift.WriteInputs(o.writeInputs, todo, rb)
 		if err != nil {
 			say(errw, err.Error())
-			return 1
+			return 1, true
 		}
 		say(errw, fmtT(T["inputs_written"], "n", n, "dir", o.writeInputs))
 	}
@@ -698,22 +840,22 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 	case o.dryRun:
 		say(errw, T["dry_run"])
 		say(errw, T["scope_change"])
-		return 0
+		return 0, true
 	default:
 		if !o.yes {
 			if !isTerminal(os.Stdin) {
 				say(errw, T["need_yes"])
-				return 2
+				return 2, true
 			}
 			fmt.Fprint(errw, T["ask"])
 			ans, err := bufio.NewReader(os.Stdin).ReadString('\n')
 			if err != nil && strings.TrimSpace(ans) == "" {
 				say(errw, T["need_yes"])
-				return 2
+				return 2, true
 			}
 			if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
 				say(errw, T["cancelled"])
-				return 0
+				return 0, true
 			}
 		}
 		ctx, stop := notifyContext()
@@ -741,11 +883,13 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 				}
 				saveCheckRecords(o, tb, since, now, judgedTiers, rb, runStart)
 			}
-			if res.StoppedReason != "" {
+			if res.Unsaved { // the same command would stop at the same place, after another paid call
+				say(errw, T["resume_hint_unsaved"])
+			} else if res.StoppedReason != "" {
 				say(errw, T["resume_hint"])
 			}
 			if res.Failed {
-				rc = 1
+				r.rc = 1
 			}
 			if t, _, _ := strings.Cut(res.Refused, ":"); t == "agy" { // agy answered with another model, or did not take it: the user chooses
 				stop()
@@ -754,7 +898,7 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 				} else {
 					say(errw, fmtT(T["agy_model_not_taken"], "model", drift.ModelName(res.Refused), "done", res.Done))
 				}
-				return 4
+				return 4, true
 			}
 			if res.Refused != "" { // the model was refused: remember it, name the next one, ask before using it
 				t, _, _ := strings.Cut(res.Refused, ":")
@@ -763,7 +907,7 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 				stop()
 				if len(cands) == 0 {
 					say(errw, fmtT(T["no_model_left"], "tool", messages.Tool[t]))
-					return 4
+					return 4, true
 				}
 				_, nm, _ := strings.Cut(cands[0].Tier, ":")
 				model := joinModels(o.model, t+"="+nm)
@@ -771,9 +915,9 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 				if !o.yes && isTerminal(os.Stdin) { // the dry run of the next model, then the usual approval question
 					o2 := *o
 					o2.model = model
-					return runDrift(&o2, out, errw, quietSummary)
+					return runDrift(&o2, r.out, r.errw, r.quietSummary), true
 				}
-				return 4
+				return 4, true
 			}
 			if res.Failed || res.StoppedReason != "" {
 				if p := drift.DebugPath(); p != "" {
@@ -787,43 +931,37 @@ func runDrift(o *driftOpts, out, errw io.Writer, quietSummary bool) int {
 		}
 		// grouping runs unless it is switched off or judging stopped for a limit, a setup problem or a cancel
 		if len(gTiers) > 0 && !res.Failed && ctx.Err() == nil {
-			g := drift.GroupAll(ctx, cache, windowRecs(), gTiers, drift.Options{Timeout: o.timeout, Budget: o.budget, CLIVersions: versions}, res.Spent)
+			g := drift.GroupAll(ctx, cache, r.windowRecs(drift.LoadResults(cache)), gTiers, drift.Options{Timeout: o.timeout, Budget: o.budget, CLIVersions: versions}, res.Spent)
 			for _, l := range g.Lines {
 				say(errw, l)
+			}
+			if g.Unsaved {
+				r.rc = 1
 			}
 		}
 		stop()
 	}
-	if !quietSummary {
-		keys := map[string]bool{}
-		var order []string
-		for _, s := range sel {
-			keys[s.Key] = true
-			order = append(order, s.Key)
-		}
-		var recs []py.Value
-		for _, r := range drift.LoadResults(cache) {
-			if keys[r.Get("key").S] {
-				recs = append(recs, r)
-			}
-		}
-		recs = drift.InSessionOrder(recs, order) // not the order judge calls running at once ended in
-		D := drift.Summarize(recs, 60)
-		if D.Get("n_sessions").Truthy() {
-			say(out, fmtT(T["result"], "n", D.Get("n_sessions"), "verdicts", verdictCounts(D), "defects", D.Get("n_defects"),
-				"models", judgeModels(recs, D), "extra", summaryExtra(D)))
-			if !config.Legacy {
-				m := newModel(nil, recs, config.Language(o.lang), now, since, 0, shownGroups(drift.LoadGroups(cache), groupOn), leftOut, errw)
-				say(out, "")
-				fmt.Fprint(out, py.ReplaceSurrogates(report.Terminal(m, "", ""), "�"))
-			} else {
-				say(out, T["see_report"])
-			}
+	return 0, false
+}
+
+// printSummary is the result of the run: its verdicts and the terminal summary of the report.
+func (r *driftRun) printSummary() {
+	o, T, out, errw, sel, cache, now, since, groupOn, leftOut := r.o, r.T, r.out, r.errw, r.sel, r.cache, r.now, r.since, r.groupOn, r.leftOut
+	recs := drift.ResultsInOrder(drift.LoadResults(cache), sel)
+	D := drift.Summarize(recs, 60)
+	if D.Get("n_sessions").Truthy() {
+		say(out, fmtT(T["result"], "n", D.Get("n_sessions"), "verdicts", verdictCounts(D), "defects", D.Get("n_defects"),
+			"models", judgeModels(recs, D), "extra", summaryExtra(D)))
+		if !config.Legacy {
+			m := newModel(nil, recs, config.Language(o.lang), now, since, 0, shownGroups(drift.LoadGroups(cache), groupOn), leftOut, errw)
+			say(out, "")
+			fmt.Fprint(out, py.ReplaceSurrogates(report.Terminal(m, "", ""), "�"))
 		} else {
-			say(out, T["none_judged"])
+			say(out, T["see_report"])
 		}
+	} else {
+		say(out, T["none_judged"])
 	}
-	return rc
 }
 
 // listSessions shows what the run would send: date, tool, project and approximate size of each session.
@@ -885,6 +1023,7 @@ func cmdReport(args []string, out, errw io.Writer) int {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	fs.SetOutput(errw)
 	var o driftOpts
+	o.store = newCompareStore(errw)
 	addCommon(fs, &o.logOpts)
 	addDrift(fs, &o)
 	runDriftFirst := fs.Bool("run-drift", false, "run the in-depth check first (default: use results already checked)")
@@ -928,37 +1067,24 @@ func cmdReport(args []string, out, errw io.Writer) int {
 		tools = []string{o.tool}
 	}
 	sel := drift.Select(tb, since, now.Add(time.Minute), tools, o.project, o.includeAuto, 0)
-	keys := map[string]bool{}
-	var order []string
+	keys := map[string]bool{} // the window's sessions, for the comparison
 	for _, s := range sel {
 		keys[s.Key] = true
-		order = append(order, s.Key)
 	}
 	all := drift.LoadResults(o.cacheDir()) // read once: the window, the per-tool counts and the comparison use it
-	var recs []py.Value
-	for _, r := range all {
-		if keys[r.Get("key").S] {
-			recs = append(recs, r)
-		}
-	}
-	recs = drift.InSessionOrder(recs, order) // not the order judge calls running at once ended in
+	recs := drift.ResultsInOrder(all, sel)
 	// Per tool: sessions in the window, and how many have a judged result. A report asked for one tool shows
 	// only that tool's drift results and says how many of the other tool's are kept out; the summary ends with
 	// the asked-for tools' sessions that were never judged (an agent offers the drift check from it).
 	inWin, judged := map[string]int{}, map[string]int{}
 	for _, t := range reportTools(&lo) {
+		selT := drift.Select(tb, since, now.Add(time.Minute), []string{t}, o.project, o.includeAuto, 0)
 		ks := map[string]bool{}
-		for _, s := range drift.Select(tb, since, now.Add(time.Minute), []string{t}, o.project, o.includeAuto, 0) {
+		for _, s := range selT {
 			ks[s.Key] = true
 		}
 		inWin[t] = len(ks)
-		var rs []py.Value
-		for _, r := range all {
-			if ks[r.Get("key").S] {
-				rs = append(rs, r)
-			}
-		}
-		recsT, _ := report.Records(rs, 0)
+		recsT, _ := report.Records(drift.ResultsOf(all, selT), 0)
 		judged[t] = len(recsT)
 	}
 	unjudged, otherJudged := map[string]int{}, map[string]int{}
@@ -987,27 +1113,33 @@ func cmdReport(args []string, out, errw io.Writer) int {
 	m.AgyOff = agyJudge == "off"
 	m.Setup = setupItems(&o, tb, since, now)
 	m.Compare = compareWithPrevious(&o, tb, x, m, since, now, tools, inWin, keys, all)
-	md, html, err := report.Build(m)
-	if err != nil {
-		say(errw, err.Error())
-		return 1
-	}
+	st := report.NewStory(m) // one story for the files, the summary and --json
+	md, html := report.Build(st)
 	pm, ph, err := report.Write(md, html, *dir, now)
 	if err != nil {
 		say(errw, err.Error())
 		return 1
 	}
 	if *asJSON {
-		st := report.NewStory(m)
-		return reportJSON(out, o.tool, reportTools(&lo), pm, ph, m.From, m.To, inWin, judged, st.NotJudgedLine(), st.PartsLine(), st.AskLine(), agyJudge)
+		return reportJSON(out, st, reportFiles{tool: o.tool, read: reportTools(&lo), md: pm, html: ph, inWin: inWin, judged: judged, agyJudge: agyJudge})
 	}
-	fmt.Fprint(out, py.ReplaceSurrogates(report.Terminal(m, pm, ph), "�"))
+	fmt.Fprint(out, py.ReplaceSurrogates(st.Terminal(pm, ph), "�"))
 	return 0
+}
+
+// reportFiles is what report --json says besides the story's own lines.
+type reportFiles struct {
+	tool          string         // --tool ("" = every tool)
+	read          []string       // the tools whose sessions the report counts
+	md, html      string         // the report files written
+	inWin, judged map[string]int // per tool: the sessions in the window, and those judged
+	agyJudge      string         // the judge of Antigravity CLI sessions ("" when they are not in the report)
 }
 
 // reportJSON is `report --json`: the report files and, per asked-for tool, the sessions in the window, judged and
 // not judged, so an agent can tell "nothing judged for this tool" from "judged" without reading the summary.
-func reportJSON(out io.Writer, tool string, read []string, md, html, from, to string, inWin, judged map[string]int, next, parts, ask, agyJudge string) int {
+func reportJSON(out io.Writer, st *report.Story, f reportFiles) int {
+	tool, read, inWin, judged := f.tool, f.read, f.inWin, f.judged
 	type counts struct {
 		Sessions int `json:"sessions"`
 		Judged   int `json:"judged"`
@@ -1046,7 +1178,8 @@ func reportJSON(out io.Writer, tool string, read []string, md, html, from, to st
 		// the judge of Antigravity CLI sessions when they are in the report: "off" (none chosen, the default),
 		// "agy", "claude" or "codex"
 		AgyJudge string `json:"agy_judge,omitempty"`
-	}{md, html, from, to, map[string]string{"cost": "done", "asked": asked}, parts, tools, next, parts, ask, agyJudge}
+	}{Markdown: f.md, HTML: f.html, From: st.M.From, To: st.M.To, Parts: map[string]string{"cost": "done", "asked": asked}, PartsLine: st.PartsLine(),
+		Tools: tools, NotJudged: st.NotJudgedLine(), First: st.PartsLine(), Last: st.AskLine(), AgyJudge: f.agyJudge}
 	b, _ := json.MarshalIndent(v, "", "  ")
 	fmt.Fprintln(out, string(b))
 	return 0
@@ -1339,16 +1472,8 @@ func judgeProvider(tier string) string {
 
 // privacyLine is the privacy note of a check; when Antigravity CLI sessions are judged, it says where they go.
 func privacyLine(agy bool) string {
-	if !agy {
-		return messages.Privacy
-	}
-	for _, r := range [][2]string{
-		{"each selected session to its own provider's official CLI (claude -p or codex exec)", "each selected session to the official CLI of the judge chosen for it (claude -p or codex exec for their own sessions; for Antigravity CLI sessions agy itself, or the CLI --model agy= names)"},
-		{"고른 세션마다 해당 제공사의 공식 CLI(claude -p 또는 codex exec)로", "고른 세션마다 그 세션의 판정을 맡은 공식 CLI(자기 세션에는 claude -p 또는 codex exec, Antigravity CLI 세션에는 agy 자신이나 --model agy=로 고른 CLI)로"},
-	} {
-		if strings.Contains(messages.Privacy, r[0]) {
-			return strings.Replace(messages.Privacy, r[0], r[1], 1)
-		}
+	if agy {
+		return messages.PrivacyAgy
 	}
 	return messages.Privacy
 }
@@ -1366,13 +1491,10 @@ func flagGiven(o *driftOpts, name string) bool {
 // reportTools are the tools a report counts sessions for: Claude Code and Codex, and Antigravity CLI when its logs
 // are read (--tool agy reads only those).
 func reportTools(o *logOpts) []string {
-	switch {
-	case o.tool == "agy":
+	if o.tool == "agy" {
 		return []string{"agy"}
-	case o.agy() != "":
-		return []string{"claude", "codex", "agy"}
 	}
-	return []string{"claude", "codex"}
+	return config.ReadTools(o.agy() != "")
 }
 
 // sayCallerLeftOut says the conversation running this command was left out, only when it is not checked yet:

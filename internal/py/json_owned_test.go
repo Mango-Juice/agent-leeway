@@ -8,6 +8,7 @@ import (
 
 // LoadsOwned gives the same value as Loads, and its strings are copies: none points into the parsed text.
 func TestLoadsOwned(t *testing.T) {
+	t.Parallel()
 	s := `{"a":"plain","b":"esc\"aped","c":[1,2.5,"x",{"d":null,"e":true}],"big":123456789012345678901234567890,"ü":"ü"}`
 	a, errA := Loads(s)
 	b, errB := LoadsOwned(s)

@@ -3,7 +3,7 @@ package leak
 import (
 	"fmt"
 	"github.com/Mango-Juice/agent-leeway/internal/config"
-	"github.com/Mango-Juice/agent-leeway/internal/messages"
+	"github.com/Mango-Juice/agent-leeway/internal/testfake"
 	"math"
 	"os"
 	"path/filepath"
@@ -17,7 +17,7 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
-// The reference run (research/oracle/make_expected.py) used this clock, zone and window.
+// The reference run (the Python reference, not in this repository) used this clock, zone and window.
 var (
 	fxNow   = time.Date(2026, 1, 20, 0, 0, 0, 0, time.UTC)
 	fxSince = fxNow.Add(-30 * 24 * time.Hour)
@@ -38,9 +38,9 @@ func expected(t *testing.T, name string) string {
 	}
 	text := string(b)
 	if strings.HasSuffix(name, ".html") {
-		return messages.FromReferenceHTML(text, config.Prices().Read, htmlEscape)
+		return testfake.FromReferenceHTML(text, config.Prices().Read, htmlEscape)
 	}
-	return messages.FromReference(text, config.Prices().Read)
+	return testfake.FromReference(text, config.Prices().Read)
 }
 
 func fixtureTables(t *testing.T) *pipeline.Tables {
@@ -131,7 +131,7 @@ func diffText(t *testing.T, name, want, got string) {
 // Gate 2: the leak check equals the reference on the fixtures: counts exactly, amounts within 1e-6,
 // and the rendered text byte for byte.
 func TestLeakMatchesReference(t *testing.T) {
-	legacy(t) // the Python reference's prices (docs/17 section 4)
+	legacy(t) // the Python reference's prices
 	tb := fixtureTables(t)
 	loc := fxLoc(t)
 	x := fixtureReports(t, tb, "")
@@ -161,7 +161,7 @@ func TestLeakMatchesReference(t *testing.T) {
 }
 
 func TestIdleMatchesReference(t *testing.T) {
-	legacy(t) // the Python reference's prices (docs/17 section 4)
+	legacy(t) // the Python reference's prices
 	root, _ := filepath.Abs(filepath.Join("..", "..", "testdata", "logs"))
 	want, err := py.Loads(expected(t, "idle.json"))
 	if err != nil {
@@ -218,7 +218,7 @@ func htmlEscape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#x27;").Replace(s)
 }
 
-// idle shows project labels and short keys, never a folder path or a full file name (docs/19 C8).
+// idle shows project labels and short keys, never a folder path or a full file name.
 func TestIdleReportLabels(t *testing.T) {
 	root, _ := filepath.Abs(filepath.Join("..", "..", "testdata", "logs"))
 	out := IdleReport(filepath.Join(root, "claude"), filepath.Join(root, "codex"), 3650, fxNow.Add(24*time.Hour))
@@ -232,7 +232,7 @@ func TestIdleReportLabels(t *testing.T) {
 	}
 }
 
-// withoutLengths drops the window-length line, which the reference did not print (docs/19 C9).
+// withoutLengths drops the window-length line, which the reference did not print.
 func withoutLengths(s string) string {
 	var keep []string
 	for _, l := range strings.Split(s, "\n") {

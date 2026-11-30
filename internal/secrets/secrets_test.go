@@ -22,6 +22,7 @@ var fakes = map[string]string{
 }
 
 func TestMaskProviderSecretsInKoreanText(t *testing.T) {
+	t.Parallel()
 	for id, secret := range fakes {
 		text := "여기에 키를 붙여 넣었어요: " + secret + " 이걸로 배포해 줘."
 		got := Mask(text)
@@ -35,6 +36,7 @@ func TestMaskProviderSecretsInKoreanText(t *testing.T) {
 }
 
 func TestOrdinaryTextIsKept(t *testing.T) {
+	t.Parallel()
 	for _, s := range []string{
 		"표는 그대로 두라고 했잖아", "the token limit is 160000 characters", "password: hunter2", "key = value_one_two_three",
 		"No, I said keep the table.", "sk-short", "api_key = aaaaaaaaaaaaaaaaaaaa",
@@ -46,6 +48,7 @@ func TestOrdinaryTextIsKept(t *testing.T) {
 }
 
 func TestURLPasswordAndHashes(t *testing.T) {
+	t.Parallel()
 	got, ok := Masked("clone https://bob:" + "s3cr3tPw@example.com/repo.git now")
 	if !ok || strings.Contains(got, "s3cr3tPw") || !strings.Contains(got, "https://bob:[masked url-password]@example.com") {
 		t.Errorf("url password: %q %v", got, ok)

@@ -18,7 +18,7 @@ func cmpPct(x float64) string {
 
 // cmpSpan is the length of the period as said in the text: "30 days", "day", "36 hours" (never "1 days").
 func (s *Story) cmpSpan() string {
-	h := s.M.Compare.Hours
+	h := s.Compare.Hours
 	switch {
 	case h == 24:
 		return s.T("cmp_span_day")
@@ -39,7 +39,7 @@ func (s *Story) cmpDate(t time.Time) string {
 
 // cmpOn says whether a side is shown: the in-depth side only when this period has checked sessions.
 func (s *Story) cmpOn(drift bool) *CmpSide {
-	c := s.M.Compare
+	c := s.Compare
 	if c == nil {
 		return nil
 	}
@@ -102,7 +102,7 @@ func (s *Story) CmpAny() bool { return s.CmpTerm(true) != "" || s.CmpTerm(false)
 
 // cmpSpanAdj is the length as an adjective: "30-day", "7-day", "36-hour" / "30일".
 func (s *Story) cmpSpanAdj() string {
-	h := s.M.Compare.Hours
+	h := s.Compare.Hours
 	if h%24 == 0 {
 		return s.T("cmp_spanadj_days", "n", h/24)
 	}
@@ -125,7 +125,7 @@ func (s *Story) cmpWhy(key string, args map[string]any) string {
 // sessions), the headline and up to 3 rows that changed most (counts on the in-depth side), the selection line for a
 // partial check, and one closing sentence; or one line saying why there is nothing to compare.
 func (s *Story) cmpDetail(drift bool) string {
-	cm := s.M.Compare
+	cm := s.Compare
 	if cm == nil || (drift && !s.DriftRun()) {
 		return ""
 	}

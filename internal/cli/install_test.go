@@ -75,7 +75,7 @@ func TestInstallAndUninstallSkills(t *testing.T) {
 }
 
 func TestSkillHasNoShellSpecificSyntax(t *testing.T) {
-	s := string(install.Skill())
+	s := string(install.SkillForAgent("claude"))
 	for _, bad := range []string{"```bash", "```sh", "!`", "$(", "&&", "shell:"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("SKILL.md contains %q (bash-only constructs fail on Windows without Git Bash)", bad)
