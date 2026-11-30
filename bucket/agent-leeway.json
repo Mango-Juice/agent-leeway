@@ -1,16 +1,16 @@
 {
-    "version": "0.2.1",
+    "version": "0.2.2",
     "description": "Check-up of Claude Code, Codex and Antigravity CLI logs: cost leaks and drift",
     "homepage": "https://github.com/Mango-Juice/agent-leeway",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/Mango-Juice/agent-leeway/releases/download/v0.2.1/agent-leeway_windows_amd64.zip",
-            "hash": "1e73179d166c79235aca75bb3318ecf848014383dc4aadc5af8f7bf47b8b7504"
+            "url": "https://github.com/Mango-Juice/agent-leeway/releases/download/v0.2.2/agent-leeway_windows_amd64.zip",
+            "hash": "762731999a1c60a39c14aa0a54155df3fcdd0a390eb15cdcf1de909417a182f8"
         },
         "arm64": {
-            "url": "https://github.com/Mango-Juice/agent-leeway/releases/download/v0.2.1/agent-leeway_windows_arm64.zip",
-            "hash": "0c429c21c67cbe18abb1f5b2138a4ffb1bb67771060bb3a8de006a0f837c7f42"
+            "url": "https://github.com/Mango-Juice/agent-leeway/releases/download/v0.2.2/agent-leeway_windows_arm64.zip",
+            "hash": "9adc3f026c4abc4ed8b7ed542440009bd4bee4b9924a34590d99cfc2669dc081"
         }
     },
     "bin": "agent-leeway.exe",
