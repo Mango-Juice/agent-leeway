@@ -2,6 +2,19 @@
 
 All notable changes to Leeway (`agent-leeway`) are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.2.4] - 2026-12-22
+
+### Added
+- Prices for GPT-6.3 Astra (the same as GPT-6.2 Astra, long prompts included) and Gemini Helium, from the providers' pricing pages (read 2026-12-22). Sessions on these models are no longer priced with an assumed model.
+
+### Changed
+- Antigravity CLI: when you choose agy itself as the judge, the note that starts the consent line now says Leeway runs your installed agy on your account and that whether this use is permitted under Google's terms is for Google to decide; the privacy page quotes Google's current Antigravity FAQ and terms (read 2026-12-22). Judging Antigravity CLI sessions is still off by default, and agy still judges only when you choose it; where Leeway and its docs said this follows Google's usage guidance, they now say that whether Leeway's use is permitted is for Google to decide.
+
+### Fixed
+- Claude Code: the `api-request-route` and `call-started` records that newer Claude Code versions write are read as known records, so the report no longer notes them as unknown. They hold no usage, and costs are unchanged.
+
 ## [0.2.3] - 2026-12-01
 
 ### Changed
