@@ -42,6 +42,7 @@ func TestLookupMatchesIdsNotPrefixes(t *testing.T) {
 	for model, want := range map[string]string{
 		"claude-haiku-4-5-20251001": "claude-haiku-4-5", "claude-opus-5-5[1m]": "claude-opus-5-5", "claude-opus-5-5": "claude-opus-5-5",
 		"claude-opus-4-8": "claude-opus-4-8", "gpt-6.2-astra": "gpt-6.2-astra", "claude-fable-5-1": "claude-fable-5-1",
+		"gpt-6.3-astra": "gpt-6.3-astra", "gemini-helium": "gemini-helium", "gemini-helium-high": "gemini-helium",
 	} {
 		r, ok := p.Lookup("claude", model)
 		if !ok || r.ID != want {
