@@ -19,7 +19,11 @@ var (
 		"api-request": true, "bridge-session": true, "file-history-delta": true, "launched": true, "artifact-comment-monitor": true,
 		// session metadata Claude Code 2.1.332 writes: a response's data sources, a session's origin, an artifact frame
 		// link; no usage, no message, nothing a request or response points to
-		"data-flow-records": true, "data-flow-incomplete": true, "derived-from": true, "frame-link": true}
+		"data-flow-records": true, "data-flow-incomplete": true, "derived-from": true, "frame-link": true,
+		// written by Claude Code 2.1.335 and later (api-request-route: the provider and kind of login a request went
+		// through) and 2.1.351 and later (call-started: a tool call as it starts, which the assistant message
+		// already holds as tool_use); no usage, nothing priced
+		"api-request-route": true, "call-started": true}
 )
 
 // IsSubagentPath reports whether a Claude transcript is a sub-agent thread (…/subagents/…).
