@@ -80,7 +80,7 @@ func offLines(t *testing.T, errs string, lang string) []string {
 // By default no Antigravity CLI session is judged and agy is never called: a check with no --tool judges the Codex
 // session and says in one line how many agy sessions were not checked and how to turn it on; --tool agy also says
 // why, and ends without an error. The dry run and the real run say the same lines, in English and Korean. No line
-// of Google's notice is shown without the choice.
+// of the check note is shown without the choice.
 func TestAgyOffByDefault(t *testing.T) {
 	fixtureEnv(t)
 	t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
@@ -134,25 +134,31 @@ func TestAgyOffByDefault(t *testing.T) {
 }
 
 // Choosing agy as the judge, by --model agy=agy or by settings.json "judge", has agy judge: the plan's consent
-// line starts with the check sentence (its FAQ link, that this is outside what Google supports on consumer plans
-// and that it runs only because the user chose it) in the dry run and in the run, every time. --model agy=claude still sends them to the Claude judge,
-// without that notice.
+// line starts with the check sentence (that Leeway runs the installed agy on the user's account, that Google decides
+// whether this use is permitted, and the FAQ link), starting with the words both skill copies quote, in the dry run
+// and in the run, every time. --model agy=claude still sends them to the Claude judge, without that notice.
 func TestAgyChosen(t *testing.T) {
 	fixtureEnv(t)
 	t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
 	agyCalls := agyCallCounter(t)
-	notice := map[string][]string{
-		"en": {"https://antigravity.google/docs/faq", "outside what Google supports", "only because you chose it"},
-		"ko": {"https://antigravity.google/docs/faq", "지원 범위 밖", "직접 선택한 경우에만"},
+	// the notice word for word; it starts with the words both skill copies quote (internal/install/agy_test.go)
+	notice := map[string]string{
+		"en": "Check: Leeway runs your installed agy on your account. Whether this use is permitted under Google's terms " +
+			"is for Google to decide. https://antigravity.google/docs/faq",
+		"ko": "확인: Leeway는 설치된 agy를 내 계정으로 실행합니다. 이 사용이 약관상 허용되는지는 Google이 판단합니다. " +
+			"https://antigravity.google/docs/faq",
 	}
+	opening := map[string]string{"en": "Check: Leeway runs your installed agy", "ko": "확인: Leeway는 설치된 agy를"}
+	for lang, o := range opening {
+		if !strings.HasPrefix(notice[lang], o) {
+			t.Fatalf("%s notice does not start with the words the skill quotes, %q", lang, o)
+		}
+	}
+	consent := map[string]string{"en": "judged by agy itself", "ko": "agy가 직접 판정합니다"}
 	hasNotice := func(errs, lang string) bool {
 		for _, l := range strings.Split(errs, "\n") {
-			ok := strings.Contains(l, map[string]string{"en": "judged by agy itself", "ko": "agy가 직접 판정합니다"}[lang])
-			for _, w := range notice[lang] {
-				ok = ok && strings.Contains(l, w)
-			}
-			// the notice comes first on the consent line
-			if ok && strings.Index(l, notice[lang][0]) < strings.Index(l, map[string]string{"en": "judged by agy itself", "ko": "agy가 직접 판정합니다"}[lang]) {
+			// the notice starts the consent line, before the consent text
+			if strings.HasPrefix(strings.TrimSpace(l), notice[lang]+" ") && strings.Contains(l, consent[lang]) {
 				return true
 			}
 		}
@@ -189,7 +195,7 @@ func TestAgyChosen(t *testing.T) {
 		}
 	}
 	writeSettings(t, "{}")
-	// agy=claude: the Claude judge (the fixture judge stands in), its own consent line, no Google notice
+	// agy=claude: the Claude judge (the fixture judge stands in), its own consent line, no check note
 	fixtureEnv(t)
 	t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
 	for _, mode := range [][]string{{"--dry-run"}, {"--yes", "--no-grouping"}} {

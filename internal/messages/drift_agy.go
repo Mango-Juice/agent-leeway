@@ -7,8 +7,8 @@ package messages
 var driftAgy = map[string]map[string]string{
 	"en": {
 		"agy_off":          "{n} Antigravity CLI session(s) were not checked. Judging with agy itself is off by default (to turn it on: --model agy=agy).",
-		"agy_off_why":      "The in-depth check of Antigravity CLI sessions is off by default. This follows Google's usage guidance. If you like, they can be judged with Claude Code or Codex (excerpts of your conversations go to that company), or judging with agy itself can be turned on.",
-		"agy_notice":       "Check: this is outside what Google supports on consumer plans, so it runs on your account only because you chose it. https://antigravity.google/docs/faq",
+		"agy_off_why":      "The in-depth check of Antigravity CLI sessions is off by default; whether Leeway's use is permitted is for Google to decide. If you like, they can be judged with Claude Code or Codex (excerpts of your conversations go to that company), or judging with agy itself can be turned on.",
+		"agy_notice":       "Check: Leeway runs your installed agy on your account. Whether this use is permitted under Google's terms is for Google to decide. https://antigravity.google/docs/faq",
 		"agy_untested":     "agy {v} is not the version the judge lock-down was checked on ({tested}); its tool blocking may differ. Every call is still checked, and a tool that runs stops the check.",
 		"by_tool_agy":      "Sessions in the window: Claude Code {claude} · Codex {codex} · Antigravity CLI {agy}",
 		"by_tool_agy_only": "Sessions in the window: Antigravity CLI {agy}",
@@ -60,8 +60,8 @@ var driftAgy = map[string]map[string]string{
 	},
 	"ko": {
 		"agy_off":          "Antigravity CLI 세션 {n}개는 점검하지 않았습니다. agy 직접 판정은 기본으로 꺼져 있습니다(켜기: --model agy=agy).",
-		"agy_off_why":      "Antigravity CLI 세션의 정밀 점검은 기본으로 꺼져 있습니다. Google의 이용 안내를 따른 설정입니다. 원하신다면 Claude Code나 Codex로 판정하거나(대화 발췌가 그 회사로 감), agy 직접 판정을 켤 수 있습니다.",
-		"agy_notice":       "확인: 이 방식은 Google 소비자 요금제의 지원 범위 밖이라, 직접 선택한 경우에만 내 계정으로 실행합니다. https://antigravity.google/docs/faq",
+		"agy_off_why":      "Antigravity CLI 세션의 정밀 점검은 기본으로 꺼져 있습니다. Leeway의 사용이 허용되는지는 Google이 판단합니다. 원하신다면 Claude Code나 Codex로 판정하거나(대화 발췌가 그 회사로 감), agy 직접 판정을 켤 수 있습니다.",
+		"agy_notice":       "확인: Leeway는 설치된 agy를 내 계정으로 실행합니다. 이 사용이 약관상 허용되는지는 Google이 판단합니다. https://antigravity.google/docs/faq",
 		"agy_untested":     "agy {v}는 판정 잠금을 확인한 버전({tested})이 아닙니다. 도구 차단이 다를 수 있습니다. 호출마다 여전히 확인하며, 도구가 실행되면 점검을 멈춥니다.",
 		"by_tool_agy":      "이 기간 세션: Claude Code {claude}개 · Codex {codex}개 · Antigravity CLI {agy}개",
 		"by_tool_agy_only": "이 기간 세션: Antigravity CLI {agy}개",

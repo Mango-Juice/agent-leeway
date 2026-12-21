@@ -103,8 +103,8 @@ Two words are fixed, toward the user: the **basic report** ("기본 리포트": 
    answer names no way (such as "네" or "해줘" / "yes" or "do it"), ask again which of the three ways below; do not
    choose one for them. For a way, run `agent-leeway drift --dry-run --tool agy --model agy=claude` (Claude Code), `--model agy=codex` (Codex) or
    `--model agy=agy` (agy itself), and send ④ again from that dry run. When they chose agy itself, its plan has a
-   line that starts with a note about Google ("확인: 이 방식은 ..." / "Check: this is outside ..."): put that
-   whole line, word for word, as the last sentence of ④, every time. End with "**이 방법으로 정밀 점검을
+   line that starts with a check note ("확인: Leeway는 설치된 agy를 ..." / "Check: Leeway runs your installed agy ..."):
+   put that whole line, word for word, as the last sentence of ④, every time. End with "**이 방법으로 정밀 점검을
    실행할까요?** 기본 리포트보다 시간이 더 걸립니다." / "**Run the in-depth check this way?** It takes longer than
    the basic report." as the very last line. Only after a clear yes, run `agent-leeway drift --yes --tool agy`
    with the same options as that dry run (its `--model` included), then run the report again with the same

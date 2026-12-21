@@ -693,7 +693,7 @@ func (r *driftRun) printPlan() (int, bool) {
 		say(errw, fmtT(T[key], "tool", messages.Tool[t], "name", modelLabel(judgeProvider(tier), tier)))
 	}
 	if n := countTool(todo, "agy"); n > 0 { // where Antigravity CLI sessions go, and what that means (consent text)
-		if p := judgeProvider(tiers["agy"]); p == "agy" { // chosen by the user: Google's notice first, every time
+		if p := judgeProvider(tiers["agy"]); p == "agy" { // chosen by the user: the check note first, every time
 			say(errw, T["agy_notice"]+" "+fmtT(T["agy_consent_agy"], "n", n))
 		} else {
 			say(errw, fmtT(T["agy_consent_ext"], "n", n, "provider", config.ToolCompany(p), "cli", messages.Tool[p]))

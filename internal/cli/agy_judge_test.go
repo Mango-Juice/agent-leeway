@@ -13,7 +13,7 @@ import (
 )
 
 // Judging Antigravity CLI sessions: off by default (said, exit 0); --model agy=agy has agy judge them itself
-// (Gemini 4 Neon Medium, at most 30 sessions, with Google's notice and its consent text); --model agy=claude sends them to the Claude judge with its own consent text. Records keep the session's
+// (Gemini 4 Neon Medium, at most 30 sessions, with the check note and its consent text); --model agy=claude sends them to the Claude judge with its own consent text. Records keep the session's
 // tool (agy) and the judge's tier. With agy as the judge (a fake agy on PATH), its run is recorded and left out of
 // the next log reading.
 func TestAgyDriftRouting(t *testing.T) {

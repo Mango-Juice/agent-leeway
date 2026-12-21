@@ -57,7 +57,7 @@ func TestSkillAgyOff(t *testing.T) {
 		for _, want := range []string{
 			"If you are Antigravity CLI (agy) and the dry run checks nothing because the in-depth check of Antigravity CLI",
 			"`agent-leeway drift --dry-run --tool agy --model agy=claude`", "`--model agy=codex`", "`--model agy=agy` (agy itself)",
-			"\"확인: 이 방식은 ...\"", "word for word, as the last sentence of ④, every time",
+			"\"확인: Leeway는 설치된 agy를 ...\"", "\"Check: Leeway runs your installed agy ...\"", "word for word, as the last sentence of ④, every time",
 			"\"**이 방법으로 정밀 점검을\n   실행할까요?** 기본 리포트보다 시간이 더 걸립니다.\"", "\"**Run the in-depth check this way?** It takes longer than\n   the basic report.\" as the very last line",
 			"its sessions are not checked in depth by default",
 			"If the\n   answer names no way (such as \"네\" or \"해줘\" / \"yes\" or \"do it\"), ask again which of the three ways below; do not\n   choose one for them.",
@@ -71,7 +71,7 @@ func TestSkillAgyOff(t *testing.T) {
 		}
 	}
 	c := string(SkillFor("v", "claude"))
-	if strings.Contains(c, "If you are Antigravity CLI") || strings.Contains(c, "확인: 이 방식은") || !strings.Contains(c, "its sessions are not checked in depth by default") {
+	if strings.Contains(c, "If you are Antigravity CLI") || strings.Contains(c, "확인: Leeway는 설치된 agy를") || !strings.Contains(c, "its sessions are not checked in depth by default") {
 		t.Error("the Claude Code copy carries the agy steps, or misses the default")
 	}
 	for _, agent := range []string{"claude", "codex", ""} {
