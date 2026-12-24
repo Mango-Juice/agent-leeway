@@ -102,6 +102,10 @@ type Step struct {
 	Model NS
 	// CW5m and CW1h split CacheWrite by cache lifetime (Claude Code's usage.cache_creation; both 0 when absent).
 	CW5m, CW1h int64
+	// MsgID is the vendor's id of the response (Claude Code only; "" when the log has none). A copied (forked)
+	// conversation repeats the responses it starts with under the same ids.
+	MsgID string
+	Line  int // see Turn
 }
 
 // Call is one tool call.
@@ -118,6 +122,7 @@ type Call struct {
 	Step     int // -1 while waiting for the response that issued it
 	Cwd      NS
 	HasCwd   bool
+	Line     int // see Turn
 }
 
 // Turn is one user turn (human request, slash command or interrupt).
@@ -125,6 +130,13 @@ type Turn struct {
 	TS   int64
 	Kind string
 	Text string
+	// Line is where the file has it: it orders what a file has at one time.
+	Line int
+	// Noted says that a Note holds this message, so it is no turn of its own: a program's (agentMail), or one the user
+	// typed while the agent worked, which the log repeats
+	Noted bool
+	// Typed says that the user typed it while the agent worked (NoteTyped)
+	Typed bool
 }
 
 // Commit is a commit hash printed by `git commit` in a session.
@@ -133,6 +145,7 @@ type Commit struct {
 	SHA    string
 	Branch string
 	Cwd    NS
+	Step   int // the response whose command printed it (Claude Code only)
 }
 
 // Event is something that can precede a cache rewrite (model change, tool list change, new request, ...).
@@ -147,6 +160,7 @@ type File struct {
 	Steps    []Step
 	Calls    []Call
 	Turns    []Turn
+	Notes    []Note
 	Commits  []Commit
 	Events   []Event
 	Stats    Stats

@@ -8,6 +8,7 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/drift"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
+	"github.com/Mango-Juice/agent-leeway/internal/secrets"
 )
 
 // Theme is a stored grouping (drift.GroupAll; stored as drift.ThemeValue writes it) checked against this report's
@@ -18,7 +19,7 @@ type Theme struct {
 	Tool, Label, DraftRule string
 	Events                 []*Event
 	Sessions               int
-	InFile                 bool // a member event cites a rule from an instruction file
+	InFile                 bool // a member event cites a rule from an instruction file, also one outside the period
 }
 
 // Themes maps the newest usable grouping of each tool onto the events of recs.
@@ -52,7 +53,8 @@ func Themes(groups []py.Value, recs []*Record) []*Theme {
 
 // ValidTheme applies the validation rule to one stored theme (nil when it does not hold).
 func ValidTheme(t py.Value, byID map[string]*Event) *Theme {
-	th := &Theme{Tool: t.Get("tool").S, Label: strings.TrimSpace(t.Get("label").S), DraftRule: strings.TrimSpace(t.Get("draft_rule").S)}
+	th := &Theme{Tool: t.Get("tool").S, Label: strings.TrimSpace(secrets.Mask(t.Get("label").S)),
+		DraftRule: strings.TrimSpace(secrets.Mask(t.Get("draft_rule").S)), InFile: t.Get(drift.InFileField).Truthy()}
 	sess := map[string]bool{}
 	seen := map[*Event]bool{}
 	for _, id := range t.Get("events").A {
@@ -63,7 +65,7 @@ func ValidTheme(t py.Value, byID map[string]*Event) *Theme {
 		seen[e] = true
 		th.Events = append(th.Events, e)
 		sess[e.Rec.Key] = true
-		if strings.HasPrefix(e.InstrLoc, "I") {
+		if e.InstrInFile() {
 			th.InFile = true
 		}
 	}

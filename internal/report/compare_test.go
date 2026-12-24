@@ -15,7 +15,7 @@ const month = 30 * 24
 var sep1 = time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 
 func check(n, serious int, at time.Time, keys ...string) CheckAgg {
-	return CheckAgg{Tool: "claude", CheckedAt: at, WindowStart: at.AddDate(0, 0, -30), WindowHours: month, Checked: n, Serious: serious,
+	return CheckAgg{Tool: "claude", CheckedAt: at, WindowStart: at.AddDate(0, 0, -30), WindowHours: month, Checked: n, Base: n, Serious: serious,
 		Kinds: map[string]int{"MISTAKE": serious}, Tier: "claude:opus", Model: "claude-opus-5-5", Family: "claude:claude-opus", Rubric: "v2.1-x+t2",
 		Rule: 50, Scope: "all", Keys: keys}
 }
@@ -100,6 +100,7 @@ func TestPickCheck(t *testing.T) {
 		"scope":   {func(r *CheckAgg) { r.Scope = "project:abc" }, "cmp_why_scope_all"},
 		"window":  {func(r *CheckAgg) { r.WindowHours = 336 }, "cmp_why_window"},
 		"rule":    {func(r *CheckAgg) { r.Rule = 0 }, "cmp_why_rule"},
+		"no base": {func(r *CheckAgg) { r.Base = -1 }, "cmp_why_counted"}, // saved by a version that did not keep it
 		"tool":    {func(r *CheckAgg) { r.Tool = "codex" }, "cmp_first"},
 		"folders": {func(r *CheckAgg) { r.Source = "other" }, "cmp_first"},
 	} {
@@ -134,9 +135,14 @@ func TestDriftCompareSizes(t *testing.T) {
 	if c := DriftCompare(&cur, &base); c == nil || !c.Pill {
 		t.Errorf("15 on each side: a card line: %+v", c)
 	}
-	base.Checked, base.Serious = 9, 4
+	base.Base, base.Serious = 9, 4 // of 15 checked
 	if DriftCompare(&cur, &base) != nil {
-		t.Error("9 on one side: nothing")
+		t.Error("9 that could be judged on one side: nothing")
+	}
+	base = check(60, 12, sep1) // 20% of the checked ones, 60% of those that could be judged
+	base.Base = 20
+	if c := DriftCompare(&cur, &base); c == nil || c.Prev != 0.6 || c.NPrv != 20 || c.State != "better" || c.Rows[0].NPrv != 20 {
+		t.Errorf("rates are out of the base: %+v", c)
 	}
 	base = check(30, 12, sep1)
 	cur.Model = "claude-opus-5-6"
@@ -147,13 +153,17 @@ func TestDriftCompareSizes(t *testing.T) {
 	if c := DriftCompare(&cur, &base); c == nil || c.InWindow != 150 || c.Rows[0].Key != "SERIOUS" || c.Rows[0].Prev != 12 {
 		t.Errorf("slice and counts: %+v", c)
 	}
+	cur.InWindow, base.InWindow, cur.Base = cur.Checked, base.Checked, 24 // all were checked, not all could be judged
+	if c := DriftCompare(&cur, &base); c == nil || c.InWindow != 0 {
+		t.Errorf("no slice when every session was checked: %+v", c)
+	}
 }
 
 func cmpBoth(st string) *Compare {
 	return &Compare{Hours: month,
-		Cost: &CmpSide{State: st, Now: 0.08, Prev: 0.15, NNow: 19, NPrv: 15, Pill: true, Base: BasePrior, Rows: []CmpRow{{Key: "long_break", Now: 7.84, Prev: 14.25, State: st}}},
-		Drift: &CmpSide{State: st, Now: 0.21, Prev: 0.33, NNow: 24, NPrv: 21, Pill: true, Base: BaseCheck, BaseAt: sep1, BaseFrom: sep1.AddDate(0, 0, -30), BaseTo: sep1,
-			Counts: true, Rows: []CmpRow{{"SERIOUS", 5, 7, "", 24, 21}, {"MISTAKE", 2, 6, "", 24, 21}}}}
+		Cost: &CmpSide{State: st, Now: 0.08, Prev: 0.15, NNow: 19, NPrv: 15, Pill: true, Base: BasePrior, Rows: []CmpRow{{Key: "long_break", Now: 7.84, Prev: 14.25}}},
+		Drift: &CmpSide{State: st, Now: 0.21, Prev: 0.33, NNow: 24, NPrv: 21, Checked: 40, Pill: true, Base: BaseCheck, BaseAt: sep1, BaseFrom: sep1.AddDate(0, 0, -30), BaseTo: sep1,
+			Counts: true, Rows: []CmpRow{{"SERIOUS", 5, 7, 24, 21}, {"MISTAKE", 2, 6, 24, 21}}}}
 }
 
 func storyLang(t *testing.T, lang string) *Story {
@@ -178,9 +188,9 @@ func TestCompareRendering(t *testing.T) {
 	s.Compare = cmpBoth("better")
 	h := html.UnescapeString(s.HTML())
 	for _, want := range []string{
-		`<p class="chg better"><span class="ci" role="img" aria-label="Better than the 1 Sep check">✓</span>`,
-		`· 33% → 21% · vs 1 Sep check`, `· 15% → 8.0% · vs prior 30 days`, `aria-label="Better than the previous 30 days"`,
-		"Compared with the 1 Sep check (2 Aug – 1 Sep): 21 sessions then, 24 now", "Serious misses</span><span class=\"cv\"><b>7 of 21 → 5 of 24</b>",
+		`<p class="chg better"><span class="ci" role="img" aria-label="Better than the 1 Sep check">✓</span>1 Sep check: 33%</p>`,
+		`prior 30 days: 15%</p>`, `aria-label="Better than the previous 30 days"`,
+		"Compared with the 1 Sep check (2 Aug – 1 Sep): 21 judged sessions then, 24 now", "Serious misses</span><span class=\"cv\"><b>7 of 21 → 5 of 24</b>",
 		"Changes can reflect different work; small ones can be chance.", "Compared with the previous 30 days",
 	} {
 		if !strings.Contains(h, want) {
@@ -200,11 +210,26 @@ func TestCompareRendering(t *testing.T) {
 	// neutral
 	s.Compare = cmpBoth("neutral")
 	h = html.UnescapeString(s.HTML())
-	if !strings.Contains(h, `<p class="chg neutral"><span class="was">33% → 21% · vs 1 Sep check</span></p>`) || strings.Contains(h, "Similar") {
+	if !strings.Contains(h, `<p class="chg neutral">1 Sep check: 33%</p>`) || strings.Contains(h, "Similar") {
 		t.Errorf("neutral line")
 	}
 	if term := strings.Join(strings.Fields(s.Terminal("", "")), " "); !strings.Contains(term, "(33% → 21% vs 1 Sep check)") && !strings.Contains(term, "33% → 21% vs 1 Sep check") {
 		t.Errorf("terminal neutral: %s", term)
+	}
+	near := cmpBoth("better")
+	near.Cost.Prev = 0.1512 // near the cut-off of 15%: with its decimal on the card and on the whole picture
+	s.Compare = near
+	if n := strings.Count(s.HTML(), "15.1%"); n != 2 {
+		t.Errorf("15.1%% %d times on the page, want 2", n)
+	}
+	if got := s.CmpTerm(false); !strings.Contains(got, "15.1% → 8.0%") {
+		t.Errorf("terminal and Markdown: %q", got)
+	}
+	ko := storyLang(t, "ko")
+	ko.Compare = cmpBoth("neutral")
+	ko.Compare.Cost.Now = ko.Compare.Cost.Prev // the same rate as before
+	if h := ko.HTML(); !strings.Contains(h, `<p class="chg neutral">직전 30일도 15%</p>`) {
+		t.Error("the same rate: no 도")
 	}
 	// a dated report, the selection line, the model note
 	c := cmpBoth("better")
@@ -212,13 +237,17 @@ func TestCompareRendering(t *testing.T) {
 	c.Drift.InWindow, c.Drift.Updated, c.Drift.Pill = 150, true, false
 	s.Compare = c
 	h = html.UnescapeString(s.HTML())
-	for _, want := range []string{"vs 1 Sep report", "Compared with the 1 Sep report (2 Aug – 1 Sep)", "Each check: the 24 most recent of about 150.", "The judging model was updated."} {
+	for _, want := range []string{"1 Sep report: 15%", "Compared with the 1 Sep report (2 Aug – 1 Sep)", "Each check: the 40 most recent of about 150.", "The judging model was updated."} {
 		if !strings.Contains(h, want) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if strings.Contains(h, "vs 1 Sep check") {
+	if strings.Contains(h, "1 Sep check: 33%") {
 		t.Error("model updated: no card line")
+	}
+	c.Drift.InWindow = c.Drift.Checked // 24 of the 40 could be judged
+	if strings.Contains(html.UnescapeString(s.HTML()), "Each check:") {
+		t.Error("a slice line although every session was checked")
 	}
 	// nothing to compare: one line each
 	s.Compare = &Compare{Hours: month, CostWhy: "cmp_first", DriftWhy: "cmp_why_scope_one", DriftArgs: map[string]any{"project": "app"}}
@@ -243,8 +272,8 @@ func TestCompareKorean(t *testing.T) {
 	c.Cost.Base, c.Cost.BaseAt, c.Cost.BaseFrom, c.Cost.BaseTo = BaseReport, sep1, sep1.AddDate(0, 0, -30), sep1
 	s.Compare = c
 	h := html.UnescapeString(s.HTML())
-	for _, want := range []string{`aria-label="9월 1일 리포트보다 나아짐">✓`, `<span aria-hidden="true">나아짐 </span><span class="was">· 15% → 8.0% · 9월 1일 리포트 대비`,
-		`<p class="chg neutral"><span class="was">33% → 21% · 9월 1일 점검 대비</span></p>`, "9월 1일 점검(8월 2일 – 9월 1일)과 비교: 그때 세션 21개, 지금 24개", "21개 중 7개 → 24개 중 5개",
+	for _, want := range []string{`aria-label="9월 1일 리포트보다 나아짐">✓`, `✓</span>9월 1일 리포트 15%</p>`,
+		`<p class="chg neutral">9월 1일 점검 33%</p>`, "9월 1일 점검(8월 2일 – 9월 1일)과 비교: 판단한 세션 그때 21개, 지금 24개", "21개 중 7개 → 24개 중 5개",
 		"9월 1일 리포트(8월 2일 – 9월 1일)와 비교", "작은 차이는 우연일 수 있습니다."} {
 		if !strings.Contains(h, want) {
 			t.Errorf("missing %q", want)
@@ -254,7 +283,7 @@ func TestCompareKorean(t *testing.T) {
 
 // The period's length in the prior label: a day, days, hours; never "1 days".
 func TestCompareSpanWording(t *testing.T) {
-	for hours, want := range map[int][2]string{24: {"vs prior day", "직전 24시간 대비"}, 36: {"vs prior 36 hours", "직전 36시간 대비"}, 168: {"vs prior 7 days", "직전 7일 대비"}} {
+	for hours, want := range map[int][2]string{24: {"prior day: 15%", "직전 24시간 15%"}, 36: {"prior 36 hours: 15%", "직전 36시간 15%"}, 168: {"prior 7 days: 15%", "직전 7일 15%"}} {
 		for i, lang := range []string{"en", "ko"} {
 			s := storyLang(t, lang)
 			c := cmpBoth("better")
@@ -343,7 +372,7 @@ func TestDetailRows(t *testing.T) {
 	}
 	s := storyLang(t, "en")
 	s.Compare = &Compare{Hours: month, Drift: c, Cost: &CmpSide{State: "neutral", Now: 0.1, Prev: 0.105, NNow: 20, NPrv: 20, Pill: true, Base: BasePrior,
-		Rows: []CmpRow{{Key: "long_break", Now: 5, Prev: 5.2, State: "neutral"}}}}
+		Rows: []CmpRow{{Key: "long_break", Now: 5, Prev: 5.2}}}}
 	h := html.UnescapeString(s.HTML())
 	if !strings.Contains(h, "<b>4 of 21 → 12 of 63</b>") {
 		t.Error("count rows")

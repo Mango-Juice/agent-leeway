@@ -27,7 +27,8 @@ type Selected struct {
 	Key, Tool, Project string
 	Last               int64
 	NReq               int
-	OriginUncertain    bool // the log does not tell whether a person or a program started the session
+	From, To           int64 // the window (To is not in it); To 0: none, all of the session counts
+	OriginUncertain    bool  // the log does not tell whether a person or a program started the session
 }
 
 // Select picks sessions with at least one user request in [since, until), direct conversations unless
@@ -86,7 +87,7 @@ func Select(t *pipeline.Tables, since, until time.Time, tools []string, project 
 		if project != "" && !strings.Contains(py.ToUpper(proj), py.ToUpper(project)) {
 			continue
 		}
-		out = append(out, Selected{Key: k, Tool: tool, Project: proj, Last: A[k].last, NReq: A[k].n, OriginUncertain: uncertain[k]})
+		out = append(out, Selected{Key: k, Tool: tool, Project: proj, Last: A[k].last, NReq: A[k].n, From: lo, To: hi, OriginUncertain: uncertain[k]})
 	}
 	sort.SliceStable(out, func(a, b int) bool { return out[a].Last > out[b].Last })
 	if limit > 0 && len(out) > limit {
@@ -95,15 +96,16 @@ func Select(t *pipeline.Tables, since, until time.Time, tools []string, project 
 	return out
 }
 
-// JudgeTier picks the judging tier for a tool: --model override, then settings.json, then the default.
+// JudgeTier picks the judging tier for a tool: --model override, then settings.json, then the default; an alias in
+// any of them means today's model (ResolveTier).
 func JudgeTier(tool string, overrides map[string]string) string {
 	if v := overrides[tool]; v != "" {
-		return v
+		return ResolveTier(v)
 	}
 	if v := config.UserSettings().Judge[tool]; v != "" {
-		return v
+		return ResolveTier(v)
 	}
-	return config.JudgeDefault[tool]
+	return ResolveTier(config.JudgeDefault[tool])
 }
 
 // Item is a session ready to judge.
@@ -147,7 +149,7 @@ func Prepare(R *Renderer, sel []Selected, rb *Rubric, tiers map[string]string, c
 		}
 		tokIn := float64(py.Len(system)+py.Len(body)) / CharsPerTokenEst
 		est, _ := config.JudgeUSD(tier, EstimateUsage(tier, tokIn))
-		if m := config.MeasuredUSDPerSession(tier); m > est {
+		if m := config.MeasuredUSDPerSession(RecordTier(tier, "")); m > est {
 			est = m // length alone misses reasoning and cache writes
 		}
 		w := ""

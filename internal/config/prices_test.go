@@ -32,8 +32,23 @@ func TestPriceTableRowsHaveSources(t *testing.T) {
 	if r, _ := p.Lookup("claude", "claude-fable-5"); r.CacheRead != 1 {
 		t.Errorf("Fable 5 cache read is $1 (0.1x), got %v", r.CacheRead)
 	}
-	if r, _ := p.Lookup("codex", "gpt-5.6-sol"); r.PromoUntil != "2026-11-30" {
-		t.Error("promotional prices carry their end date")
+	for _, m := range p.Models {
+		if m.PromoUntil != "" && m.PromoUntil < p.Read {
+			t.Errorf("%s: its promotion ended on %s, before the table was read; give it the current price and dated changes", m.ID, m.PromoUntil)
+		}
+		for i, c := range m.Changes {
+			if _, err := time.Parse("2006-01-02", c.From); err != nil || c.Input <= 0 || c.Output <= 0 || (i > 0 && c.From <= m.Changes[i-1].From) {
+				t.Errorf("%s: changes need a date, rates and the oldest first: %+v", m.ID, c)
+			}
+		}
+		for i := len(m.Changes) - 1; i >= 0; i-- { // the row has the rates in force when it was read
+			if c := m.Changes[i]; c.From <= m.Read {
+				if long := c.Long; c.Rates != m.Rates || (long != nil && *long != *m.Long) {
+					t.Errorf("%s: the row's rates are not those of its change from %s", m.ID, c.From)
+				}
+				break
+			}
+		}
 	}
 }
 
@@ -113,10 +128,83 @@ func TestStalePricesNote(t *testing.T) {
 	if n := StalePricesNote(read.Add(MaxDataAge + 48*time.Hour)); !strings.Contains(n, "days old") || strings.Contains(n, "\n") {
 		t.Errorf("old table: %q", n)
 	}
-	if id, _ := Prices().EndedPromotion(time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)); id != "gpt-5.6-sol" {
+	built := priceTable
+	defer func() { priceTable = built }()
+	priceTable = &PriceTable{Read: "2026-11-22", Models: []ModelPrice{{ID: "m-1"}, {ID: "m-2", PromoUntil: "2026-11-30"}}}
+	if id, _ := Prices().EndedPromotion(time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)); id != "m-2" {
 		t.Errorf("ended promotion: %q", id)
 	}
-	if n := StalePricesNote(time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)); !strings.Contains(n, "gpt-5.6-sol") {
+	if n := StalePricesNote(time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)); !strings.Contains(n, "m-2") {
 		t.Errorf("promotion note: %q", n)
+	}
+}
+
+// A promotion that ended: days before keep the price they had, long prompts included; days after it, and a price asked
+// for without a day, have the current one.
+func TestEndedPromotionKeepsEarlierDays(t *testing.T) {
+	p := Prices()
+	at := func(day, model string, in int64) Priced {
+		var ts time.Time
+		if day != "" {
+			ts, _ = time.Parse(time.RFC3339, day)
+		}
+		return p.ResponseAt("codex", model, ts, in, 0, 0, 0, 0, true)
+	}
+	for _, c := range []struct {
+		day, model string
+		in         int64
+		want       [4]float64 // input, cache read, cache write, output
+	}{
+		{"2026-11-30T23:59:59Z", "gpt-5.6-sol", 1000, [4]float64{4, 0.4, 5, 20}},
+		{"2026-12-01T00:00:00Z", "gpt-5.6-sol", 1000, [4]float64{5, 0.5, 6.25, 30}},
+		{"", "gpt-5.6-sol", 1000, [4]float64{5, 0.5, 6.25, 30}},
+		{"2026-11-30T23:59:59Z", "gpt-5.6-sol", 300000, [4]float64{8, 0.8, 10, 30}},
+		{"2026-12-01T00:00:00Z", "gpt-5.6-sol", 300000, [4]float64{10, 1, 12.5, 45}},
+		{"2026-11-30T23:59:59Z", "gemini-4-carbon-high", 1000, [4]float64{2, 0.1, 2, 10}},
+		{"2026-12-01T00:00:00Z", "gemini-4-carbon-high", 1000, [4]float64{4, 0.2, 4, 20}},
+		{"", "gemini-4-carbon", 1000, [4]float64{4, 0.2, 4, 20}},
+	} {
+		if g := at(c.day, c.model, c.in); [4]float64{g.In, g.Read, g.Write, g.Out} != c.want || !g.Known {
+			t.Errorf("%s %s %d: %+v, want %v", c.day, c.model, c.in, g, c.want)
+		}
+	}
+}
+
+// The 5.6 models have rows of their own; a model without one is priced like the current Opus.
+func TestClaude56Prices(t *testing.T) {
+	p := Prices()
+	for model, want := range map[string][5]float64{"claude-opus-5-6": {4, 0.2, 5, 8, 20}, "claude-sonnet-5-6[1m]": {2, 0.1, 2.5, 4, 10}, "claude-sonnet-5-6-20261201[1m]": {2, 0.1, 2.5, 4, 10}} {
+		r, ok := p.Lookup("claude", model)
+		if !ok || [5]float64{r.Input, r.CacheRead, r.CacheWrite5m, r.CacheWrite1h, r.Output} != want {
+			t.Errorf("%s: %+v (%v)", model, r, ok)
+		}
+	}
+	if r, ok := p.Lookup("claude", "claude-opus-9"); ok || r.ID != "claude-opus-5-6" {
+		t.Errorf("fallback %s (%v)", r.ID, ok)
+	}
+	if r, ok := p.Lookup("agy", "gemini-pro-orchestrator-neon"); ok || r.ID != "gemini-4-neon" {
+		t.Errorf("a model with no published price is an assumed one: %s (%v)", r.ID, ok)
+	}
+}
+
+// A change without long rates uses the row's, not those of the change before it.
+func TestChangeWithoutLongRates(t *testing.T) {
+	row := ModelPrice{ID: "m", Provider: "openai", Rates: Rates{Input: 5, Output: 1}, Long: &LongRates{Above: 100, Rates: Rates{Input: 10, Output: 1}},
+		Changes: []PriceChange{{From: "2026-01-01", Rates: Rates{Input: 4, Output: 1}, Long: &LongRates{Above: 100, Rates: Rates{Input: 8, Output: 1}}},
+			{From: "2026-12-01", Rates: Rates{Input: 5, Output: 1}}}}
+	p := &PriceTable{Models: []ModelPrice{row}}
+	for day, want := range map[int]float64{1: 8, 335: 10} { // 2 January, 2 December
+		if got := p.ResponseAt("codex", "m", time.Date(2026, 1, 1+day, 0, 0, 0, 0, time.UTC), 1000, 0, 0, 0, 0, true).In; got != want {
+			t.Errorf("day %d: %v, want %v", day, got, want)
+		}
+	}
+}
+
+func TestBaseModel(t *testing.T) {
+	for in, want := range map[string]string{"claude-opus-5-5": "claude-opus-5-5", "claude-opus-5-5[1m]": "claude-opus-5-5",
+		"claude-haiku-4-5-20251001": "claude-haiku-4-5", "claude-opus-5-6-20261201[1m]": "claude-opus-5-6", "claude-opus-5@x": "claude-opus-5", "": ""} {
+		if got := BaseModel(in); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
 	}
 }

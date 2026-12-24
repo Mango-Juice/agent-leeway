@@ -40,7 +40,8 @@ type ModelPrice struct {
 	Read       string     `json:"read"`
 	PromoUntil string     `json:"promo_until,omitempty"`
 	Note       string     `json:"note,omitempty"`
-	// Changes are rates announced to apply from a date on (a response on or after From is priced at them).
+	// Changes are dated rates, oldest first: a response is priced at the last one that began on or before its day.
+	// The row's own rates are those in force when it was read; they price a response with no known time.
 	Changes []PriceChange `json:"changes,omitempty"`
 }
 
@@ -48,6 +49,7 @@ type ModelPrice struct {
 type PriceChange struct {
 	From string `json:"from"` // YYYY-MM-DD, UTC
 	Rates
+	Long *LongRates `json:"long,omitempty"` // nil = the row's own long rates
 }
 
 // Measured is the average cost of judging one session in a validation run.
@@ -62,7 +64,7 @@ type PriceTable struct {
 	About       string              `json:"about"`
 	Read        string              `json:"read"`
 	Fallback    map[string]string   `json:"fallback"`     // tool -> model id used for an unknown model
-	JudgeModels map[string]string   `json:"judge_models"` // judge tier alias -> model id
+	JudgeModels map[string]string   `json:"judge_models"` // judge alias a person writes -> the model it means today
 	MeasuredUSD map[string]Measured `json:"measured_judge_usd_per_session"`
 	Caching     map[string]string   `json:"caching"`
 	Models      []ModelPrice        `json:"models"`
@@ -111,7 +113,14 @@ func Prices() *PriceTable {
 // PricesError reports a user price table that could not be read (the built-in one is used instead).
 func PricesError() error { Prices(); return priceErr }
 
-var suffix = regexp.MustCompile(`^(-\d{8}|\[.*\]|@.*)$`)
+// datedSuffix is what may follow a model id: a date, then a bracketed suffix or "@...".
+const datedSuffix = `(-\d{8})?(\[.*\]|@.*)?$`
+
+var suffix, trailingSuffix = regexp.MustCompile(`^` + datedSuffix), regexp.MustCompile(datedSuffix)
+
+// BaseModel is a model name without a date, a bracketed suffix or "@...": claude-opus-5-5 for
+// claude-opus-5-5-20261101[1m].
+func BaseModel(model string) string { return trailingSuffix.ReplaceAllString(model, "") }
 
 // effortSuffix is how Antigravity names a Gemini model with its thinking effort (gemini-4-neon-high,
 // gemini-4-hydrogen-tiered-xhigh); it matches Google rows only.
@@ -123,8 +132,14 @@ func AgyEffortNamed(model string) bool { return effortNamed.MatchString(model) }
 
 var effortNamed = regexp.MustCompile(`(?i)-(minimal|low|medium|high|xhigh|max)$`)
 
+// FallbackRow is the row that stands in for a model of the tool that has no row of its own.
+func (t *PriceTable) FallbackRow(tool string) *ModelPrice {
+	row, _ := t.Lookup(tool, "")
+	return row
+}
+
 // Lookup finds the row for a model name: the id itself, or the id followed by a date ("-20251001"), a
-// bracketed suffix ("[1m]") or "@...". known is false when the fallback row of the tool was used.
+// bracketed suffix ("[1m]") or "@...", or a date and one of these. known is false when the fallback row of the tool was used.
 func (t *PriceTable) Lookup(tool, model string) (*ModelPrice, bool) {
 	best := -1
 	for i := range t.Models {
@@ -165,14 +180,17 @@ func (t *PriceTable) Response(tool, model string, uncached, cached, cw, cw5m, cw
 // ResponseAt is Response for a response made at ts: a dated change of the row applies from its day on.
 func (t *PriceTable) ResponseAt(tool, model string, ts time.Time, uncached, cached, cw, cw5m, cw1h int64, defaultLong bool) Priced {
 	row, known := t.Lookup(tool, model)
-	r := row.Rates
+	r, long := row.Rates, row.Long
 	for _, c := range row.Changes {
 		if from, err := time.Parse("2006-01-02", c.From); err == nil && !ts.IsZero() && !ts.Before(from) {
-			r = c.Rates
+			r, long = c.Rates, row.Long
+			if c.Long != nil {
+				long = c.Long
+			}
 		}
 	}
-	if row.Long != nil && uncached+cached+cw > row.Long.Above {
-		r = row.Long.Rates
+	if long != nil && uncached+cached+cw > long.Above {
+		r = long.Rates
 	}
 	p := Priced{In: r.Input, Read: r.CacheRead, Out: r.Output, Row: row, Known: known}
 	if row.Provider == "anthropic" {
@@ -197,9 +215,16 @@ func (t *PriceTable) ResponseAt(tool, model string, ts time.Time, uncached, cach
 	return p
 }
 
-// JudgeModel maps a judge tier ("claude:opus", "codex:gpt-6.2-astra") to a price row id.
-func (t *PriceTable) JudgeModel(tier string) string {
-	if m, ok := t.JudgeModels[tier]; ok {
+// StoredJudgeModels are the exact models the short tier keys stand for in stored results. Never change an entry: the
+// results judged with Opus 5.5 are stored under "claude:opus". A newer model is stored under its full id
+// ("claude:claude-opus-5-6"); what "opus" means when a person writes it is judge_models in the price table.
+var StoredJudgeModels = map[string]string{
+	"claude:opus": "claude-opus-5-5", "claude:sonnet": "claude-sonnet-5-5", "claude:haiku": "claude-haiku-5-5",
+}
+
+// JudgeModel maps a stored judge tier ("claude:opus", "codex:gpt-6.2-astra") to its exact model.
+func JudgeModel(tier string) string {
+	if m, ok := StoredJudgeModels[tier]; ok {
 		return m
 	}
 	_, m, _ := strings.Cut(tier, ":")
@@ -209,7 +234,7 @@ func (t *PriceTable) JudgeModel(tier string) string {
 // JudgeRow is the price row of a judge tier; ok is false when the tier's model has no row.
 func (t *PriceTable) JudgeRow(tier string) (*ModelPrice, bool) {
 	prov, _, _ := strings.Cut(tier, ":")
-	return t.Lookup(prov, t.JudgeModel(tier))
+	return t.Lookup(prov, JudgeModel(tier))
 }
 
 // MaxDataAge is how old the price table may get before outputs say so. Providers changed these pages at

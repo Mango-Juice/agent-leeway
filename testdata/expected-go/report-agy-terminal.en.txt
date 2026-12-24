@@ -2,24 +2,25 @@ This is the basic report. It covers only money lost to habits.
 
 Your AI coding agents, overall: TOO EARLY   (2025-12-21 – 2026-01-20)
 
-  Did what you asked      not checked yet  The in-depth check has not been run for 1 Antigravity
-  CLI sessions in this period.
-                          To run it: agent-leeway drift --tool agy --since 30d --model agy=claude (or agy=codex, agy=agy)
-  Money wasted by habits  too little to judge yet  $0.02 of $0.22 · Cost is rated from $5 of
-  spend and 10 sessions; this period has 1 session.
+  Did what you asked    not checked yet  No in-depth result yet for 1 Antigravity CLI session in
+  this period.
+                        To run it: agent-leeway drift --tool agy --since 30d --model agy=claude (or agy=codex, agy=agy)
+  Money lost to habits  too little to judge yet  $0.02 of $0.22 (at API list prices) · Cost is
+  rated from $5 of spend and 10 sessions; this period has 1 session.
 
-Fix first:
+First habit to fix:
   1. Tell the agent to stop after two failures
-     Repeated and failing commands cost $0.02, 2 times. One session alone cost $0.02.
+     Repeated and failing commands: 2 times, $0.02 in all. More than half, $0.02, came from one
+     session (15 Jan, trail-planner).
      Source: https://github.com/Mango-Juice/agent-leeway/blob/main/docs/validation.md
-  2. Name the file · $0.01 lost
+  2. Name the file in your request · $0.01 lost
 
 ! Antigravity CLI is read experimentally: its log format is not documented, and its cache
-re-processing is shown as a reference by the time since the previous response, outside the leak
-and the rating.
+re-processing is shown as a reference by the time since the previous response, outside the money
+lost to habits and the rating.
 
 → <reports>/report-2026-01-20T0900.html
 
-Not checked in depth yet: 1 Antigravity CLI sessions in this period. To see what would be checked (nothing is sent): agent-leeway drift --dry-run --tool agy --since 30d
+No in-depth result yet: 1 Antigravity CLI session in this period. To see what would be checked (nothing is sent): agent-leeway drift --dry-run --tool agy --since 30d
 
 Which way should the in-depth check run? It takes longer than the basic report.

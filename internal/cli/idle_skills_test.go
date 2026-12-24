@@ -126,13 +126,17 @@ func TestUnusedSkillsReportGolden(t *testing.T) {
 			golden(t, name+".md", string(md))
 			golden(t, name+".html", string(h))
 			golden(t, "report-skills-"+state+"-terminal."+lang+".txt", term)
-			plugin := map[string]string{"en": "atlas: none of this plugin's 3 skills was used in the last 29 days.", "ko": "atlas: 최근 29일 동안 이 플러그인의 스킬 3개를 하나도 쓰지 않았습니다."}[lang]
+			plugin := map[string]string{"en": "Plugins with no skill used in the last 29 days: atlas (3 skills).", "ko": "최근 29일 동안 스킬을 하나도 쓰지 않은 플러그인: atlas(스킬 3개)."}[lang]
 			count := map[string]string{"en": "5 of 10 not used in the last 29 days", "ko": "최근 29일 동안 10개 중 5개를 쓰지 않음"}[lang]
+			seen := map[string]string{"en": "list seen in 22 sessions", "ko": "목록이 기록된 세션 22개"}[lang]
+			if !over { // the card says it, so Your setup has no row for the same
+				count = map[string]string{"en": "5 of the 10 Claude Code skills in the list were not used in the last 29 days", "ko": "최근 29일 동안 Claude Code 목록의 스킬 10개 중 5개를 쓰지 않았습니다"}[lang]
+			}
 			for what, s := range map[string]string{"md": string(md), "html": html.UnescapeString(string(h))} {
 				if !strings.Contains(s, plugin) || !strings.Contains(s, count) {
 					t.Errorf("%s %s %s: no unused-skills row with its plugin line", state, lang, what)
 				}
-				if !strings.Contains(s, map[string]string{"en": "list seen in 22 sessions", "ko": "목록이 기록된 세션 22개"}[lang]) {
+				if strings.Contains(s, seen) != over {
 					t.Errorf("%s %s %s: the automation's list counted", state, lang, what)
 				}
 				if !strings.Contains(s, map[string]string{"en": "Other skills not used: gif-maker.", "ko": "그 밖에 쓰지 않은 스킬: gif-maker."}[lang]) {
@@ -255,9 +259,9 @@ func TestUnusedCodexSkillsReportGolden(t *testing.T) {
 		golden(t, "report-skills-codex."+lang+".html", string(h))
 		golden(t, "report-skills-codex-terminal."+lang+".txt", term)
 		want := map[string][]string{
-			"en": {"3 of 6 not used in the last 29 days", "atlas: none of this plugin's 2 skills was used in the last 29 days.", "Other skills not used: deploy.",
+			"en": {"3 of the 6 Codex skills in the list were not used in the last 29 days", "Plugins with no skill used in the last 29 days: atlas (2 skills).", "Other skills not used: deploy.",
 				"Not counted: 1 session whose list was hidden or cut short.", "Turn off the skills you do not use", "[[skills.config]]"},
-			"ko": {"최근 29일 동안 6개 중 3개를 쓰지 않음", "atlas: 최근 29일 동안 이 플러그인의 스킬 2개를 하나도 쓰지 않았습니다.", "그 밖에 쓰지 않은 스킬: deploy.",
+			"ko": {"최근 29일 동안 Codex 목록의 스킬 6개 중 3개를 쓰지 않았습니다", "최근 29일 동안 스킬을 하나도 쓰지 않은 플러그인: atlas(스킬 2개).", "그 밖에 쓰지 않은 스킬: deploy.",
 				"목록이 숨겨졌거나 잘린 세션 1개는 세지 않았습니다.", "안 쓰는 스킬은 끄세요", "[[skills.config]]"},
 		}[lang]
 		for what, s := range map[string]string{"md": string(md), "html": html.UnescapeString(string(h))} {

@@ -88,8 +88,7 @@ func runCompareWith(t *testing.T, o *driftOpts, sinceDays int, all []py.Value) *
 			raw = append(raw, r)
 		}
 	}
-	recs, _ := report.Records(raw, 0)
-	return compareWithPrevious(o, tb, x, &report.Model{Records: recs}, since, cmpNow, nil, inWin, keys, all)
+	return compareWithPrevious(o, tb, drift.NewCopies(tb), x, report.RecordsByJudge(raw), since, cmpNow, inWin, all)
 }
 
 func snapFiles(tmp, tool string) []string {
@@ -183,7 +182,7 @@ func TestCompareNotUnderADay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := compareWithPrevious(o, tb, x, &report.Model{}, since, cmpNow, nil, nil, nil, nil); c != nil {
+	if c := compareWithPrevious(o, tb, drift.NewCopies(tb), x, nil, since, cmpNow, nil, nil); c != nil {
 		t.Errorf("12-hour window compared: %+v", c)
 	}
 }

@@ -11,17 +11,18 @@ import (
 )
 
 // parseCodexLegacy is ParseCodex of v0.1.13 (every line decoded and held, then four passes), with today's own
-// session_meta id rule for the cache events (legacyOwnID); the main pass keeps the name slice.
+// session_meta id rule for the cache events (legacyOwnID) and the line numbers it did not keep; the main pass keeps the name slice.
 func parseCodexLegacy(path string) (*File, error) {
 	b := &builder{tool: "codex", path: path}
 	var st Stats
 	var lines []py.Value
+	var at []int
 	err := ReadLines(path, &st, func(v py.Value) {
 		if v.K != py.Obj {
 			st.NotObject++ // a valid JSON line that is not an object is ignored
 			return
 		}
-		lines = append(lines, v)
+		lines, at = append(lines, v), append(at, st.line)
 	})
 	if err != nil {
 		return nil, err
@@ -57,7 +58,8 @@ func parseCodexLegacy(path string) (*File, error) {
 	compaction := false
 	callByID := map[string]int{}
 	su := newSetup()
-	for _, o := range lines {
+	for i, o := range lines {
+		b.line = at[i]
 		typ := o.Get("type")
 		p := o.Get("payload")
 		if p.K != py.Obj {
@@ -147,7 +149,7 @@ func parseCodexLegacy(path string) (*File, error) {
 			b.trigger = p.Get("turn_attribution").Get("turn_trigger").Or(py.String("unattributed"))
 		case isStr(pt, "turn_aborted"):
 			b.meta.nAborted++
-			b.turns = append(b.turns, Turn{TS: tsOf(ts), Kind: "interrupt"})
+			b.turns = append(b.turns, Turn{Line: b.line, TS: tsOf(ts), Kind: "interrupt"})
 		case isStr(pt, "task_complete"):
 			if p.Get("last_agent_message").Truthy() {
 				b.meta.hasFinalMsg = true
@@ -202,7 +204,7 @@ func parseCodexLegacy(path string) (*File, error) {
 				b.trigger = py.String("automation_heartbeat_scheduled")
 			}
 			if human {
-				b.turns = append(b.turns, Turn{TS: tsOf(ts), Kind: "human", Text: text})
+				b.turns = append(b.turns, Turn{Line: b.line, TS: tsOf(ts), Kind: "human", Text: text})
 			}
 		case isStr(typ, "response_item") && inStrs(pt, "function_call", "custom_tool_call", "tool_search_call"):
 			name := p.Get("name").Or(pt)

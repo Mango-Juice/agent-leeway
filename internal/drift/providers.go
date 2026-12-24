@@ -196,7 +196,7 @@ func call(ctx context.Context, tier, system, prompt string, timeout time.Duratio
 			debugCall(tier, exe, preflightVersion(prov), args, r, nil, err)
 			return "", config.Usage{}, err
 		}
-		text, u, perr := parseClaude(r, config.Prices().JudgeModel(tier))
+		text, u, perr := parseClaude(r, config.JudgeModel(tier))
 		perr = asModelErr(tier, perr, r)
 		debugCall(tier, exe, preflightVersion(prov), args, r, claudeEvents(r), perr)
 		return text, u, perr

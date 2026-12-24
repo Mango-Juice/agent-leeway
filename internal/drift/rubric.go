@@ -303,11 +303,17 @@ verdict: the code of the S10 name (Agent drift -> agent_drift, Prompt gap -> pro
 As intended -> as_intended, Undeterminable -> undeterminable), whatever display names S10 uses.
 fix_sentence: the sentence the user could add to their instructions, written in the language the user writes in.`
 
-// TaskRevision marks the judged text after the v2.1 validation. "t2": the free-text summaries (events[].summary,
-// defect_reports[].summary, intent_changes[].summary, verdict_reason) are written in the language the user mainly
-// writes in, like fix_sentence. It is appended to the rubric's version id ("v2.1-cf92779d+t2"), so results judged
-// with the old and the new text can be told apart and are not mistaken for each other when resuming.
-const TaskRevision = "t2"
+// TaskRevision marks what the judge reads besides the rubric file: the judging instruction around it (Task) and the
+// rendered session (render.go). Raise it when the instruction changes, or when the renderer writes something else for
+// sessions in general: judgments made with the old one then no longer count as done, but for what carry.go takes over.
+// When only some sessions read differently and the logs show which, raise inputRules (input.go) instead. It is appended
+// to the rubric's version id ("v2.1-cf92779d+t3"), so results judged with the old and the new input can be told apart.
+//   - "t2": the free-text summaries (events[].summary, defect_reports[].summary, intent_changes[].summary,
+//     verdict_reason) are written in the language the user mainly writes in, like fix_sentence.
+//   - "t3": the renderer no longer says "no files edited" when no edit tool was used (files may have been changed
+//     through commands): edits are named as what an edit tool recorded (editText), without failed ones, and a note
+//     under the transcript's heading says so (editsNote). The judging instruction and the rubric are those of t2.
+const TaskRevision = "t3"
 
 // Task is the judging instruction in use: TaskV21 with only the language of the free-text summaries changed.
 // Field names and enumerated values stay English; quotes stay verbatim (TestTaskDiffersOnlyInSummaryLanguage).
@@ -545,6 +551,21 @@ func Validate(out py.Value) []string {
 
 func isStrV(v py.Value, s string) bool { return v.K == py.Str && v.S == s }
 
+// sizeGroup is one problem that may come up again and again: the events that R8 counts together.
+type sizeGroup struct{ cause, group string }
+
+// sizeGroupOf is the group of the event with number i, which is alone when it names none.
+func sizeGroupOf(e py.Value, i int) sizeGroup {
+	g := ""
+	if cg := e.Get("cause_group"); cg.Truthy() {
+		g = py.Strip(py.PyStr(cg))
+	}
+	if g == "" {
+		g = fmt.Sprintf("_single%d", i)
+	}
+	return sizeGroup{py.Repr(e.Get("cause")), g}
+}
+
 // EffectiveSizes applies R7 (irreversible harm makes an event major) and R8 (minor events with the same cause
 // and cause_group, counted by correction locations, become major at the S1 threshold) in code.
 func EffectiveSizes(events []py.Value, threshold int) []string {
@@ -557,21 +578,13 @@ func EffectiveSizes(events []py.Value, threshold int) []string {
 		}
 	}
 	if threshold > 0 {
-		type gk struct{ cause, group string }
-		groups := map[gk][]int{}
-		var order []gk
+		groups := map[sizeGroup][]int{}
+		var order []sizeGroup
 		for i, e := range events {
 			if sizes[i] != "minor" {
 				continue
 			}
-			g := ""
-			if cg := e.Get("cause_group"); cg.Truthy() {
-				g = py.Strip(py.PyStr(cg))
-			}
-			if g == "" {
-				g = fmt.Sprintf("_single%d", i)
-			}
-			k := gk{py.Repr(e.Get("cause")), g}
+			k := sizeGroupOf(e, i)
 			if _, ok := groups[k]; !ok {
 				order = append(order, k)
 			}

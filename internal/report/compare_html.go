@@ -8,14 +8,6 @@ import (
 
 var cmpIcon = map[string]string{"better": "✓", "worse": "!", "neutral": "="}
 
-// cmpPct: shares under 10% with one decimal, others whole; exactly zero is "0%".
-func cmpPct(x float64) string {
-	if x == 0 {
-		return "0%"
-	}
-	return Pct(x)
-}
-
 // cmpSpan is the length of the period as said in the text: "30 days", "day", "36 hours" (never "1 days").
 func (s *Story) cmpSpan() string {
 	h := s.Compare.Hours
@@ -60,28 +52,30 @@ func (s *Story) cmpBase(c *CmpSide) string {
 	return s.T("cmp_base_"+c.Base, "date", s.cmpDate(c.BaseAt))
 }
 
-// cmpLabel is the short label on a card: "vs prior 30 days", "vs 1 Sep report", "vs 1 Sep check".
-func (s *Story) cmpLabel(c *CmpSide) string {
+// cmpLabel is the short label in a sentence: "vs prior 30 days", "vs 1 Sep report", "vs 1 Sep check".
+func (s *Story) cmpLabel(c *CmpSide) string { return s.cmpLab("cmp_lab_", c) }
+
+func (s *Story) cmpLab(key string, c *CmpSide) string {
 	if c.Base == BasePrior || c.Base == "" {
-		return s.T("cmp_lab_prior", "span", s.cmpSpan())
+		return s.T(key+"prior", "span", s.cmpSpan())
 	}
-	return s.T("cmp_lab_"+c.Base, "date", s.cmpDate(c.BaseAt))
+	return s.T(key+c.Base, "date", s.cmpDate(c.BaseAt))
 }
 
-// cmpPill is a card's change line: both rates and the baseline; the word (with its icon, the full sentence as the
-// accessible name) only for a change bigger than normal swings. Nothing when the side has no card line.
-func (s *Story) cmpPill(c *CmpSide) string {
+// cmpPill is the end of a card's first row: the earlier rate and its baseline; an icon with the full sentence as its
+// name only for a change bigger than normal swings. Nothing when the side has no card line.
+func (s *Story) cmpPill(c *CmpSide, cuts [2]float64) string {
 	if c == nil || !c.Pill || c.Tool != "" {
 		return ""
 	}
-	rates := cmpPct(c.Prev) + " → " + cmpPct(c.Now) + " · " + s.cmpLabel(c)
-	if c.State != "better" && c.State != "worse" {
-		return fmt.Sprintf(`<p class="chg neutral"><span class="was">%s</span></p>`, E(rates))
+	key, icon := "cmp_card", ""
+	if ratePct(c.Prev, cuts) == ratePct(c.Now, cuts) {
+		key = "cmp_card_same"
 	}
-	full := s.T("cmp_full_"+c.State, "base", s.cmpBase(c))
-	// screen readers hear the full sentence once (the icon's name), then the rates; the short word is hidden from them
-	return fmt.Sprintf(`<p class="chg %s"><span class="ci" role="img" aria-label="%s">%s</span><span><span aria-hidden="true">%s </span><span class="was">· %s</span></span></p>`,
-		c.State, E(full), cmpIcon[c.State], E(s.T("cmp_"+c.State+"_s")), E(rates))
+	if c.State == "better" || c.State == "worse" {
+		icon = fmt.Sprintf(`<span class="ci" role="img" aria-label="%s">%s</span>`, E(s.T("cmp_full_"+c.State, "base", s.cmpBase(c))), cmpIcon[c.State])
+	}
+	return fmt.Sprintf(`<p class="chg %s">%s%s</p>`, c.State, icon, E(s.T(key, "base", s.cmpLab("cmp_short_", c), "x", ratePct(c.Prev, cuts))))
 }
 
 // CmpTerm is the short form after a terminal or Markdown row's fact: "better, 15% → 8.6% vs prior 30 days". It
@@ -91,10 +85,15 @@ func (s *Story) CmpTerm(drift bool) string {
 	if c == nil || !c.Pill || c.Tool != "" {
 		return ""
 	}
-	if c.State == "better" || c.State == "worse" {
-		return s.T("cmp_term", "word", s.T("cmp_word_"+c.State), "prev", cmpPct(c.Prev), "now", cmpPct(c.Now), "lab", s.cmpLabel(c))
+	cuts := CostCuts
+	if drift {
+		cuts = DriftCuts
 	}
-	return s.T("cmp_term_n", "prev", cmpPct(c.Prev), "now", cmpPct(c.Now), "lab", s.cmpLabel(c))
+	kv := []any{"prev", ratePct(c.Prev, cuts), "now", ratePct(c.Now, cuts), "lab", s.cmpLabel(c)}
+	if c.State == "better" || c.State == "worse" {
+		return s.T("cmp_term", append(kv, "word", s.T("cmp_word_"+c.State))...)
+	}
+	return s.T("cmp_term_n", kv...)
 }
 
 // CmpAny says whether either card shows a change line (the Markdown table then has its column).
@@ -149,15 +148,16 @@ func (s *Story) cmpDetail(drift bool) string {
 	if c.Tool != "" {
 		head += s.T("cmp_head_tool", "tool", s.X.Tool(c.Tool))
 	}
+	// the word (better, worse) is the card's; a row has only its two values, whichever way it went
 	row := func(state, label, now, prev string) string {
 		word, icon := "", ""
-		if state == "better" || state == "worse" { // a neutral row has no word and no icon, as on the card
-			word, icon = " · "+s.T("cmp_word_"+state), cmpIcon[state]
+		if state == "better" || state == "worse" {
+			word, icon = " · "+s.T("cmp_word_"+state), `<span class="ci" aria-hidden="true">`+cmpIcon[state]+`</span>`
 		}
-		return fmt.Sprintf(`<li class="%s"><span class="ci" aria-hidden="true">%s</span><span>%s%s</span><span class="cv"><b>%s</b> · %s</span></li>`,
+		return fmt.Sprintf(`<li class="%s">%s<span>%s%s</span><span class="cv"><b>%s</b> · %s</span></li>`,
 			state, icon, E(label), E(word), E(now), E(s.T("cmp_was", "x", prev)))
 	}
-	count := func(label string, r CmpRow) string { // in-depth rows: counts out of each side's checked sessions, no word
+	count := func(label string, r CmpRow) string { // in-depth rows: counts out of each side's sessions, no word
 		return fmt.Sprintf(`<li class="cnt"><span>%s</span><span class="cv"><b>%s</b></span></li>`, E(label),
 			E(s.T("cmp_of", "k", int(r.Prev), "n", r.NPrv)+" → "+s.T("cmp_of", "k", int(r.Now), "n", r.NNow)))
 	}
@@ -172,15 +172,15 @@ func (s *Story) cmpDetail(drift bool) string {
 			b.WriteString(count(label, r))
 		}
 	} else {
-		b.WriteString(row(c.State, s.T("cmp_waste"), cmpPct(c.Now), cmpPct(c.Prev)))
+		b.WriteString(row(c.State, s.T("cmp_waste"), ratePct(c.Now, CostCuts), ratePct(c.Prev, CostCuts)))
 		for _, r := range c.Rows {
-			b.WriteString(row(r.State, s.S["prob."+r.Key], s.T("cmp_per100", "v", Money(r.Now)), Money(r.Prev)))
+			b.WriteString(row("neutral", s.S["prob."+r.Key], s.T("cmp_per100", "v", Money(r.Now)), Money(r.Prev)))
 		}
 	}
 	b.WriteString(`</ul>`)
 	var notes []string
-	if c.InWindow > c.NNow {
-		notes = append(notes, s.T("cmp_slice", "n", c.NNow, "m", c.InWindow))
+	if c.InWindow > c.Checked {
+		notes = append(notes, s.T("cmp_slice", "n", c.Checked, "m", c.InWindow))
 	}
 	if c.Updated {
 		notes = append(notes, s.T("cmp_updated"))
@@ -203,14 +203,13 @@ func (s *Story) cmpDetail(drift bool) string {
 }
 
 // cmpCSS is the comparison's styling. A line without a word is neutral: no icon, no colour.
-const cmpCSS = `.chg{display:inline-flex;align-items:center;gap:7px;margin-top:6px;font-size:13px;line-height:1.35;color:var(--t1);padding:3px 10px 3px 4px;border-radius:999px;background:var(--well);width:max-content;max-width:100%}
-.chg.neutral{padding:3px 10px}
-.chg .ci{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:700;flex:none;background:var(--card);border:1.5px solid currentColor}
-.chg.better .ci{color:var(--good,#4b8a5c)}.chg.worse .ci{color:var(--poor,#b14a30)}.chg .was{color:var(--t3)}.chg.neutral .was{color:var(--t2)}
+const cmpCSS = `.chg{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--t3);white-space:nowrap}
+.chg .ci{display:inline-grid;place-items:center;width:15px;height:15px;border-radius:50%;font-size:10px;font-weight:700;flex:none;border:1.5px solid currentColor}
+.chg.better .ci{color:var(--good,#4b8a5c)}.chg.worse .ci{color:var(--poor,#b14a30)}
 .cmp8{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}.cmp8 h4{font-size:13px;font-weight:650;color:var(--t2);margin:0 0 8px}
 .cmp8 ul{list-style:none;margin:0;padding:0;display:grid;gap:7px}.cmp8 li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:2px 8px;font-size:14px;line-height:1.4}
 .cmp8 li.cnt{grid-template-columns:minmax(0,1fr) auto;gap:8px}
 .cmp8 li .ci{grid-row:span 2;display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:700;border:1.5px solid currentColor;margin-top:1px}
-.cmp8 li.better .ci{color:var(--good,#4b8a5c)}.cmp8 li.worse .ci{color:var(--poor,#b14a30)}.cmp8 li.neutral .ci{color:var(--t3)}
+.cmp8 li.better .ci{color:var(--good,#4b8a5c)}.cmp8 li.worse .ci{color:var(--poor,#b14a30)}.cmp8 li.neutral>span{grid-column:2}
 .cmp8 .cv{font-size:12.5px;color:var(--t3)}.cmp8 .cv b{font-weight:600;color:var(--t2)}.cmp8 .nb{font-size:12.5px;color:var(--t3);margin:4px 0 0}
 `

@@ -67,10 +67,10 @@ func (t *Tables) BuildSessions() {
 	} else {
 		t.priceResponses(model)
 	}
-	// human turns only count in the user-facing thread
+	// human turns only count in the user-facing thread, and a message that is a note is none (the reference takes it for one)
 	t.TurnsHuman = nil
 	for _, u := range t.Turns {
-		if userThreads[u.ThreadID] {
+		if userThreads[u.ThreadID] && (config.Legacy || !u.Noted) {
 			t.TurnsHuman = append(t.TurnsHuman, u)
 		}
 	}
@@ -120,7 +120,7 @@ func (t *Tables) BuildSessions() {
 		}
 	}
 	for _, s := range t.Steps {
-		if !s.Key.OK {
+		if !s.Key.OK || s.Copied {
 			continue
 		}
 		if a := A[s.Key.S]; a != nil {

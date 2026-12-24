@@ -44,7 +44,7 @@ these:
 - evidence dialogs with the person's own words;
 - a setup fix: the Claude Code skill list over its budget (22 of 72 skills without a description) as Fix 3, and "Your setup"
   with three rows, one over the line;
-- a comparison on both cards: cost "Better" against the previous 30 days; in-depth both rates against the first check
+- a comparison on both cards: cost "Better" against the previous 30 days; in-depth the earlier rate against the first check
   without a word (the change is within normal swings for 21 sessions on each side); some kinds of problem fewer than
   at the first check, some more;
 - the first screen within its text budget (75 English words, 155 Hangul syllables);

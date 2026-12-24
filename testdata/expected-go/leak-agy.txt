@@ -1,15 +1,15 @@
 Leak check · 2025-12-21 09:00 – 2026-01-20 09:00 +0900 (local time) · Antigravity CLI only
-Amounts are USD at the providers' API list prices (price table read 2026-11-22; `agent-leeway prices` shows it). A subscription is not billed per token: read them as list-price equivalents.
+Amounts are USD at the providers' API list prices (price table read 2026-12-23; `agent-leeway prices` shows it). A subscription is not billed per token: read them as list-price equivalents.
 Only responses inside the window are counted; a session that began earlier contributes only its in-window part.
 Spend in this window $0.22 (Antigravity CLI $0.22); mechanical leak $0.02 (9.1%)
   Direct conversations: spend $0.22, leak $0.02 (9.1%)
   Automation runs: spend $0.00, leak $0.00 (0.0%)
-  (automation = Codex automations and goal continuation, worker sessions started by another agent, non-interactive exec, sessions opened by an agent)
+  (automation = Codex automations and goal continuation, worker sessions started by another agent, runs and notices the Orca app wrote, non-interactive exec, sessions opened by an agent)
 
 By habit (direct conversations only)
   - Letting the agent repeat or retry the same command: 2 times, $0.02 (per $100 of spend 7.78)
       Where: Thu 100% · 18-24h 100% · project trail-planner 100% (largest share by amount)
-      Change: Add "stop and explain after two failures in a row or before running the same command a third time" to CLAUDE.md / AGENTS.md, and prefer completion signals over polling.
+      Change: The rule to have is "Stop and report the cause after two failures in a row, or before running the same command a third time unchanged." Add it to CLAUDE.md / AGENTS.md if the file does not have it yet; if it does, enforce it with a hook. Prefer completion signals over polling.
   - Not telling the agent where the key files are (it re-reads them): 1 times, $0.01 (per $100 of spend 3.27)
       Where: Thu 100% · 18-24h 100% · project trail-planner 100% (largest share by amount)
       Change: Put the key file locations and layout in the first request or in your instructions file.

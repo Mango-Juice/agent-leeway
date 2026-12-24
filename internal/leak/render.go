@@ -85,7 +85,11 @@ func Render(R *Report, top int, P, H, A, PH, PA *Report, now time.Time, loc *tim
 		}{{T["origin_human"], H}, {T["origin_auto"], A}} {
 			out = append(out, F(T["origin_line"], "name", x.name, "total", x.X.TotalUSD, "leak", x.X.LeakUSD, "pct", pct(x.X)))
 		}
-		out = append(out, T["origin_note"])
+		note := T["origin_note"]
+		if config.Legacy {
+			note = messages.LegacyText["origin_note"]
+		}
+		out = append(out, note)
 	}
 	HB, HP := R, P
 	titleKey := "habits_title_all"
@@ -167,8 +171,7 @@ func Render(R *Report, top int, P, H, A, PH, PA *Report, now time.Time, loc *tim
 		out = append(out, F(T["info_uncertain"], "n", R.Info.Uncertain, "usd", R.Info.UncertainUSD))
 	}
 	for _, a := range R.Info.Assumed {
-		fb, _ := config.Prices().Lookup(a.Tool, "")
-		out = append(out, F(T["info_assumed"], "n", a.Responses, "share", a.TokenShare, "model", a.Model, "fallback", fb.ID))
+		out = append(out, F(T["info_assumed"], "n", a.Responses, "share", a.TokenShare, "model", a.Model, "fallback", a.PricedLike()))
 	}
 	out = append(out, "", T["sessions_title"])
 	n := 0

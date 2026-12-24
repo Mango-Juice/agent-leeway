@@ -1,6 +1,6 @@
 {
  "about": "Advice catalogue for the report. One entry per finding id, with per-tool text (claude, codex, agy): 'action' is one plain sentence a person can act on without knowing setting names, 'how' lists the exact command or setting shown after it, 'instruction' is a standing rule that may be copied into an instruction file. Each tool has a basis (official | study | ours | heuristic) and sources with the date read and the exact claim. A copy named advice.json in the settings folder replaces the built-in one; the report flags it when the oldest 'read' date is older than stale_after_days. An Antigravity CLI (agy) text exists only where its own docs back it, with basis heuristic where the step itself is our rule of thumb; sources titled 'Gemini API docs' are Google's general model guide, not the agy product docs. A cost card without an agy text (leak.mid_switch) is not shown for agy, and a card never names a source for a tool that has no text here.",
- "version": "2026-11-30-r10",
+ "version": "2026-12-24-r12",
  "stale_after_days": 180,
  "entries": [
   {
@@ -10,7 +10,7 @@
      "basis": "official",
      "action": {
       "en": "After a break of more than 5 minutes (1 hour on a subscription), start fresh with a short summary instead of continuing the old conversation.",
-      "ko": "5분(구독이면 1시간)보다 오래 쉬었다면 이전 대화를 이어 가지 말고 짧은 요약으로 새로 시작하세요."
+      "ko": "5분(구독이면 1시간)보다 오래 쉬었다면 이전 세션을 이어 가지 말고 짧은 요약으로 새 세션을 시작하세요."
      },
      "sources": [
       {
@@ -34,7 +34,7 @@
      "basis": "official",
      "action": {
       "en": "After a break of more than 30 minutes, start a new chat with a short summary instead of continuing the old one.",
-      "ko": "30분보다 오래 쉬었다면 이전 대화를 이어 가지 말고 짧은 요약으로 새 대화를 시작하세요."
+      "ko": "30분보다 오래 쉬었다면 이전 세션을 이어 가지 말고 짧은 요약으로 새 세션을 시작하세요."
      },
      "sources": [
       {
@@ -123,7 +123,7 @@
      "basis": "ours",
      "action": {
       "en": "Pick the model and the effort level before you start, and open a new chat when you want to change them.",
-      "ko": "모델과 추론 강도는 시작하기 전에 정하고, 바꾸고 싶으면 새 대화를 여세요."
+      "ko": "모델과 추론 강도는 시작하기 전에 정하고, 바꾸고 싶으면 새 세션을 여세요."
      },
      "sources": [
       {
@@ -252,7 +252,7 @@
      "basis": "official",
      "action": {
       "en": "In each request, name the file and the result you want, and keep your instruction file short.",
-      "ko": "요청할 때마다 파일과 원하는 결과를 적고, 지시 파일은 짧게 유지하세요."
+      "ko": "요청할 때마다 파일과 원하는 결과를 적고, 지침 파일은 짧게 유지하세요."
      },
      "sources": [
       {
@@ -270,7 +270,7 @@
      "basis": "official",
      "action": {
       "en": "In each request, name the file and the result you want, and keep your instruction file short.",
-      "ko": "요청할 때마다 파일과 원하는 결과를 적고, 지시 파일은 짧게 유지하세요."
+      "ko": "요청할 때마다 파일과 원하는 결과를 적고, 지침 파일은 짧게 유지하세요."
      },
      "sources": [
       {
@@ -310,7 +310,7 @@
      "tool": "",
      "note": {
       "en": "Context files raised cost by over 20% without improving success in general, so name files in the request rather than growing the instruction file",
-      "ko": "컨텍스트 파일은 성공률을 대체로 높이지 못한 채 비용을 20% 넘게 늘렸습니다. 지시 파일을 키우기보다 요청에 파일을 적으세요"
+      "ko": "컨텍스트 파일은 성공률을 대체로 높이지 못한 채 비용을 20% 넘게 늘렸습니다. 지침 파일을 키우기보다 요청에 파일을 적으세요"
      }
     }
    ]
@@ -695,7 +695,7 @@
      "basis": "official",
      "action": {
       "en": "Write what you had to repeat as one specific line in your instruction file, which Claude reads in every session.",
-      "ko": "반복해서 말해야 했던 것을 Claude가 매 세션 읽는 지시 파일에 구체적인 한 줄로 적으세요."
+      "ko": "반복해서 말해야 했던 것을 Claude가 매 세션 읽는 지침 파일에 구체적인 한 줄로 적으세요."
      },
      "sources": [
       {
@@ -713,7 +713,7 @@
      "basis": "official",
      "action": {
       "en": "Write what you had to repeat as one specific line in your instruction file, which Codex reads before any work.",
-      "ko": "반복해서 말해야 했던 것을 Codex가 작업 전에 읽는 지시 파일에 구체적인 한 줄로 적으세요."
+      "ko": "반복해서 말해야 했던 것을 Codex가 작업 전에 읽는 지침 파일에 구체적인 한 줄로 적으세요."
      },
      "sources": [
       {
@@ -731,7 +731,7 @@
      "basis": "official",
      "action": {
       "en": "Write what you had to repeat as one specific line in your instruction file, which the agent reads on every turn.",
-      "ko": "반복해서 말해야 했던 것을 에이전트가 매 턴 읽는 지시 파일에 구체적인 한 줄로 적으세요."
+      "ko": "반복해서 말해야 했던 것을 에이전트가 매 턴 읽는 지침 파일에 구체적인 한 줄로 적으세요."
      },
      "sources": [
       {
@@ -777,8 +777,8 @@
     "claude": {
      "basis": "official",
      "action": {
-      "en": "The rule was already in your instruction file, so make it checkable, keep the file under 200 lines, confirm it loads, and enforce must-never-break rules with a hook or deny rule, not emphasis.",
-      "ko": "이미 지시 파일에 있던 규칙이니, 확인할 수 있게 고쳐 쓰고, 파일을 200줄 아래로 유지하고, 파일이 읽히는지 확인하고, 절대 어기면 안 되는 규칙은 강조 대신 훅이나 deny 규칙으로 바꾸세요."
+      "en": "Enforce the rule with a hook or a deny rule, or drop it, and first rewrite a rule if no check could tell whether it was followed.",
+      "ko": "어긴 규칙은 훅이나 deny 규칙으로 강제하거나 지우고, 지켰는지 가릴 수 없는 규칙은 검사할 수 있게 먼저 고쳐 쓰세요."
      },
      "sources": [
       {
@@ -788,16 +788,10 @@
        "claim": "If Claude keeps ignoring a line that is in CLAUDE.md, adding IMPORTANT probably won't fix it."
       },
       {
-       "title": "Claude Code docs: Memory (CLAUDE.md)",
-       "url": "https://code.claude.com/docs/en/memory.md",
-       "read": "2026-11-22",
-       "claim": "Target under 200 lines per CLAUDE.md file. Longer files consume more context and reduce adherence."
-      },
-      {
        "title": "Claude Code docs: Best practices",
        "url": "https://code.claude.com/docs/en/best-practices.md",
-       "read": "2026-11-22",
-       "claim": "If you keep adding emphasis to a CLAUDE.md line and Claude still misses it, that's a sign the line belongs in a hook."
+       "read": "2026-12-24",
+       "claim": "Either the file has grown long enough that the line gets lost, or the line is a rule that can't have exceptions, in which case it belongs in a hook."
       },
       {
        "title": "Claude Code docs: Memory (CLAUDE.md)",
@@ -808,22 +802,27 @@
      ],
      "how": [
       "CLAUDE.md",
-      "/context all",
       "hooks, permissions.deny (.claude/settings.json)"
      ]
     },
     "codex": {
      "basis": "official",
      "action": {
-      "en": "The rule was already in your instruction file, so make it more concrete, keep all such files under 32 KiB together, and turn rules about commands into rules Codex enforces.",
-      "ko": "규칙이 이미 지시 파일에 있었으니, 더 구체적으로 고치고 지시 파일 합계를 32 KiB 아래로 유지하고, 명령에 관한 규칙은 Codex가 강제하는 규칙으로 바꾸세요."
+      "en": "Turn a rule about commands into a Codex rule, check a rule about answers with a hook that runs when the turn ends, or drop the rule.",
+      "ko": "명령에 관한 규칙은 Codex 규칙으로 바꾸고, 답변에 관한 규칙은 턴이 끝날 때 도는 훅으로 검사하고, 필요 없는 규칙은 지우세요."
      },
      "sources": [
       {
-       "title": "Codex docs: Custom instructions with AGENTS.md",
-       "url": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
-       "read": "2026-11-22",
-       "claim": "stops adding files once the combined size reaches the limit defined by project_doc_max_bytes (32 KiB by default)"
+       "title": "Codex docs: Hooks",
+       "url": "https://learn.chatgpt.com/docs/hooks",
+       "read": "2026-12-24",
+       "claim": "Run a custom validation check when a chat turn stops, enforcing standards"
+      },
+      {
+       "title": "Codex docs: Hooks",
+       "url": "https://learn.chatgpt.com/docs/hooks",
+       "read": "2026-12-24",
+       "claim": "For this event, decision: \"block\" doesn't reject the turn. Instead, it tells Codex to continue"
       },
       {
        "title": "Codex docs: Rules (experimental)",
@@ -833,36 +832,17 @@
       }
      ],
      "how": [
-      "AGENTS.md",
-      "project_doc_max_bytes",
-      "~/.codex/rules/"
+      "~/.codex/rules/",
+      "Stop (~/.codex/hooks.json)"
      ]
     },
     "agy": {
      "basis": "official",
      "action": {
-      "en": "The rule was already in your instruction file, so make it checkable, keep each file under 24,000 bytes, confirm it loads, and turn must-never-break rules into deny rules or hooks.",
-      "ko": "이미 지시 파일에 있던 규칙이니, 확인할 수 있게 고쳐 쓰고, 파일마다 24,000바이트 아래로 유지하고, 파일이 읽히는지 확인하고, 절대 어기면 안 되는 규칙은 deny 규칙이나 훅으로 바꾸세요."
+      "en": "Enforce the rule with a deny rule or a hook, or drop it, and first rewrite a rule if no check could tell whether it was followed.",
+      "ko": "어긴 규칙은 deny 규칙이나 훅으로 강제하거나 지우고, 지켰는지 가릴 수 없는 규칙은 검사할 수 있게 먼저 고쳐 쓰세요."
      },
      "sources": [
-      {
-       "title": "Antigravity docs: Rules",
-       "url": "https://antigravity.google/docs/rules/",
-       "read": "2026-11-30",
-       "claim": "24 KB (24,000 bytes) per-file limit: Antigravity truncates any single rule file that exceeds 24,000 bytes (after expanding @[label](path) includes)."
-      },
-      {
-       "title": "Antigravity docs: Rules",
-       "url": "https://antigravity.google/docs/rules/",
-       "read": "2026-11-30",
-       "claim": "If the total exceeds 20,000 tokens, Antigravity automatically demotes the largest rule files from inline text to lightweight pointers"
-      },
-      {
-       "title": "Antigravity docs: Context command (/context)",
-       "url": "https://antigravity.google/docs/cli/commands/context/",
-       "read": "2026-11-30",
-       "claim": "followed by auto-detected System files (such as ~/.gemini/GEMINI.md or .agents/rules/), which are listed by path only."
-      },
       {
        "title": "Antigravity docs: Verification and guardrails",
        "url": "https://antigravity.google/docs/learn/verification-and-guardrails/",
@@ -872,7 +852,6 @@
      ],
      "how": [
       "GEMINI.md",
-      "/context",
       "permissions.deny (~/.gemini/antigravity-cli/settings.json)",
       ".agents/hooks.json"
      ]
@@ -905,7 +884,7 @@
      "basis": "official",
      "action": {
       "en": "Steer Codex while it is still working as soon as it goes wrong, and if corrections keep failing, start a new chat and restate the task.",
-      "ko": "Codex가 작업하는 중에 잘못되면 바로 방향을 바꾸고, 계속 안 되면 새 대화를 열어 다시 요청하세요."
+      "ko": "Codex가 작업하는 중에 잘못되면 바로 방향을 바꾸고, 계속 안 되면 새 세션을 열어 다시 요청하세요."
      },
      "sources": [
       {
@@ -959,56 +938,44 @@
     "claude": {
      "basis": "official",
      "action": {
-      "en": "Add what you expected as one specific line that someone could check, starting from the drafts below and editing them first.",
-      "ko": "기대한 것을 누가 봐도 확인할 수 있는 구체적인 한 줄로 추가하되, 아래 초안을 먼저 고쳐서 쓰세요."
+      "en": "Write the result you want as one line that can be checked.",
+      "ko": "원하는 결과를 확인할 수 있는 한 줄로 적으세요."
      },
      "sources": [
       {
-       "title": "Claude Code docs: Memory (CLAUDE.md)",
-       "url": "https://code.claude.com/docs/en/memory.md",
-       "read": "2026-11-22",
-       "claim": "Keep it to facts Claude should hold in every session. Specific: 'Use 2-space indentation' instead of 'Format code properly'."
-      },
-      {
-       "title": "Leeway validation (our measurement)",
-       "url": "docs/validation.md",
-       "read": "2026-11-22",
-       "claim": "'Missing or ambiguous instruction' is the cause the judges detect least: recall 0.33 (Opus) and 0.23 (astra), on 6 and 13 episodes."
+       "title": "Claude Code docs: Best practices",
+       "url": "https://code.claude.com/docs/en/best-practices.md",
+       "read": "2026-12-24",
+       "claim": "If you name the file, describe the symptom, and say what \"fixed\" looks like up front, you usually save yourself a round of corrections later."
       }
-     ],
-     "how": [
-      "CLAUDE.md"
      ]
     },
     "codex": {
      "basis": "official",
      "action": {
-      "en": "Add what you expected as one specific line that someone could check, starting from the drafts below and editing them first.",
-      "ko": "기대한 것을 누가 봐도 확인할 수 있는 구체적인 한 줄로 추가하되, 아래 초안을 먼저 고쳐서 쓰세요."
+      "en": "Write the result you want as one line that can be checked.",
+      "ko": "원하는 결과를 확인할 수 있는 한 줄로 적으세요."
      },
      "sources": [
       {
-       "title": "Codex docs: Custom instructions with AGENTS.md",
-       "url": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
-       "read": "2026-11-22",
-       "claim": "Codex reads AGENTS.md files before doing any work."
+       "title": "Codex docs: Best practices",
+       "url": "https://learn.chatgpt.com/guides/best-practices",
+       "read": "2026-12-24",
+       "claim": "Done when: What should be true before the task is complete, such as tests passing, behavior changing, or a bug no longer reproducing?"
       },
       {
-       "title": "Leeway validation (our measurement)",
-       "url": "docs/validation.md",
-       "read": "2026-11-22",
-       "claim": "'Missing or ambiguous instruction' is the cause the judges detect least: recall 0.33 (Opus) and 0.23 (astra), on 6 and 13 episodes."
+       "title": "Codex docs: Best practices",
+       "url": "https://learn.chatgpt.com/guides/best-practices",
+       "read": "2026-12-24",
+       "claim": "This helps Codex stay scoped, make fewer assumptions, and produce work that's easier to review."
       }
-     ],
-     "how": [
-      "AGENTS.md"
      ]
     },
     "agy": {
      "basis": "official",
      "action": {
-      "en": "Add what you expected as one specific line that someone could check, starting from the drafts below and editing them first.",
-      "ko": "기대한 것을 누가 봐도 확인할 수 있는 구체적인 한 줄로 추가하되, 아래 초안을 먼저 고쳐서 쓰세요."
+      "en": "Write the result you want as one line that can be checked.",
+      "ko": "원하는 결과를 확인할 수 있는 한 줄로 적으세요."
      },
      "sources": [
       {
@@ -1022,16 +989,7 @@
        "url": "https://antigravity.google/docs/learn/prompting/",
        "read": "2026-11-30",
        "claim": "Workspace rules (AGENTS.md, GEMINI.md, or .agents/rules/*.md): Team conventions, test commands, banned dependencies, and architecture notes."
-      },
-      {
-       "title": "Leeway validation (our measurement)",
-       "url": "docs/validation.md",
-       "read": "2026-11-30",
-       "claim": "'Missing or ambiguous instruction' is the cause the judges detect least: recall 0.33 (Opus) and 0.23 (astra), on 6 and 13 episodes."
       }
-     ],
-     "how": [
-      "GEMINI.md"
      ]
     }
    },
@@ -1041,8 +999,8 @@
      "url": "https://arxiv.org/abs/2602.11988",
      "tool": "",
      "note": {
-      "en": "Model-written context files did worse than developer-written ones (drops in 5 of 8 settings); these drafts are model-written, so keep only lines you would have written yourself",
-      "ko": "모델이 쓴 컨텍스트 파일은 개발자가 쓴 것보다 못했습니다(8개 설정 중 5개에서 하락). 이 초안도 모델이 쓴 것이니 직접 썼을 문장만 남기세요"
+      "en": "Model-written context files did worse than developer-written ones (drops in 5 of 8 settings); a drafted line here is model-written too, so keep only what you would have written yourself",
+      "ko": "모델이 쓴 컨텍스트 파일은 개발자가 쓴 것보다 못했습니다(8개 설정 중 5개에서 하락). 여기 나오는 초안도 모델이 쓴 것이니 직접 썼을 문장만 남기세요"
      }
     }
    ]
@@ -1425,7 +1383,7 @@
      "basis": "official",
      "action": {
       "en": "Once a visual check is done, compact the conversation or start a new chat, so old screenshots stop being sent with every request.",
-      "ko": "화면 확인이 끝나면 대화를 압축하거나 새 대화를 열어, 지난 스크린샷이 요청마다 다시 실리지 않게 하세요."
+      "ko": "화면 확인이 끝나면 대화를 압축하거나 새 세션을 열어, 지난 스크린샷이 요청마다 다시 실리지 않게 하세요."
      },
      "sources": [
       {

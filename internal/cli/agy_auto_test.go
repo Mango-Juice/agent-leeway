@@ -50,7 +50,7 @@ func TestAgyReadWhenFound(t *testing.T) {
 	}
 	agyHome(t, 2)
 	out, errs, rc := run(t, "leak")
-	if rc != 0 || !strings.Contains(errs, "Read Antigravity CLI logs: "+config.AgyDir()) || !strings.Contains(out, "Antigravity CLI") {
+	if rc != 0 || !strings.Contains(errs, "Read Antigravity CLI logs: "+config.AgyStandardDir()) || !strings.Contains(out, "Antigravity CLI") {
 		t.Fatalf("found: rc %d %s %s", rc, out, errs)
 	}
 	writeSettings(t, `{"agy": false}`)
@@ -61,8 +61,8 @@ func TestAgyReadWhenFound(t *testing.T) {
 		t.Errorf("--tool agy with \"agy\": false: %s", errs)
 	}
 	t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
-	if _, errs, _ = run(t, "leak"); !strings.Contains(errs, "Read Antigravity CLI logs: "+repo("testdata", "logs", "agy", "brain")) {
-		t.Errorf("LEEWAY_AGY_DIR with \"agy\": false: %s", errs)
+	if _, errs, _ = run(t, "leak"); strings.Contains(errs, "Antigravity CLI logs") {
+		t.Errorf("LEEWAY_AGY_DIR with \"agy\": false still read it: %s", errs)
 	}
 }
 
@@ -81,15 +81,15 @@ func TestAgyFoundDriftScope(t *testing.T) {
 	_, errs, rc = run(t, "drift", "--dry-run")
 	if rc != 0 || !strings.Contains(errs, "at most 50)") || !strings.Contains(errs, "Antigravity CLI sessions: only the 30 most recent of the 32") ||
 		!strings.Contains(errs, "The 30 Antigravity CLI session(s) are judged by agy itself") || !strings.Contains(errs, "use your agy plan's usage") ||
-		!strings.Contains(errs, "Sessions in the window: Claude Code 7 · Codex 2 · Antigravity CLI 32") {
+		!strings.Contains(errs, "Sessions in the window: Claude Code 7 · Codex 3 · Antigravity CLI 32") {
 		t.Fatalf("no --tool: rc %d %s", rc, errs)
 	}
-	if !strings.Contains(errs, "The 9 checked with Claude Code and Codex: on a subscription") || !strings.Contains(errs, "The 30 checked by agy use your agy plan's usage") ||
+	if !strings.Contains(errs, "The 10 checked with Claude Code and Codex: on a subscription") || !strings.Contains(errs, "The 30 checked by agy use your agy plan's usage") ||
 		!strings.Contains(errs, "the agy part, $") {
 		t.Errorf("mixed amounts: %s", errs)
 	}
 	_, errs, _ = run(t, "drift", "--dry-run", "--lang", "ko")
-	if !strings.Contains(errs, "Claude Code와 Codex로 점검하는 9개는 구독이면 요금제 사용량을 쓰고, API 키면 정가로 약 $") ||
+	if !strings.Contains(errs, "Claude Code와 Codex로 점검하는 10개는 구독이면 요금제 사용량을 쓰고, API 키면 정가로 약 $") ||
 		!strings.Contains(errs, "agy가 점검하는 30개는 agy 요금제 사용량을 쓰며, API 정가로 환산하면 약 $") || !strings.Contains(errs, "agy 몫 $") {
 		t.Errorf("mixed amounts, ko: %s", errs)
 	}
@@ -113,7 +113,7 @@ func TestAgyFoundLeavesJudgeRunsOut(t *testing.T) {
 	}
 	since, _ := parseSince("400d", config.Now())
 	o := logOpts{since: "400d", claudeDir: repo("testdata", "logs", "claude"), codexDir: t.TempDir(), cache: cache}
-	if o.agy() != brain {
+	if dirs := o.agy(); len(dirs) != 1 || dirs[0] != brain {
 		t.Fatalf("found folder not read: %q", o.agy())
 	}
 	for _, refresh := range []bool{false, true} {

@@ -48,6 +48,7 @@ Prices live in `internal/assets/prices.json`, in USD per million tokens. Each mo
 - for Anthropic models, `cache_write_5m` and `cache_write_1h`; for OpenAI models, the cache-write rate and, where the provider lists them, long-context rates and the cache lifetime
 - `source`: the provider's official price page
 - `read`: the date you read it
+- for a price with dates, `changes`: the rates from each date on, oldest first. The row's own rates are those in force on the `read` date. When a promotion ends, put the new price in the row and give `changes` two entries, the old price from an early date and the new one from the day it began, so earlier days are still priced as they were
 
 `TestPriceTableRowsHaveSources` checks the rows. A price change changes the leak amounts, so update `testdata/expected-go/` in the same change. Users can override the table without a release with `agent-leeway prices --edit`.
 

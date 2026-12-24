@@ -267,7 +267,7 @@ func (t *Tables) BuildWaste() {
 		}
 		pIn, pRead, remaining := 1.25, 0.125, 0.0 // the reference's defaults when the call has no response
 		if !config.Legacy {
-			fb, _ := config.Prices().Lookup(c.Tool, "")
+			fb := config.Prices().FallbackRow(c.Tool)
 			pIn, pRead = fb.Input, fb.CacheRead
 		}
 		if s, ok := stepByKey[tk]; ok {
@@ -285,8 +285,12 @@ func (t *Tables) BuildWaste() {
 	if !config.Legacy {
 		t.imageWaste(rows, index, stepByKey, maxSeq, keep)
 	}
+	own := rows[:0]
 	for i := range rows {
 		r := &rows[i]
+		if r.step.Copied { // counted where it was paid for; the rows after it needed it as their previous response
+			continue
+		}
 		if x, ok := S[tsKey{r.ThreadID, r.Seq}]; ok {
 			r.CallWaste, r.CFail, r.CRepeat, r.CReread = x.waste.sum, x.fail.sum, x.repeat.sum, x.reread.sum
 			r.NFail, r.NRepeat, r.NReread, r.NOversize = x.nf, x.nr, x.nrr, x.nOver
@@ -298,15 +302,17 @@ func (t *Tables) BuildWaste() {
 		if r.MissCost-r.MissExpiry > 1e-9 {
 			r.NMidmiss = 1
 		}
+		own = append(own, *r)
 	}
-	t.Waste = rows
+	t.Waste = own
 }
 
 // imageWaste adds the carry-over of images, bounded by what the logs show. An image enters the context
 // at the response that first reads it (not counted) and is then carried by each later response of its thread until a
 // compaction, until the input falls by about its size (it left the context), or for at most 200 responses. Each
 // later response is charged at its own cache-read price (its own model and long-context tier) for the image tokens it
-// carries, never more than its cached input. The image's size comes from its header and its tokens from the vendor's
+// carries, never more than its cached input. In a copied conversation only its own responses are charged, at the first
+// of them that carries the image. The image's size comes from its header and its tokens from the vendor's
 // rule for the model that first read it. Image blocks add no characters to tool output, so oversized output never
 // counts them.
 func (t *Tables) imageWaste(rows []WasteRow, index map[tsKey]int, stepByKey map[tsKey]*StepRow, maxSeq map[string]int, keep map[string]bool) {
@@ -380,9 +386,16 @@ func (t *Tables) imageWaste(rows []WasteRow, index map[tsKey]int, stepByKey map[
 			}
 			if carried > 0 {
 				charged := math.Min(float64(carried), math.Min(float64(s.Cached), float64(s.InputTotal)))
+				at := index[tsKey{th, q}]
 				for _, x := range alive {
-					x.cost += charged * float64(x.tok) / float64(carried) * s.PRead / 1e6
 					x.n++
+					if s.Copied { // the owner of the response pays
+						continue
+					}
+					if rows[x.row].step.Copied { // first read in a copied response, which is not counted here
+						x.row = at
+					}
+					x.cost += charged * float64(x.tok) / float64(carried) * s.PRead / 1e6
 				}
 			}
 			keepAlive := alive[:0]

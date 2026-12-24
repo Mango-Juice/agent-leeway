@@ -58,7 +58,7 @@ func sessionsWorstFirst(m *Model) []*Record {
 	}
 	var rs []*Record
 	for _, r := range m.Records {
-		if len(r.Events) > 0 {
+		if r.Split() == SplitFound {
 			rs = append(rs, r)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Mango-Juice/agent-leeway/internal/drift"
 	"github.com/Mango-Juice/agent-leeway/internal/leak"
 )
 
@@ -22,12 +23,11 @@ import (
 // Thresholds and minimums.
 const (
 	CmpCostSame     = 0.02 // waste share: a change under 2 points is not called better or worse
-	CmpPer100Same   = 1.00 // habit rows: under $1.00 per $100 spent
 	CmpPer100Floor  = 0.50 // habit rows under $0.50 per $100 in both periods are left out
 	CmpMinSpend     = 5.0  // previous spend under $5: no cost comparison
 	CmpMinSessions  = 10   // fewer than 10 sessions in either period: no cost comparison
-	CmpMinDetail    = 10   // fewer than 10 checked sessions on either side: no in-depth comparison
-	CmpMinPill      = 15   // the in-depth card line needs 15 checked sessions on each side
+	CmpMinDetail    = 10   // fewer than 10 sessions that could be judged on either side: no in-depth comparison
+	CmpMinPill      = 15   // the in-depth card line needs 15 of them on each side
 	CmpMinHours     = 24   // windows shorter than a day are not compared
 	CmpMaxAgeDays   = 60   // a stored check or report older than this is not a baseline
 	CmpSessionSlack = time.Hour
@@ -54,7 +54,7 @@ type Compare struct {
 type CmpSide struct {
 	State      string // better | worse | neutral: the word is shown only for better or worse
 	Now, Prev  float64
-	NNow, NPrv int // sessions on each side (checked sessions for the in-depth side)
+	NNow, NPrv int // sessions on each side (for the in-depth side, those that could be judged: CheckAgg.Base)
 	Rows       []CmpRow
 	Tool       string // "" when it covers what the report covers; else the only tool compared
 	Pill       bool   // shown on the first screen
@@ -67,15 +67,15 @@ type CmpSide struct {
 	Other      string         // in-depth, two tools: the tool not compared ("" when none)
 	OtherWhy   string         // its reason (a message key)
 	OtherArgs  map[string]any // values for it
+	Checked    int            // in-depth: this window's checked sessions
 	InWindow   int            // in-depth: sessions in this window, when more than were checked (the "most recent N of M" line)
 	Counts     bool           // rows are counts (in-depth) rather than rates
 }
 
-// CmpRow is one problem kind (counts of checked sessions, out of NNow and NPrv) or habit (cost per $100 spent).
+// CmpRow is one problem kind (counts of sessions, out of NNow and NPrv) or habit (cost per $100 spent).
 type CmpRow struct {
 	Key        string
 	Now, Prev  float64
-	State      string
 	NNow, NPrv int
 }
 
@@ -149,9 +149,9 @@ func newerModel(a, b string) bool {
 	return len(x) > len(y)
 }
 
-// shownPct is a share as cmpPct prints it; shownMoney an amount as Money prints it.
+// shownPct is a share as Pct prints it; shownMoney an amount as Money prints it.
 func shownPct(x float64) float64 {
-	v, _ := strconv.ParseFloat(strings.TrimSuffix(cmpPct(x), "%"), 64)
+	v, _ := strconv.ParseFloat(strings.TrimSuffix(Pct(x), "%"), 64)
 	return v / 100
 }
 
@@ -219,7 +219,7 @@ func CostSide(now, prev Agg) *CmpSide {
 		if a < CmpPer100Floor && b < CmpPer100Floor {
 			continue
 		}
-		c.Rows = append(c.Rows, CmpRow{Key: k, Now: a, Prev: b, State: cmpState(a, b, CmpPer100Same, noise*100, shownMoney)})
+		c.Rows = append(c.Rows, CmpRow{Key: k, Now: a, Prev: b})
 	}
 	c.Rows = sortRows(c.Rows)
 	return c
@@ -254,8 +254,10 @@ type CheckAgg struct {
 	WindowStart time.Time      `json:"window_start"`
 	WindowHours int            `json:"window_hours"`
 	Checked     int            `json:"checked"`
+	Base        int            `json:"base_in_window"` // of Checked, those that count for the rating (Record.InBase); Serious and Kinds count these; -1: a record of a version that kept none
 	Serious     int            `json:"serious"`
 	Kinds       map[string]int `json:"kinds"`
+	AsBase      int            `json:"-"` // of this period's check, the sessions its record offers a later one to compare with (its saved Base); 0: it is no baseline, as its record has no Base or its counts were corrected
 	InWindow    int            `json:"sessions_in_window"`
 	Tier        string         `json:"tier"`
 	Model       string         `json:"model"`
@@ -266,8 +268,9 @@ type CheckAgg struct {
 	First       time.Time      `json:"first_session,omitzero"` // left out when unknown
 	Last        time.Time      `json:"last_session,omitzero"`
 	Keys        []string       `json:"sessions"`
-	Source      string         `json:"source,omitempty"`  // which log folders (a hash), so other folders never mix
-	Derived     bool           `json:"derived,omitempty"` // rebuilt from the results cache of an earlier version
+	Source      string         `json:"source,omitempty"`      // which log folders (a hash), so other folders never mix
+	LastResult  float64        `json:"last_result,omitempty"` // when the newest result it knew of was made (Unix seconds)
+	Derived     bool           `json:"derived,omitempty"`     // rebuilt from the results cache of an earlier version
 }
 
 var versionPart = regexp.MustCompile(`[-.]?\d+(?:[.-]\d+)*`)
@@ -275,7 +278,7 @@ var versionPart = regexp.MustCompile(`[-.]?\d+(?:[.-]\d+)*`)
 // ModelFamily is a judging model without its version numbers: claude-opus-5-5 and claude-opus-5-6 are one family,
 // gpt-6.2-astra and gpt-6.3-astra another.
 func ModelFamily(tier, model string) string {
-	m := model
+	m := drift.JudgedModel(tier, model)
 	if m == "" {
 		_, m, _ = strings.Cut(tier, ":")
 	}
@@ -286,23 +289,25 @@ func ModelFamily(tier, model string) string {
 	return strings.Trim(m, "-.")
 }
 
-// AggChecks counts a set of checked sessions (one record per session).
-func AggChecks(recs []*Record) (n, serious int, kinds map[string]int) {
-	kinds = map[string]int{}
+// Count sets the check's numbers from its checked sessions (one record per session).
+func (c *CheckAgg) Count(recs []*Record) {
+	c.Checked, c.Base, c.Serious, c.Kinds = len(recs), 0, 0, map[string]int{}
 	for _, r := range recs {
-		n++
-		if r.Verdict == "agent_drift" || r.Verdict == "prompt_gap" {
-			serious++
+		if !r.InBase() {
+			continue
+		}
+		c.Base++
+		if r.Serious() {
+			c.Serious++
 		}
 		seen := map[string]bool{}
 		for _, e := range r.Events {
 			if k := storyKind(e); k != "" && !seen[k] {
 				seen[k] = true
-				kinds[k]++
+				c.Kinds[k]++
 			}
 		}
 	}
-	return
 }
 
 // PickCheck chooses the baseline for the in-depth side of one tool: the most recent earlier check (before cur was
@@ -342,6 +347,8 @@ func PickCheck(cur *CheckAgg, recs []CheckAgg, now time.Time) (*CheckAgg, string
 			return "cmp_why_window", map[string]any{"then": r.WindowHours / 24, "now": cur.WindowHours / 24}
 		case r.Rule != cur.Rule:
 			return "cmp_why_rule", nil
+		case r.Family == cur.Family && r.Base < 0:
+			return "cmp_why_counted", nil
 		case r.Family != cur.Family || r.Rubric != cur.Rubric:
 			return "cmp_why_judge", nil
 		}
@@ -388,36 +395,40 @@ func ScopeWhy(then, now string) string {
 	return ""
 }
 
+// JudgeChange says whether another exact version of the same model family (PickCheck) judged cur than base: a newer one
+// (updated), or an older or unknown one (other).
+func JudgeChange(cur, base *CheckAgg) (updated, other bool) {
+	if cur.Model == base.Model {
+		return false, false
+	}
+	updated = newerModel(cur.Model, base.Model)
+	return updated, !updated
+}
+
 // DriftCompare is the in-depth side: cur against its baseline (counts per side). nil when either side has fewer than
-// CmpMinDetail checked sessions. The card line needs CmpMinPill on each side and the same exact judging model; its
+// CmpMinDetail sessions that could be judged. The card line needs CmpMinPill on each side and the same exact judging model; its
 // word only when the change is significant.
 func DriftCompare(cur, base *CheckAgg) *CmpSide {
-	if cur.Checked < CmpMinDetail || base.Checked < CmpMinDetail {
+	if cur.Base < CmpMinDetail || base.Base < CmpMinDetail {
 		return nil
 	}
-	c := &CmpSide{Now: float64(cur.Serious) / float64(cur.Checked), Prev: float64(base.Serious) / float64(base.Checked),
-		NNow: cur.Checked, NPrv: base.Checked, Base: BaseCheck, BaseAt: base.CheckedAt, BaseFrom: base.WindowStart,
+	c := &CmpSide{Now: float64(cur.Serious) / float64(cur.Base), Prev: float64(base.Serious) / float64(base.Base),
+		NNow: cur.Base, NPrv: base.Base, Checked: cur.Checked, Base: BaseCheck, BaseAt: base.CheckedAt, BaseFrom: base.WindowStart,
 		BaseTo: base.CheckedAt, Counts: true, State: "neutral"}
-	if cur.Model != base.Model { // same family (PickCheck), another exact version: the detail only, with a note
-		if newerModel(cur.Model, base.Model) {
-			c.Updated = true
-		} else {
-			c.OtherModel = true
-		}
-	}
-	c.Pill = !c.Updated && !c.OtherModel && cur.Checked >= CmpMinPill && base.Checked >= CmpMinPill
-	if Significant(cur.Serious, cur.Checked, base.Serious, base.Checked) {
+	c.Updated, c.OtherModel = JudgeChange(cur, base) // the detail only, with a note
+	c.Pill = !c.Updated && !c.OtherModel && cur.Base >= CmpMinPill && base.Base >= CmpMinPill
+	if Significant(cur.Serious, cur.Base, base.Serious, base.Base) {
 		c.State = map[bool]string{true: "better", false: "worse"}[c.Now < c.Prev]
 	}
 	if cur.InWindow > cur.Checked || base.InWindow > base.Checked {
 		c.InWindow = max(cur.InWindow, cur.Checked)
 	}
-	c.Rows = append(c.Rows, CmpRow{"SERIOUS", float64(cur.Serious), float64(base.Serious), "", cur.Checked, base.Checked})
+	c.Rows = append(c.Rows, CmpRow{"SERIOUS", float64(cur.Serious), float64(base.Serious), cur.Base, base.Base})
 	var kinds []CmpRow
 	for _, k := range []string{"BROKE_CHAT", "BROKE_FILE", "RESERVED", "FALSE_DONE", "ASKED_ONLY", "MISTAKE", "PROMPT"} {
 		x, y := cur.Kinds[k], base.Kinds[k]
 		if x > 0 || y > 0 {
-			kinds = append(kinds, CmpRow{k, float64(x), float64(y), "", cur.Checked, base.Checked})
+			kinds = append(kinds, CmpRow{k, float64(x), float64(y), cur.Base, base.Base})
 		}
 	}
 	c.Rows = append(c.Rows, sortRows(kinds)...)
@@ -427,7 +438,7 @@ func DriftCompare(cur, base *CheckAgg) *CmpSide {
 // Combine adds two tools' in-depth comparisons against the same check (one check run covering both tools).
 func Combine(a, b *CheckAgg) *CheckAgg {
 	out := *a
-	out.Checked, out.Serious, out.InWindow = a.Checked+b.Checked, a.Serious+b.Serious, a.InWindow+b.InWindow
+	out.Checked, out.Base, out.Serious, out.InWindow = a.Checked+b.Checked, a.Base+b.Base, a.Serious+b.Serious, a.InWindow+b.InWindow
 	out.Kinds = map[string]int{}
 	for k, v := range a.Kinds {
 		out.Kinds[k] += v

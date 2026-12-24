@@ -215,6 +215,9 @@ func parseCodex(path string) (*File, error) {
 		case isStr(typ, "world_state"):
 			su.codexWorldState(p, tsOf(ts))
 			su.codexHostSkills(p, tsOf(ts))
+		case isStr(typ, "response_item") && isStr(pt, "message") && isStr(p.Get("role"), "assistant"):
+			b.acted()
+			b.working = true // until the next task_started
 		case isStr(typ, "response_item") && isStr(pt, "message") && isStr(p.Get("role"), "developer"):
 			codexDevList(su, typ, pt, p, tsOf(ts))
 		case isStr(typ, "response_item") && isStr(pt, "local_shell_call"):
@@ -248,10 +251,12 @@ func parseCodex(path string) (*File, error) {
 			compaction = false
 		case isStr(pt, "task_started"):
 			b.trigger = p.Get("turn_attribution").Get("turn_trigger").Or(py.String("unattributed"))
+			b.codexTurn(p, tsOf(ts))
 		case isStr(pt, "turn_aborted"):
 			b.meta.nAborted++
-			b.turns = append(b.turns, Turn{TS: tsOf(ts), Kind: "interrupt"})
+			b.turn(Turn{TS: tsOf(ts), Kind: "interrupt"})
 		case isStr(pt, "task_complete"):
+			b.working = false
 			if p.Get("last_agent_message").Truthy() {
 				b.meta.hasFinalMsg = true
 			}
@@ -266,11 +271,17 @@ func parseCodex(path string) (*File, error) {
 				b.images = append(b.images, im)
 			}
 			kinds := p.Get("internal_chat_message_metadata_passthrough").Get("content_item_kinds")
-			var texts []string
+			// typed: the parts whose kind, by their place in the message, is the user's text, without the tag Codex puts
+			// after a picture and gives that kind too (the one before it is taken off where the text is read)
+			var texts, typed []string
 			if c := p.Get("content"); c.K == py.Arr {
-				for _, x := range c.A {
+				for i, x := range c.A {
 					if x.K == py.Obj && inStrs(x.Get("type"), "input_text", "text") {
-						texts = append(texts, textOf(x.Get("text")))
+						t := textOf(x.Get("text"))
+						texts = append(texts, t)
+						if kinds.K == py.Arr && i < len(kinds.A) && isStr(kinds.A[i], "user.text") && py.Strip(t) != "</image>" {
+							typed = append(typed, t)
+						}
 					}
 				}
 			}
@@ -285,15 +296,7 @@ func parseCodex(path string) (*File, error) {
 					b.trigger = py.String("automation_heartbeat_scheduled")
 				}
 				if human {
-					var keep []string
-					if kinds.K == py.Arr {
-						for i, t := range texts {
-							if i < len(kinds.A) && isStr(kinds.A[i], "user.text") {
-								keep = append(keep, t)
-							}
-						}
-					}
-					if s := strings.Join(keep, "\n"); s != "" {
+					if s := strings.Join(typed, "\n"); s != "" {
 						text = s
 					}
 				}
@@ -305,7 +308,12 @@ func parseCodex(path string) (*File, error) {
 				b.trigger = py.String("automation_heartbeat_scheduled")
 			}
 			if human {
-				b.turns = append(b.turns, Turn{TS: tsOf(ts), Kind: "human", Text: text})
+				b.turn(Turn{TS: tsOf(ts), Kind: "human", Text: text})
+				if b.plan {
+					b.note(Note{TS: tsOf(ts), Kind: NotePlan})
+				}
+			} else if codexWrapped(text) {
+				b.program(tsOf(ts), text)
 			}
 		case isStr(typ, "response_item") && inStrs(pt, "function_call", "custom_tool_call", "tool_search_call"):
 			name := p.Get("name").Or(pt)
@@ -370,6 +378,9 @@ func parseCodex(path string) (*File, error) {
 				b.images = append(b.images, im)
 			}
 			text := outText(p.Get("output"))
+			if !ok && codexWrapped(text) { // the output of a call this thread did not make: how Codex hands in a message
+				b.program(tsOf(ts), text)
+			}
 			if ok {
 				c := &b.calls[ci]
 				c.OutChars = py.Len(text)
@@ -445,6 +456,7 @@ func parseCodex(path string) (*File, error) {
 	n2, sum2, err := scanUpTo(fh, path, n, true, func(line []byte) {
 		handleOwned(line, &again, func(o py.Value) {
 			if o.K == py.Obj {
+				b.line = again.line
 				process(o)
 				ev.add(o)
 			}

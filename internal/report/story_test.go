@@ -39,8 +39,8 @@ func judged(t *testing.T, n, serious int) []py.Value {
 	return rs
 }
 
-// Cut-offs are inclusive (exactly 10% is good, exactly 5% of spend is good); fewer than 5 judged sessions gives no
-// drift rating; the overall rating is the worse one; the distance line says how far Good is.
+// Cut-offs are inclusive (exactly 10% is good, exactly 5% of spend is good); fewer than 10 sessions that could be judged give
+// no drift rating; the overall rating is the worse one; the distance line says how far Good is.
 func TestStatusLevels(t *testing.T) {
 	t.Parallel()
 	s := storyOf(t, leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 5, Count: 1}), nil, judged(t, 10, 1)...)
@@ -49,11 +49,11 @@ func TestStatusLevels(t *testing.T) {
 	}
 	s = storyOf(t, leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 16, Count: 1}), nil, judged(t, 10, 2)...)
 	if s.St.Drift != "watch" || s.St.Cost != "attention" || s.St.Overall != "attention" ||
-		s.St.DDrift != s.T("d_good_drift", "k", 1) || s.St.DCost != s.T("d_good_cost", "usd", "$11") {
+		s.St.DDrift != s.T("d_good_drift", "k", 1) || s.St.DCost != "$1.18 less for Fair, $12 for Good" {
 		t.Fatalf("%+v", s.St)
 	}
-	s = storyOf(t, nil, nil, judged(t, 4, 4)...)
-	if s.St.Drift != "na" || s.St.Cost != "na" || s.St.Overall != "na" {
+	s = storyOf(t, nil, nil, judged(t, 9, 9)...)
+	if s.St.Drift != "na" || s.St.Cost != "na" || s.St.Overall != "na" || s.St.DDrift != s.T("drift_few_rule", "k", 10) {
 		t.Fatalf("too few: %+v", s.St)
 	}
 	if strings.Contains(Markdown(s.M), "Cost") && strings.Contains(Markdown(s.M), s.T("c_cost")) {
@@ -114,8 +114,8 @@ func TestThingExampleRules(t *testing.T) {
 func TestThemesFromGrouping(t *testing.T) {
 	t.Parallel()
 	recs := []py.Value{
-		rec(t, "a", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: "숫자는 원문에서만 가져와", Quote: "숫자를 지어내지 마"}),
-		rec(t, "b", "claude", "p", ev{Loc: "U3", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: "근거 없는 수치는 쓰지 마", Quote: "출처 없는 숫자가 또 있네"}),
+		rec(t, "a", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: "수치는 출처에서만 가져와", Quote: "숫자를 지어내지 마"}),
+		rec(t, "b", "claude", "p", ev{Loc: "U3", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: "출처 없는 수치는 쓰지 마", Quote: "출처 없는 숫자가 또 있네"}),
 	}
 	g, _ := py.Loads(`{"tool": "claude", "group_version": "g2", "error": null, "ts": 1,
 		"themes": [{"tool": "claude", "label": "수치는 출처에서만", "events": ["claude:a#0", "claude:b#0"], "draft_rule": "수치는 원문에 있는 것만 쓸 것."},
@@ -138,13 +138,13 @@ func TestThemesFromGrouping(t *testing.T) {
 	if lab != "수치는 출처에서만" || !strings.Contains(ctx, "2") {
 		t.Errorf("label %q, context %q", lab, ctx)
 	}
-	if len(th.Quotes) != 2 || th.Quotes[0] != "숫자는 원문에서만 가져와" || th.Quotes[1] != "근거 없는 수치는 쓰지 마" {
+	if len(th.Quotes) != 2 || th.Quotes[0] != "수치는 출처에서만 가져와" || th.Quotes[1] != "출처 없는 수치는 쓰지 마" {
 		t.Errorf("quotes not the stored words: %q", th.Quotes)
 	}
-	if act, why, label, _ := s.FirstAction(); label != "수치는 출처에서만" || !strings.Contains(why, "Of those, 2 had the same request:") || strings.Contains(act, label) {
-		t.Errorf("first screen in theme mode: %q / %q / %q", act, why, label)
+	if act, label := s.FirstAction(); label != "수치는 출처에서만" || strings.Contains(act, label) {
+		t.Errorf("first screen in theme mode: %q / %q", act, label)
 	}
-	if term := Terminal(s.M, "", ""); !strings.Contains(term, "Of those, 2 had the same request: 수치는 출처에서만") || strings.Contains(term, "“수치는 출처에서만”") {
+	if term := Terminal(s.M, "", ""); !strings.Contains(term, "The same request, in at least 2 sessions: 수치는 출처에서만") || strings.Contains(term, "“수치는 출처에서만”") {
 		t.Errorf("terminal theme line:\n%s", term)
 	}
 	if h := s.HTML(); !strings.Contains(h, `class="bq theme"`) || !strings.Contains(h, s.T("th_by", "tool", "Claude Code", "draft", s.T("th_by_draft"))) {
@@ -192,7 +192,7 @@ func TestGoingWell(t *testing.T) {
 	for _, g := range s.Good {
 		keys += g.Key + " "
 	}
-	if keys != "ok spend " {
+	if keys != "ok " {
 		t.Fatalf("going well: %q", keys)
 	}
 	s = storyOf(t, leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 30, Count: 1}), nil, judged(t, 10, 5)...)
@@ -223,12 +223,12 @@ func TestJudgesAndLeftOut(t *testing.T) {
 		t.Error("one judge: no do-not-compare line, one strip")
 	}
 	two := storyOf(t, nil, nil, append(judged(t, 5, 1), withVerdict(rec(t, "c1", "codex", "p"), "as_intended"))...)
-	if h := two.HTML(); !strings.Contains(h, E(two.T("judge_note"))) || strings.Count(h, `class="jrow"`) != 2 {
-		t.Error("two judges: the line and both strips")
+	if h := two.HTML(); !strings.Contains(h, E(two.T("judge_note"))) || strings.Count(h, `class="jrow"`) != 1 || !strings.Contains(h, `<span>· As asked 1</span>`) {
+		t.Error("two judges: the line, a strip, and a line of text for the one with a single kind of result")
 	}
 	m := NewModel(Input{Records: judged(t, 5, 1), Advice: advice.Builtin(), Lang: "en", LeftOut: map[string]int{"codex": 7}})
 	for name, out := range map[string]string{"html": NewStory(m).HTML(), "md": Markdown(m), "term": Terminal(m, "", "")} {
-		if !strings.Contains(out, "7 Codex sessions were not checked in depth") || !strings.Contains(out, "--tool all") {
+		if !strings.Contains(out, "Not checked in depth: 7 Codex sessions.") || !strings.Contains(out, "--tool all") {
 			t.Errorf("%s lacks the left-out line", name)
 		}
 	}
@@ -245,7 +245,7 @@ func TestTerminalLength(t *testing.T) {
 	recs = append(recs, rec(t, "z", "claude", "p", ev{Loc: "U1", Rule: "R6c", Cause: "agent_error", Size: "major", Quote: "it was not done at all"}))
 	m := NewModel(Input{Leak: leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 9, Count: 3}), Records: recs, Advice: advice.Builtin(), Lang: "ko"})
 	if n := len(strings.Split(strings.TrimSpace(Terminal(m, "", "/tmp/r.html")), "\n")); n > 16 {
-		t.Errorf("%d lines", n)
+		t.Errorf("%d lines\n%s", n, Terminal(m, "", "/tmp/r.html"))
 	}
 }
 
@@ -386,7 +386,7 @@ func TestTrackCutOffs(t *testing.T) {
 	}
 	ticks := func(v string) string {
 		var b strings.Builder
-		for _, m := range regexp.MustCompile(`<text class="zt" x="([\d.]+)" y="34" text-anchor="middle">([^<]*)</text>`).FindAllStringSubmatch(v, -1) {
+		for _, m := range regexp.MustCompile(`<text class="zt" x="([\d.]+)" y="36" text-anchor="middle">([^<]*)</text>`).FindAllStringSubmatch(v, -1) {
 			b.WriteString(m[1] + "=" + m[2] + " ")
 		}
 		return b.String()
@@ -466,6 +466,9 @@ func TestCostTooLittle(t *testing.T) {
 					out = html.UnescapeString(out)
 				}
 				for _, want := range []string{word, amount, s.T("rating.na"), "$5", "10"} {
+					if k == "html" && want == word { // the card has the rule alone
+						continue
+					}
 					if !strings.Contains(strings.ToLower(out), strings.ToLower(want)) {
 						t.Errorf("%s %s %s lacks %q", c.name, lang, k, want)
 					}
@@ -478,11 +481,6 @@ func TestCostTooLittle(t *testing.T) {
 			}
 			if strings.Contains(outs["html"], `class="track"`) {
 				t.Errorf("%s %s: a rating track on the cost card", c.name, lang)
-			}
-			for _, g := range s.Good {
-				if g.Key == "spend" {
-					t.Errorf("%s %s: going well rates spend", c.name, lang)
-				}
 			}
 		}
 	}
@@ -520,7 +518,7 @@ func TestCostTooLittleNoComparison(t *testing.T) {
 	t.Parallel()
 	side := func() *Compare {
 		return &Compare{Hours: 720, Cost: &CmpSide{State: "better", Now: 0.05, Prev: 0.12, NNow: 10, NPrv: 12, Pill: true, Base: BasePrior,
-			Rows: []CmpRow{{Key: "long_break", Now: 3, Prev: 9, State: "better"}}}}
+			Rows: []CmpRow{{Key: "long_break", Now: 3, Prev: 9}}}}
 	}
 	for _, lang := range []string{"en", "ko"} {
 		for _, c := range []struct {
@@ -573,23 +571,6 @@ func TestCostTooLittleNoFirstPromise(t *testing.T) {
 			if !few && (!strings.Contains(h, first) || strings.Contains(h, why)) {
 				t.Errorf("%s rated: the first-report line is gone", lang)
 			}
-		}
-	}
-}
-
-// "Going well" does not rate the spend of a period with too little to rate cost, even when little of it leaked.
-func TestCostTooLittleNoGoodSpend(t *testing.T) {
-	t.Parallel()
-	for _, total := range []float64{3, 100} {
-		R := leakReport(total, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 0.1, Count: 1})
-		s := NewStory(NewModel(Input{Leak: R, Advice: advice.Builtin(), Lang: "en", Now: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC),
-			Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)}))
-		has := false
-		for _, g := range s.Good {
-			has = has || g.Key == "spend"
-		}
-		if has != (total >= CmpMinSpend) {
-			t.Errorf("total $%.0f: spend in going well %v", total, has)
 		}
 	}
 }

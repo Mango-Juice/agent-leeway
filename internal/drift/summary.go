@@ -4,34 +4,49 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/messages"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 	"github.com/Mango-Juice/agent-leeway/internal/secrets"
 )
 
-// latest keeps one record per (session, tier): the most recent successful one.
-func latest(records []py.Value) []py.Value {
+// Succeeded says whether a stored record holds a judgment.
+func Succeeded(r py.Value) bool { return !r.Get("error").Truthy() && r.Get("out").Truthy() }
+
+// ResultTime is when a stored result was made (Unix seconds; 0 when not kept).
+func ResultTime(r py.Value) float64 { return num(r.Get("ts")) }
+
+// Latest keeps the result that stands for each session: its most recent successful one, whichever model judged it,
+// without those resting on an untrue input (GivenUp: not shown, and judged again by the next check). Every
+// screen and the grouping count a session through it, so once.
+func Latest(records []py.Value) []py.Value {
+	return newest(records, config.Legacy) // the reference counts a session once per judge
+}
+
+// LatestByJudge is Latest with one result per session and judge, for the comparison, which follows one judge.
+func LatestByJudge(records []py.Value) []py.Value { return newest(records, true) }
+
+func newest(records []py.Value, byJudge bool) []py.Value {
 	type k struct{ key, tier string }
 	best := map[k]int{}
 	var out []py.Value
 	for _, r := range records {
-		if r.Get("error").Truthy() || !r.Get("out").Truthy() {
+		if !Succeeded(r) || GivenUp(r) {
 			continue
 		}
-		kk := k{r.Get("key").S, r.Get("tier").S}
-		ts := func(v py.Value) float64 { f, _ := v.Get("ts").Or(py.Value{K: py.Int}).Num(); return f }
+		kk := k{key: r.Get("key").S}
+		if byJudge {
+			kk.tier = r.Get("tier").S
+		}
 		if i, ok := best[kk]; !ok {
 			best[kk] = len(out)
 			out = append(out, r)
-		} else if ts(r) >= ts(out[i]) {
+		} else if ResultTime(r) >= ResultTime(out[i]) {
 			out[i] = r
 		}
 	}
 	return out
 }
-
-// Latest keeps one record per (session, tier): the most recent successful one.
-func Latest(records []py.Value) []py.Value { return latest(records) }
 
 // MaskedTexts counts the texts of a record's events that are shown with a secret masked: every evidence quote,
 // the cited instruction quote, the suggested sentence and the summary.
@@ -54,6 +69,11 @@ func MaskedTexts(r py.Value) int {
 	}
 	return n
 }
+
+// InBase says whether a judged session counts for the rating: the person reacted to the agent's work and the judge
+// reached a verdict. Without a reaction a session can only come out as a miss or as undeterminable, never as fine, so
+// counting such misses would make the rate too high.
+func InBase(noReaction bool, verdict string) bool { return !noReaction && verdict != "undeterminable" }
 
 // ClipText collapses whitespace and shortens to n code points with "…".
 func ClipText(v py.Value, n int) string {
@@ -94,7 +114,7 @@ func (c *counter) value() py.Value {
 
 // Summarize aggregates judged records for the report (no model calls). Verdicts are recomputed in code.
 func Summarize(records []py.Value, quoteChars int) py.Value {
-	recs := latest(records)
+	recs := Latest(records)
 	verdicts, classes, details, sizes, models := newCounter(), newCounter(), newCounter(), newCounter(), newCounter()
 	clis := newCounter()
 	nPartial, omitted, nCustom, nUncertain, nMasked := 0, 0, 0, 0, 0
@@ -130,8 +150,16 @@ func Summarize(records []py.Value, quoteChars int) py.Value {
 			}
 			verdict = str(DerivedVerdict(out, s))
 		}
-		verdicts.add(verdict, 1)
-		models.add(r.Get("model").Or(r.Get("tier")), 1)
+		if !config.Legacy && !InBase(out.Get("no_user_reaction").Truthy(), verdict.S) { // as the report counts it
+			verdicts.add(str("undeterminable"), 1)
+		} else {
+			verdicts.add(verdict, 1)
+		}
+		if config.Legacy { // the reference counts the name as recorded
+			models.add(r.Get("model").Or(r.Get("tier")), 1)
+		} else {
+			models.add(str(ResultJudge(r)), 1)
+		}
 		if v := r.Get("rubric_version"); v.Truthy() {
 			rv[py.PyStr(v)] = true
 		}

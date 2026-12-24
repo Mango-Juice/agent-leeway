@@ -2,20 +2,20 @@ This is the basic report. It covers only money lost to habits.
 
 Your AI coding agents, overall: TOO EARLY   (2026-01-30 – 2026-03-01)
 
-  Did what you asked      not checked yet  The in-depth check has not been run for 1 Claude Code
-  sessions, 1 Codex sessions in this period.
-                          To run it: agent-leeway drift --since 30d (it shows what it would send and asks first)
-  Money wasted by habits  too little to judge yet  $0.22 of $4.11 · Cost is rated from $5 of
-  spend and 10 sessions; this period has 2 sessions.
+  Did what you asked    not checked yet  No in-depth result yet for 1 Claude Code session, 1
+  Codex session in this period.
+                        To run it: agent-leeway drift --since 30d (it shows what it would send and asks first)
+  Money lost to habits  too little to judge yet  $0.22 of $4.11 (at API list prices) · Cost is
+  rated from $5 of spend and 10 sessions; this period has 2 sessions.
 
-Fix first:
+First habit to fix:
   1. Once the visual check is done, compact or start a new session
-     9 screenshots left in the conversation cost about $0.22. One session alone cost about
-     $0.20.
+     9 screenshots left in the conversation cost about $0.22. More than half, about $0.20, came
+     from one session (20 Feb, trail-planner).
      Source: https://code.claude.com/docs/en/costs.md
 
 → <reports>/report-2026-03-01T0000.html
 
-Not checked in depth yet: 1 Claude Code sessions, 1 Codex sessions in this period. To see what would be checked (nothing is sent): agent-leeway drift --dry-run --since 30d
+No in-depth result yet: 1 Claude Code session, 1 Codex session in this period. To see what would be checked (nothing is sent): agent-leeway drift --dry-run --since 30d
 
 Run the in-depth check and add "did the agent do what you asked" to the report? It takes longer than the basic report.

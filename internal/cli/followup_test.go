@@ -33,4 +33,7 @@ func TestFollowUpQuotesArguments(t *testing.T) {
 	if !strings.Contains(got, "--project '$(touch pwned)' --since 30d --recheck --model codex=gpt-6.2-sol") || strings.Contains(got, "--yes") {
 		t.Errorf("follow-up: %s", got)
 	}
+	if got := followUp(o, ""); strings.Contains(got, "--model") {
+		t.Errorf("no model to name: %s", got)
+	}
 }

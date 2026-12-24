@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
@@ -25,7 +26,8 @@ import (
 //   - GENERIC: one tool result, in the order of the calls (the n-th result answers the n-th pending call). A
 //     command's result ends with "Command exited with code N.".
 //   - CHECKPOINT: a compaction; it carries the tokens of the summarizing call.
-//   - SYSTEM_MESSAGE, ERROR_MESSAGE: kept out of the turns.
+//   - SYSTEM_MESSAGE: a message of a program, as it says itself; a Note, not a turn.
+//   - ERROR_MESSAGE: kept out of the turns.
 //
 // A sub-agent (invoke_subagent) runs as a conversation of its own; the parent learns its id only from the call's
 // result text. LinkAgy, run after loading, marks those conversations as the parent's sub-agents.
@@ -35,12 +37,13 @@ var agyTypes = map[string]bool{"USER_INPUT": true, "PLANNER_RESPONSE": true, "GE
 	"SYSTEM_MESSAGE": true, "ERROR_MESSAGE": true}
 
 var (
-	agyExitRE    = py.Re(`Command exited with code (-?\d+)`)
-	agyRequestRE = regexp.MustCompile(`(?s)<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>`)
-	agySettingRE = regexp.MustCompile(`(?s)<USER_SETTINGS_CHANGE>\s*(.*?)\s*</USER_SETTINGS_CHANGE>`)
-	agySkillRE   = regexp.MustCompile(`(?s)<SKILL>.*?(?:invoked the \(([^()\n]{1,200})\) skill|use the "([^"\n]{1,200})" skill).*?</SKILL>`)
-	agySlashRE   = regexp.MustCompile(`^/[\p{L}\p{N}._:+@-]+(?:\s|$)`)
-	agyUUIDRE    = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	agyExitRE     = py.Re(`Command exited with code (-?\d+)`)
+	agyRequestRE  = regexp.MustCompile(`(?s)<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>`)
+	agySettingRE  = regexp.MustCompile(`(?s)<USER_SETTINGS_CHANGE>\s*(.*?)\s*</USER_SETTINGS_CHANGE>`)
+	agySkillRE    = regexp.MustCompile(`(?s)<SKILL>.*?(?:invoked the \(([^()\n]{1,200})\) skill|use the "([^"\n]{1,200})" skill).*?</SKILL>`)
+	agySlashRE    = regexp.MustCompile(`^/[\p{L}\p{N}._:+@-]+(?:\s|$)`)
+	agyOrcaHomeRE = regexp.MustCompile(`/orca/agy-sessions/[0-9a-f]{32}(/|$)`)
+	agyUUIDRE     = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 )
 
 // AgyConversation is the conversation id of a transcript path (the folder under brain/).
@@ -69,6 +72,7 @@ func ParseAgyWith(path, judgeDir string) (*File, error) {
 	var children []string
 	firstInput, judgeMarker, nInputs := true, false, 0
 	err := ReadLines(path, &st, func(o py.Value) {
+		b.line = st.line
 		if o.K != py.Obj {
 			st.NotObject++
 			return
@@ -97,11 +101,16 @@ func ParseAgyWith(path, judgeDir string) (*File, error) {
 				return
 			}
 			b.meta.typedPrompts++
-			b.turns = append(b.turns, Turn{TS: tsOf(ts), Kind: kind, Text: text})
+			b.turn(Turn{TS: tsOf(ts), Kind: kind, Text: text})
+		case "SYSTEM_MESSAGE":
+			if s := py.PyStr(o.Get("content").Or(py.String(""))); strings.TrimSpace(s) != "" {
+				b.program(tsOf(ts), s)
+			}
 		case "PLANNER_RESPONSE", "CHECKPOINT":
 			if typ.S == "CHECKPOINT" {
 				b.meta.nCompactions++
 			}
+			b.acted()
 			if o.Has("input_tokens") || o.Has("output_tokens") || o.Has("cache_read_tokens") {
 				// the compaction call itself re-reads the context to summarize it: not a cache miss either
 				b.addStep(ts, orZero(o.Get("input_tokens")), orZero(o.Get("cache_read_tokens")), 0, orZero(o.Get("output_tokens")), 0, compaction || typ.S == "CHECKPOINT")
@@ -117,10 +126,11 @@ func ParseAgyWith(path, judgeDir string) (*File, error) {
 				return
 			}
 			calls := o.Get("tool_calls")
-			if calls.K != py.Arr {
+			if calls.K != py.Arr || len(calls.A) == 0 {
 				if py.PyStr(o.Get("content").Or(py.String(""))) != "" {
 					b.meta.hasFinalMsg = true
 				}
+				b.working = false
 				return
 			}
 			step := b.lastStep()
@@ -212,17 +222,21 @@ func agyIsJudgeRequest(content string) bool {
 // agyDB is the conversation's database (<agy folder>/conversations/<id>.db, next to brain/) with its write-ahead log
 // (-wal) appended, nil when there is none. With max > 0, a database or -wal larger than max bytes gives nil too.
 func agyDB(transcript, conv string, max int64) []byte {
-	p := filepath.ToSlash(transcript)
-	i := strings.Index(p, "/brain/")
-	if i < 0 {
+	p, err := filepath.Abs(transcript) // <agy folder>/brain/<id>/.system_generated/logs/<transcript>
+	if err != nil {
 		return nil
 	}
-	db := filepath.FromSlash(p[:i] + "/conversations/" + conv + ".db")
-	if max > 0 {
-		for _, f := range []string{db, db + "-wal"} {
-			if fi, err := os.Stat(f); err == nil && fi.Size() > max {
-				return nil
-			}
+	brain := filepath.Join(filepath.Dir(p), "..", "..", "..")
+	if filepath.Base(brain) != "brain" {
+		return nil
+	}
+	db := filepath.Join(filepath.Dir(brain), "conversations", conv+".db")
+	for _, f := range []string{db, db + "-wal"} {
+		if config.IsAgyOrcaDir(brain) && linked(f, 3) { // as for a transcript there (agyTranscripts)
+			return nil
+		}
+		if fi, err := os.Stat(f); max > 0 && err == nil && fi.Size() > max {
+			return nil
 		}
 	}
 	b, err := os.ReadFile(db)
@@ -514,7 +528,7 @@ func DropAgyJudge(files []*File) ([]*File, int) {
 
 // AgyTurn is a user message as the turn keeps it: short marker lines for what the user did besides typing (a
 // setting change such as a switch to planning mode, a skill invoked), then the request. The judge excerpt moves the
-// markers under the request (drift.agyMarks), after clipping the request alone, so they are never cut off and never
+// markers under the request (SplitAgyTurn), after clipping the request alone, so they are never cut off and never
 // share a line with the excerpt's header tag. kind is "slash" when the request starts with a slash command.
 // Everything else in the message (the local time, the mentioned items' boilerplate) is left out.
 func AgyTurn(content string) (text, kind string) {
@@ -531,11 +545,11 @@ func AgyTurn(content string) (text, kind string) {
 			first = first[:i+1]
 		}
 		if first != "" {
-			marks = append(marks, "[setting change] "+first)
+			marks = append(marks, agySettingMark+first)
 		}
 	}
 	for _, m := range agySkillRE.FindAllStringSubmatch(content, -1) {
-		marks = append(marks, "[skill] "+m[1]+m[2])
+		marks = append(marks, agySkillMark+m[1]+m[2])
 	}
 	kind = "human"
 	if agySlashRE.MatchString(req) {
@@ -547,9 +561,31 @@ func AgyTurn(content string) (text, kind string) {
 	return strings.Join(append(marks, req), "\n"), kind
 }
 
+// The marks AgyTurn puts before the request.
+const (
+	agySettingMark = "[setting change] "
+	agySkillMark   = "[skill] "
+)
+
+// SplitAgyTurn splits an Antigravity CLI turn (AgyTurn) into the request and its marker lines. In the judge excerpt
+// the markers follow the request inside the same location: the location's first line, right after the "[U#]" header
+// and its tag, is always what the user typed, and a marker line stands alone (it can be quoted on its own, never run
+// together with the header tag).
+func SplitAgyTurn(text string) (request, marks string) {
+	lines := strings.Split(text, "\n")
+	i := 0
+	for i < len(lines) && (strings.HasPrefix(lines[i], agySettingMark) || strings.HasPrefix(lines[i], agySkillMark)) {
+		i++
+	}
+	if i == 0 || i == len(lines) {
+		return text, ""
+	}
+	return strings.Join(lines[i:], "\n"), strings.Join(lines[:i], "\n")
+}
+
 // agyCwd stands for the workspace the transcript does not record: the working folder most of a conversation's
 // commands ran in (the first on a tie), else the deepest folder holding every file it edited, else every file it
-// read (Antigravity's own folders and temporary ones left out; none at the filesystem root or at home).
+// read (Antigravity's own folders, Orca's agy homes and temporary ones left out; none at the filesystem root or at home).
 func agyCwd(calls []Call) NS {
 	n := map[string]int{}
 	best := ""
@@ -565,7 +601,7 @@ func agyCwd(calls []Call) NS {
 			continue
 		}
 		d := path.Dir(filepath.ToSlash(c.Path.S))
-		if strings.Contains(d, "/.gemini/") || strings.HasPrefix(d, "/tmp") || strings.HasPrefix(d, "/private/") || strings.HasPrefix(d, "/var/folders/") {
+		if strings.Contains(d, "/.gemini/") || agyOrcaHomeRE.MatchString(d) || strings.HasPrefix(d, "/tmp") || strings.HasPrefix(d, "/private/") || strings.HasPrefix(d, "/var/folders/") {
 			continue
 		}
 		switch c.Kind {
@@ -686,13 +722,10 @@ func LinkAgy(files []*File) {
 	}
 }
 
-// AgyStoredWorkspace is the workspace folder agy stored for a conversation in its database (next to the brain
-// folder: <agy folder>/conversations/<id>.db), read the way agyWorkspace reads it, or "" when it is unknown, is not
-// a folder that exists, or is your home folder. Unlike a working folder taken from the commands a conversation ran,
-// it is the folder agy itself started in.
-func AgyStoredWorkspace(brain, conv string) string {
-	if brain == "" || conv == "" || strings.ContainsAny(conv, `/\`) {
-		return ""
-	}
-	return agyWorkspace(filepath.Join(brain, conv, ".system_generated", "logs", "transcript_full.jsonl"), conv).S
+// AgyStoredWorkspace is the workspace folder agy stored for the conversation of a transcript in its database (next to
+// the brain folder the transcript is in: <agy folder>/conversations/<id>.db), read the way agyWorkspace reads it, or
+// "" when it is unknown, is not a folder that exists, or is your home folder. Unlike a working folder taken from the
+// commands a conversation ran, it is the folder agy itself started in.
+func AgyStoredWorkspace(transcript string) string {
+	return agyWorkspace(transcript, AgyConversation(transcript)).S
 }

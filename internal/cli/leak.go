@@ -38,6 +38,7 @@ type logOpts struct {
 	claudeDir  string
 	codexDir   string
 	agyDir     string
+	readFrom   time.Time // drift: read the logs from here, before the window it speaks of (zero = no)
 	agyFrom    time.Time // report: read the Antigravity CLI logs from here when earlier than the window (zero = no)
 	noArchived bool
 	workers    int
@@ -47,7 +48,7 @@ type logOpts struct {
 func addLogDirs(fs *flag.FlagSet, o *logOpts) {
 	fs.StringVar(&o.claudeDir, "claude-dir", "", "Claude Code transcripts folder (default: "+config.ClaudeDir()+")")
 	fs.StringVar(&o.codexDir, "codex-dir", "", "Codex sessions folder (default: "+config.CodexDir()+")")
-	fs.StringVar(&o.agyDir, "agy-dir", "", "Antigravity CLI conversations folder (default: "+config.AgyDir()+", read when it exists; settings \"agy\": false turns it off)")
+	fs.StringVar(&o.agyDir, "agy-dir", "", "Antigravity CLI conversations folder, read instead of the default ones (default: "+config.AgyStandardDir()+" and "+config.AgyOrcaPattern()+", read when they exist; settings \"agy\": false turns them off)")
 }
 
 func addCommon(fs *flag.FlagSet, o *logOpts) {
@@ -84,25 +85,38 @@ func (o *logOpts) dirs() (claude, codex string, codexDirs []string) {
 	return
 }
 
-// agy is the Antigravity CLI folder to read, or "" when it is not read: --agy-dir, settings.json "agy_dir",
-// LEEWAY_AGY_DIR and --tool agy always read it; otherwise it is read when the default folder exists, like the
-// Claude Code and Codex logs, unless settings.json says "agy": false.
-func (o *logOpts) agy() string {
-	st := config.UserSettings()
-	switch {
-	case o.agyDir != "":
-		return o.agyDir
-	case st.AgyDir != "":
-		return st.AgyDir
-	case os.Getenv("LEEWAY_AGY_DIR") != "" || o.tool == "agy" || (st.Agy != nil && *st.Agy):
-		return config.AgyDir()
-	case st.Agy != nil: // "agy": false
-		return ""
-	}
-	if fi, err := os.Stat(config.AgyDir()); err == nil && fi.IsDir() {
-		return config.AgyDir()
+// agyChosen is the Antigravity CLI folder the user named, read instead of the default ones: --agy-dir, then
+// settings.json "agy_dir", then LEEWAY_AGY_DIR ("" when none is named).
+func (o *logOpts) agyChosen() string {
+	for _, d := range []string{o.agyDir, config.UserSettings().AgyDir, os.Getenv("LEEWAY_AGY_DIR")} {
+		if d != "" {
+			return d
+		}
 	}
 	return ""
+}
+
+// agy are the Antigravity CLI folders to read, none when it is not read: when settings.json says "agy": false, unless the
+// command line asks for them (--agy-dir, --tool agy). Otherwise the folder the user named, or the default folders that
+// exist (config.AgyDefaultDirs), like the Claude Code and Codex logs. --tool agy and "agy": true ask for the default
+// ones: the standard folder is then given also when it cannot be looked at, or when no folder is found, so that reading
+// it says why.
+func (o *logOpts) agy() []string {
+	on := config.UserSettings().Agy
+	if on != nil && !*on && o.agyDir == "" && o.tool != "agy" {
+		return nil
+	}
+	if d := o.agyChosen(); d != "" {
+		return []string{d}
+	}
+	asked := o.tool == "agy" || (on != nil && *on)
+	dirs := config.AgyDefaultDirs()
+	if std := config.AgyStandardDir(); asked && !slices.Contains(dirs, std) {
+		if _, err := os.Stat(std); len(dirs) == 0 || err != nil && !os.IsNotExist(err) {
+			return append([]string{std}, dirs...)
+		}
+	}
+	return dirs
 }
 
 func (o *logOpts) cacheDir() string {
@@ -162,11 +176,16 @@ func loadTables(o *logOpts, from time.Time, errw io.Writer) (*pipeline.Tables, e
 	}
 	drift.AgyCache = o.cacheDir()
 	logs.AgyJudge.Dir, logs.AgyJudge.IDs = drift.AgyJudgeDir(), drift.AgyJudgeIDs(o.cacheDir()) // Leeway's own agy judge runs
-	agyFrom := from.Add(-24 * time.Hour)
+	epoch := func(t time.Time) float64 { return float64(t.Add(-24*time.Hour).UnixNano()) / 1e9 }
+	readFrom := from
+	if !o.readFrom.IsZero() {
+		readFrom = o.readFrom
+	}
+	agyFrom := readFrom.Add(-24 * time.Hour)
 	if !o.agyFrom.IsZero() && o.agyFrom.Add(-24*time.Hour).Before(agyFrom) {
 		agyFrom = o.agyFrom.Add(-24 * time.Hour)
 	}
-	srcs, folders := logs.DiscoverReport(logs.Discovery{CodexDirs: codexDirs, ClaudeDir: claude, AgyDir: o.agy(), SinceEpoch: float64(from.Add(-24*time.Hour).UnixNano()) / 1e9,
+	srcs, folders := logs.DiscoverReport(logs.Discovery{CodexDirs: codexDirs, ClaudeDir: claude, AgyDirs: o.agy(), SinceEpoch: epoch(from), ReadSinceEpoch: epoch(readFrom),
 		AgySinceEpoch: float64(agyFrom.UnixNano()) / 1e9})
 	oldestClaude, oldestAgy, err := reportFolders(o, folders, from, errw)
 	if err != nil {
@@ -205,6 +224,7 @@ func reportFolders(o *logOpts, folders []logs.Folder, from time.Time, errw io.Wr
 	total, inWindow := 0, 0
 	var newest, oldestClaude, oldestAgy int64
 	var problems []string
+	folders = o.sumOrcaHomes(folders, errw)
 	for i, f := range folders {
 		if o.tool != "" && f.Tool != o.tool {
 			continue
@@ -215,7 +235,7 @@ func reportFolders(o *logOpts, folders []logs.Folder, from time.Time, errw io.Wr
 			name += " (archived)"
 		}
 		if f.Err != nil {
-			explicit := (f.Tool == "claude" && exClaude) || (f.Tool == "codex" && exCodex && !archived) || (f.Tool == "agy" && o.agyDir != "")
+			explicit := (f.Tool == "claude" && exClaude) || (f.Tool == "codex" && exCodex && !archived) || (f.Tool == "agy" && o.agyChosen() != "")
 			switch {
 			case os.IsNotExist(f.Err) && (archived || !explicit):
 				if !archived {
@@ -243,7 +263,7 @@ func reportFolders(o *logOpts, folders []logs.Folder, from time.Time, errw io.Wr
 		if f.Tool == "claude" && f.Files > 0 {
 			oldestClaude = f.Oldest
 		}
-		if f.Tool == "agy" && f.Files > 0 {
+		if f.Tool == "agy" && f.Files > 0 && (oldestAgy == 0 || f.Oldest < oldestAgy) {
 			oldestAgy = f.Oldest
 		}
 	}
@@ -261,6 +281,33 @@ func reportFolders(o *logOpts, folders []logs.Folder, from time.Time, errw io.Wr
 		fmt.Fprintln(errw, py.Format(messages.Cli["claude_retention"], map[string]any{"date": time.Unix(0, oldestClaude).In(time.Local).Format("2006-01-02")}))
 	}
 	return oldestClaude, oldestAgy, nil
+}
+
+// sumOrcaHomes prints which agy homes of the Orca app could not be read, and puts the others (one per chat, so there
+// can be many) into one folder named by their pattern. Leeway found them itself, so one that cannot be read is
+// skipped, not an error. A folder the user named is left as it is.
+func (o *logOpts) sumOrcaHomes(folders []logs.Folder, errw io.Writer) []logs.Folder {
+	if o.agyChosen() != "" {
+		return folders
+	}
+	var out []logs.Folder
+	sum := logs.Folder{Tool: "agy", Dir: config.AgyOrcaPattern()}
+	read := 0
+	for _, f := range folders {
+		switch {
+		case f.Tool != "agy" || !config.IsAgyOrcaDir(f.Dir):
+			out = append(out, f)
+		case f.Err == nil:
+			sum.Add(f)
+			read++
+		case !os.IsNotExist(f.Err) && (o.tool == "" || o.tool == "agy"):
+			fmt.Fprintln(errw, py.Format(messages.Cli["folder_unreadable"], map[string]any{"tool": messages.Tool["agy"], "dir": f.Dir, "err": f.Err.Error()}))
+		}
+	}
+	if read > 0 {
+		out = append(out, sum)
+	}
+	return out
 }
 
 // warnStats reports what could not be used instead of dropping it silently.
@@ -293,9 +340,21 @@ type leakSet struct {
 	E                  *leak.Events // the events behind them, for per-tool sums without reading the tables again
 }
 
+// windowEnd is where the window of a report or a check made now ends: nothing later is in it, whatever the logs have (the
+// reference takes a minute more).
+func windowEnd(now time.Time) time.Time {
+	if config.Legacy {
+		return now.Add(time.Minute)
+	}
+	return now
+}
+
+// prevWindow is the start of the window before [since, now). report and drift both read the logs from there, so a
+// session that goes on in a second file is the same one, started by the same, in both.
+func prevWindow(since, now time.Time) time.Time { return since.Add(-now.Sub(since)) }
+
 func leakReports(o *logOpts, since, now time.Time, withPrev bool, errw io.Writer) (leakSet, *pipeline.Tables, error) {
-	span := now.Sub(since)
-	prevSince := since.Add(-span)
+	prevSince := prevWindow(since, now)
 	from := since
 	if withPrev {
 		from = prevSince
@@ -305,7 +364,7 @@ func leakReports(o *logOpts, since, now time.Time, withPrev bool, errw io.Writer
 		return leakSet{}, nil, err
 	}
 	E := leak.LoadEvents(tb, o.tool)
-	until := now.Add(time.Minute)
+	until := windowEnd(now)
 	loc := time.Local
 	run := func(s, u time.Time, origin string) *leak.Report { return leak.Compute(E, s, u, o.tool, origin, loc) }
 	x := leakSet{R: run(since, until, ""), H: run(since, until, "human"), A: run(since, until, "auto"), E: E}
@@ -346,7 +405,7 @@ func cmdLeak(args []string, out, errw io.Writer) int {
 	// window whose older transcripts Claude Code deleted would look like a drop in spend. Codex keeps its logs, so
 	// `--tool codex` keeps its comparison.
 	// The Antigravity CLI logs are held to the same rule.
-	prevStart := since.Add(-now.Sub(since))
+	prevStart := prevWindow(since, now)
 	dropped, droppedAgy := false, false
 	if x.P != nil && !config.Legacy && o.tool != "codex" && o.tool != "agy" && !claudeCovers(tb, prevStart, now) {
 		x.P, x.PH, x.PA, dropped = nil, nil, nil, true
@@ -430,10 +489,17 @@ func cmdPrivacy(args []string, out, errw io.Writer) int {
 	}
 	messages.SetLang(config.Language(o.lang)) // like the other commands: the flag, settings.json, then the system language
 	claude, _, codexDirs := o.dirs()
-	agy := o.agy()
-	agyRead := agy != ""
-	if agy == "" {
-		agy = py.Format(messages.Cli["privacy_agy_off"], map[string]any{"dir": config.AgyDir()})
+	dirs := o.agy()
+	agyRead := len(dirs) > 0
+	var agy string
+	switch {
+	case agyRead && o.agyChosen() != "":
+		agy = dirs[0]
+	case agyRead:
+		homes := slices.DeleteFunc(config.AgyOrcaDirs(), func(d string) bool { return filepath.Base(d) != "brain" }) // not the root, given when it cannot be listed
+		agy = py.Format(messages.Cli["privacy_agy_places"], map[string]any{"dir": config.AgyStandardDir(), "orca": config.AgyOrcaPattern(), "n": len(homes)})
+	default:
+		agy = py.Format(messages.Cli["privacy_agy_off"], map[string]any{"dir": config.AgyStandardDir(), "orca": config.AgyOrcaPattern()})
 	}
 	printOut(out, privacyLine(agyRead)) // with the agy logs read, it says where agy sessions are judged
 	src := "built in, read " + config.Prices().Read

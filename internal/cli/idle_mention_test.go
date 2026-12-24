@@ -63,7 +63,7 @@ func codexUnusedWith(t *testing.T, listOf func(i int) []logs.SkillLine, recs ...
 	tb := pipeline.FromFiles(files)
 	tb.Build()
 	var out []string
-	for _, x := range setupItems(&driftOpts{}, tb, now.AddDate(0, 0, -30), now) {
+	for _, x := range setupOf(&driftOpts{}, tb, now.AddDate(0, 0, -30), now) {
 		if x.Tool == "codex" && x.Idle != nil {
 			for _, g := range x.Idle.Groups {
 				out = append(out, g.Names...)

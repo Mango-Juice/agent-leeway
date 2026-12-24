@@ -6,12 +6,12 @@
 
 Leeway (`agent-leeway`) reads the Claude Code and Codex session logs on your computer (and the Antigravity CLI's, when it is installed) and tells you two things:
 
-- **Where money leaked**: cost wasted by habits, such as resuming a session after its prompt cache expired or letting the same command fail again and again
-- **Where the agent went off**: the moments you had to steer it back, and why
+- **Where money leaked**: cost lost to habits, such as resuming a session after its prompt cache expired or letting the same command fail again and again
+- **Why sessions went off**: the moments you had to steer it back, and why
 
 Then it shows what to fix first, in one report. It is a single executable for macOS, Linux and Windows.
 
-![The first screen of a report, made from the synthetic test logs in testdata/](docs/img/report-en.png)
+![The first screen of the example report, made from made-up sessions](docs/img/report-en.png)
 
 See a whole report: [example report](https://mango-juice.github.io/agent-leeway/), made from made-up sessions.
 
@@ -80,7 +80,7 @@ By default it looks at the last 30 days and judges at most the 50 most recent se
 
 `report` writes an HTML file and a Markdown file with the same content to `~/.cache/agent-leeway/reports` (`%LOCALAPPDATA%\agent-leeway\reports` on Windows), and prints a short summary. The report has:
 
-- an overall rating for cost and for drift, compared with the previous period and your last check (cost is rated from $5 of spend and 10 sessions)
+- an overall rating for cost and for drift, compared with the previous period and your last check (cost is rated from $5 of spend and 10 sessions, "did what you asked" from 10 sessions that could be judged)
 - the three changes that would help most, each labelled with its source, such as official docs or a study
 - what is going well
 - where the agent went off course, and where the money went, grouped by the habit behind it
@@ -89,7 +89,7 @@ By default it looks at the last 30 days and judges at most the 50 most recent se
 Each time you had to steer the agent back, the in-depth check names one of three causes:
 
 - the agent ignored an instruction it already had, or made its own mistake
-- your instruction was missing or unclear; you get a sentence to add to `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
+- your instruction was missing or unclear; when the same thing was missing in two or more sessions, you get a line to add to `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
 - the log is not enough to tell
 
 How the checks work: [docs/how-it-works.md](docs/how-it-works.md).
@@ -99,7 +99,7 @@ How the checks work: [docs/how-it-works.md](docs/how-it-works.md).
 - The cost check and `report` send nothing and cost nothing. They read the logs; for the Antigravity CLI, `report` also reads its instruction and rule files (`GEMINI.md`, `AGENTS.md`, `rules/*.md`) to count their bytes and check the frontmatter at the top, never keeping their text.
 - The in-depth check sends excerpts of the sessions you approve to Anthropic or OpenAI, through your own `claude` or `codex` CLI and login. The in-depth check of Antigravity CLI sessions is off by default, and whether Leeway's use is permitted is for Google to decide; you can choose to judge them with `claude`, `codex` or your own `agy` (`--model agy=...`, see [docs/privacy.md](docs/privacy.md#antigravity-cli-sessions-experimental-log-reading)).
 - It makes one call per session, plus one for Claude Code and one for Codex to group the results.
-- On a subscription, this uses your plan. With an API key, it costs about $0.15 to $0.35 per session (about $8 to $18 for the default 50).
+- On a subscription, this uses your plan. With an API key, it costs about $0.15 to $0.35 per session (about $8 to $18 for the default 50), measured with Claude Opus 5.5 and gpt-6.2-astra. Claude Opus 5.6, now the default for Claude Code sessions, has not been measured.
 
 `agent-leeway privacy` prints the folders it uses and everything that goes out. Details: [docs/privacy.md](docs/privacy.md).
 

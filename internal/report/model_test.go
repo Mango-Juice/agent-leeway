@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Mango-Juice/agent-leeway/internal/advice"
+	"github.com/Mango-Juice/agent-leeway/internal/drift"
 	"github.com/Mango-Juice/agent-leeway/internal/leak"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
@@ -16,6 +17,9 @@ import (
 type ev struct {
 	Loc, Rule, Cause, Size, Group, ILoc, IQuote, Quote, Fix, Summary string
 }
+
+// testRubric is the rubric version of the test records: judged with the input in use, as a check now writes it.
+const testRubric = "v-test+" + drift.TaskRevision
 
 func rec(t *testing.T, key, tool, project string, evs ...ev) py.Value {
 	t.Helper()
@@ -33,7 +37,7 @@ func rec(t *testing.T, key, tool, project string, evs ...ev) py.Value {
 		es = append(es, m)
 	}
 	r := map[string]any{"key": tool + ":" + key, "tool": tool, "tier": tier, "project": project, "derived": "agent_drift", "error": nil,
-		"rubric_version": "v-test", "out": map[string]any{"events": es, "verdict": "agent_drift"}, "verify": map[string]any{"quotes": len(es), "bad_quotes": 0}}
+		"rubric_version": testRubric, "out": map[string]any{"events": es, "verdict": "agent_drift"}, "verify": map[string]any{"quotes": len(es), "bad_quotes": 0}}
 	b, _ := json.Marshal(r)
 	v, err := py.Loads(string(b))
 	if err != nil {
@@ -45,7 +49,7 @@ func rec(t *testing.T, key, tool, project string, evs ...ev) py.Value {
 func model(t *testing.T, R *leak.Report, recs ...py.Value) *Model {
 	t.Helper()
 	return NewModel(Input{Leak: R, Records: recs, Advice: advice.Builtin(), Lang: "en", Now: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC),
-		Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC), PricesRead: "2026-11-22", BundledRubric: "v-test"})
+		Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC), PricesRead: "2026-11-22", BundledRubric: testRubric})
 }
 
 // drifts are the story's drift findings of a model (ranked, then the leftovers).
@@ -124,41 +128,6 @@ func sides(fs []*Finding) []string {
 	return out
 }
 
-// Only standing rules are copyable: a single correction never; a rule already in an instruction file (I#) no; a
-// draft on a missing-instruction event yes, labelled, de-duplicated; the catalogue's own lines as sourced.
-func TestCopyBlocksStandingRulesOnly(t *testing.T) {
-	t.Parallel()
-	m := model(t, nil, rec(t, "a", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: "never touch the schema", Quote: "I said no"}))
-	for _, f := range drifts(m) {
-		for _, c := range f.Copy {
-			for _, l := range c.Lines {
-				if strings.Contains(l.Text, "schema") {
-					t.Fatalf("a single correction is offered: %+v", l)
-				}
-			}
-		}
-	}
-	file := model(t, nil,
-		rec(t, "a", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "I3", IQuote: "keep the table", Quote: "q"}),
-		rec(t, "b", "claude", "q", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "I3", IQuote: "keep the table", Quote: "q"}))
-	f := find(drifts(file), "BROKE_FILE")
-	if f == nil || len(f.Copy) != 0 || f.AdviceID != "drift.BROKE_SAID.file" {
-		t.Fatalf("repeated I# rule: %+v", f)
-	}
-	draft := model(t, nil,
-		rec(t, "a", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "missing_or_ambiguous_instruction", Size: "minor", Quote: "q", Fix: "Always add a changelog entry."}),
-		rec(t, "b", "claude", "r", ev{Loc: "U2", Rule: "R2a", Cause: "missing_or_ambiguous_instruction", Size: "minor", Quote: "q", Fix: "Always add a changelog entry"}))
-	f = find(drifts(draft), "PROMPT")
-	if f == nil || len(f.Copy) != 1 || f.Copy[0].Project != "" || len(f.Copy[0].Lines) != 1 || f.Copy[0].Lines[0].Kind != "draft" || len(f.Copy[0].Lines[0].Refs) != 2 {
-		t.Fatalf("drafts de-duplicated into the user-level file: %+v", f)
-	}
-	fd := model(t, nil, rec(t, "a", "claude", "p", ev{Loc: "U1", Rule: "R6c", Cause: "agent_error", Size: "major", Quote: "q"}))
-	f = find(drifts(fd), "FALSE_DONE")
-	if f == nil || len(f.Copy) != 1 || f.Copy[0].Lines[0].Kind != "sourced" || f.Copy[0].Project != "" || f.Copy[0].Tool != "claude" {
-		t.Fatalf("sourced line: %+v", f)
-	}
-}
-
 // A finding shows the advice of the tools it came from (claude, then codex), and counter-evidence only for them.
 func TestPerToolAdvice(t *testing.T) {
 	t.Parallel()
@@ -227,10 +196,10 @@ func TestWarningSlots(t *testing.T) {
 		Since: time.Date(2027, 8, 1, 0, 0, 0, 0, time.UTC), Until: time.Date(2027, 9, 1, 0, 0, 0, 0, time.UTC), PricesRead: "2026-11-22", BundledRubric: "v-bundled"})
 	md, term := Markdown(m), Terminal(m, "", "")
 	for _, want := range []string{"The price table was last checked 2026-11-22", "The advice catalogue was last checked 2026-11-22", "Checked with your edited rubric v-test",
-		"Judge programs: claude 2.1.329.", "checked with 41,200 characters from the middle omitted", "could not be told apart", "partly checked", "origin unclear",
+		"To make this report again: rubric v-test+t3, claude 2.1.329.", "checked with 41,200 characters from the middle omitted", "could not be told apart", "partly checked", "may be an automated run",
 		"partly from sessions checked with the middle omitted"} {
 		if !strings.Contains(md, want) {
-			t.Errorf("Markdown lacks %q", want)
+			t.Errorf("Markdown lacks %q\n%s", want, md[max(0, len(md)-1500):])
 		}
 	}
 	for _, want := range []string{"! The price table", "! The advice catalogue", "! Checked with your edited rubric"} {
@@ -249,7 +218,7 @@ func TestKorean(t *testing.T) {
 	m := NewModel(Input{Records: []py.Value{rec(t, "a", "claude", "p", ev{Loc: "U1", Rule: "R6c", Cause: "agent_error", Size: "major", Quote: "q"})},
 		Advice: advice.Builtin(), Lang: "ko", Now: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)})
 	md := Markdown(m)
-	for _, want := range []string{"먼저 고칠 것", "다 됐다고 하면 확인 결과를 보여 달라고 하세요", "확인했다거나 테스트가 통과했다고 말할 때는", "판정 모델 요약", "찾아보기"} {
+	for _, want := range []string{"먼저 고칠 습관", "다 됐다고 하면 확인 결과를 보여 달라고 하세요", "판정 모델 요약", "찾아보기"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("Korean report lacks %q", want)
 		}

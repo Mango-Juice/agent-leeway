@@ -33,6 +33,8 @@ func fakeAgy(t *testing.T) (home, argv string) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("AppData", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("LEEWAY_JUDGE_CMD", "")
 	t.Setenv("LEEWAY_FAKE_MODE", "agy-cli")
 	t.Setenv("LEEWAY_FAKE_AGY", "")

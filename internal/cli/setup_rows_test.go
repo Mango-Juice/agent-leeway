@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Mango-Juice/agent-leeway/internal/drift"
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
 	"github.com/Mango-Juice/agent-leeway/internal/pipeline"
+	"github.com/Mango-Juice/agent-leeway/internal/report"
 )
 
 // A6, A7: the setup rows follow the report's sessions: --tool, --project, and direct conversations only unless
@@ -37,7 +39,7 @@ func TestSetupRowsFollowReportScope(t *testing.T) {
 	tb.Build()
 	rows := func(o driftOpts) map[string]int {
 		m := map[string]int{}
-		for _, x := range setupItems(&o, tb, now.AddDate(0, 0, -30), now) {
+		for _, x := range setupOf(&o, tb, now.AddDate(0, 0, -30), now) {
 			m[x.Tool+"/"+x.Kind] = x.K
 		}
 		return m
@@ -91,7 +93,7 @@ func TestSetupUsesCountEveryFile(t *testing.T) {
 	tb := pipeline.FromFiles(files)
 	tb.Build()
 	unused := map[string]string{}
-	for _, x := range setupItems(&driftOpts{}, tb, now.AddDate(0, 0, -30), now) {
+	for _, x := range setupOf(&driftOpts{}, tb, now.AddDate(0, 0, -30), now) {
 		if x.Idle != nil {
 			var ns []string
 			for _, g := range x.Idle.Groups {
@@ -136,7 +138,7 @@ func TestSetupUsesSessionStraddlingTheWindow(t *testing.T) {
 	add("long", since.AddDate(0, 0, -5).UnixNano(), since.AddDate(0, 0, 1).UnixNano(), logs.Setup{SkillUses: map[string]int{"gif-maker": 1}}, false)
 	tb := pipeline.FromFiles(files)
 	tb.Build()
-	for _, x := range setupItems(&driftOpts{}, tb, since, now) {
+	for _, x := range setupOf(&driftOpts{}, tb, since, now) {
 		if x.Idle != nil {
 			var ns []string
 			for _, g := range x.Idle.Groups {
@@ -147,4 +149,13 @@ func TestSetupUsesSessionStraddlingTheWindow(t *testing.T) {
 			}
 		}
 	}
+}
+
+// setupOf is setupItems for the sessions a report with these options is about.
+func setupOf(o *driftOpts, tb *pipeline.Tables, since, now time.Time) []report.SetupItem {
+	var tools []string
+	if o.tool != "" {
+		tools = []string{o.tool}
+	}
+	return setupItems(o, tb, drift.Select(tb, since, now.Add(time.Minute), tools, o.project, o.includeAuto, 0), since, now)
 }

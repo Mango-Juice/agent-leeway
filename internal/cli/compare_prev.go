@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -36,16 +37,17 @@ const keepDays = 400
 //     filters) against the most recent earlier check record with the same selection, scope, window length, judging
 //     model family and rubric, at most 60 days old and sharing no session.
 //
-// Windows under a day: nil. all is every cached result, read once by the caller.
-func compareWithPrevious(o *driftOpts, tb *pipeline.Tables, x leakSet, m *report.Model, since, now time.Time, tools []string, inWin map[string]int, curKeys map[string]bool, all []py.Value) *report.Compare {
+// Windows under a day: nil. judged are the results of the window's sessions, per judge; all is every cached result,
+// read once by the caller.
+func compareWithPrevious(o *driftOpts, tb *pipeline.Tables, copies *drift.Copies, x leakSet, judged []*report.Record, since, now time.Time, inWin map[string]int, all []py.Value) *report.Compare {
 	span := now.Sub(since)
 	if span < report.CmpMinHours*time.Hour {
 		return nil
 	}
 	hours := int(math.Round(span.Hours()))
-	prevSince := since.Add(-span)
+	prevSince := prevWindow(since, now)
 	c := &report.Compare{Hours: hours, CostArgs: map[string]any{}, DriftArgs: map[string]any{}}
-	until := now.Add(time.Minute)
+	until := windowEnd(now)
 	ev := map[string]*leak.Events{"claude": x.E.ForTool("claude"), "codex": x.E.ForTool("codex"), "agy": x.E.ForTool("agy")}
 	agg := func(tool string, s, u time.Time) report.Agg {
 		return report.AggOf(leak.Compute(ev[tool], s, u, tool, "", time.Local))
@@ -74,7 +76,7 @@ func compareWithPrevious(o *driftOpts, tb *pipeline.Tables, x leakSet, m *report
 	if o.project != "" {
 		c.DriftArgs["project"] = o.project
 	}
-	c.Drift, c.DriftWhy = driftCompare(cache, o.store, src, tb, m.Records, all, now, hours, inWin, scopeOf(cache, o), c.DriftArgs)
+	c.Drift, c.DriftWhy = driftCompare(cache, o.store, src, tb, copies, judged, all, now, hours, inWin, scopeOf(cache, o), c.DriftArgs)
 	return c
 }
 
@@ -89,7 +91,7 @@ func costCompare(cache string, src map[string]string, claudePrev, saving bool, n
 	}
 	if claudePrev {
 		// the previous window from the logs, which hold the Antigravity CLI's part too when its logs reach back
-		if _, ok := agyFor(since.Add(now.Sub(since)*-1), since); !ok {
+		if _, ok := agyFor(prevWindow(since, now), since); !ok {
 			return nil, "cmp_why_cost_agy"
 		}
 		if c := report.CostSide(nowAll, prevAll); c != nil {
@@ -158,8 +160,9 @@ func costCompare(cache string, src map[string]string, claudePrev, saving bool, n
 // driftCompare is the in-depth side: per tool, the current checked sessions against the baseline check. Two tools are
 // combined when both compare with one check run; otherwise the one that can be compared is named (no card line) and
 // one line says why the other is not.
-func driftCompare(cache string, store *compareStore, src map[string]string, tb *pipeline.Tables, cur []*report.Record, all []py.Value, now time.Time, hours int, inWin map[string]int, scope string, args map[string]any) (*report.CmpSide, string) {
+func driftCompare(cache string, store *compareStore, src map[string]string, tb *pipeline.Tables, copies *drift.Copies, cur []*report.Record, all []py.Value, now time.Time, hours int, inWin map[string]int, scope string, args map[string]any) (*report.CmpSide, string) {
 	recs := loadChecks(cache)
+	misled := givenUpSessions(all)
 	var tools []string
 	for _, t := range config.RecordedTools() {
 		if hasTool(cur, t) {
@@ -177,19 +180,22 @@ func driftCompare(cache string, store *compareStore, src map[string]string, tb *
 	}
 	got := map[string]res{}
 	for _, t := range tools {
-		recs = deriveChecks(cache, store, src[t], t, tb, all, recs) // records an earlier version's checks left only in the cache
+		recs = deriveChecks(cache, store, src[t], t, tb, copies, all, recs) // records an earlier version's checks left only in the cache
 		var mine []*report.Record
 		for _, r := range cur {
 			if r.Tool == t {
 				mine = append(mine, r)
 			}
 		}
-		cr, why, a := currentCheck(t, src[t], mine, recs, hours, inWin[t], scope)
+		cr, why, a := currentCheck(t, src[t], mine, recs, misled, all, hours, inWin[t], scope)
 		if cr == nil {
 			got[t] = res{why: why, args: a}
 			continue
 		}
-		b, why, a := report.PickCheck(cr, recs, now)
+		b, why, a := report.PickCheck(cr, withoutMisledRubric(recs, misled), now)
+		if why == "cmp_first" && cr.AsBase == 0 { // the next report will not compare with this check
+			why = ""
+		}
 		r := res{cur: cr, base: b, why: why, args: a}
 		if b != nil {
 			if r.side = report.DriftCompare(cr, b); r.side == nil {
@@ -197,6 +203,15 @@ func driftCompare(cache string, store *compareStore, src map[string]string, tb *
 			}
 		}
 		got[t] = r
+	}
+	// nor with one too small: two tools checked in one run count together, as they will be compared
+	ca, cx := got["claude"].cur, got["codex"].cur
+	together := ca != nil && cx != nil && ca.AsBase > 0 && cx.AsBase > 0 && absDur(ca.CheckedAt.Sub(cx.CheckedAt)) < 2*time.Hour
+	for _, t := range tools {
+		if r := got[t]; r.why == "cmp_first" && (together && ca.AsBase+cx.AsBase < report.CmpMinDetail || !together && r.cur.AsBase < report.CmpMinDetail) {
+			r.why = ""
+			got[t] = r
+		}
 	}
 	// two tools whose baselines come from one check run: their totals are compared (the thresholds apply to the totals)
 	if len(tools) == 2 && got["claude"].base != nil && got["codex"].base != nil &&
@@ -206,8 +221,9 @@ func driftCompare(cache string, store *compareStore, src map[string]string, tb *
 		if side == nil {
 			return nil, "cmp_why_few"
 		}
-		side.Updated = a.side != nil && a.side.Updated || b.side != nil && b.side.Updated
-		side.OtherModel = a.side != nil && a.side.OtherModel || b.side != nil && b.side.OtherModel
+		aNew, aOther := report.JudgeChange(a.cur, a.base) // per tool, also for one too small to compare alone
+		bNew, bOther := report.JudgeChange(b.cur, b.base)
+		side.Updated, side.OtherModel = aNew || bNew, aOther || bOther
 		side.Pill = side.Pill && !side.Updated && !side.OtherModel
 		return side, ""
 	}
@@ -227,19 +243,99 @@ func driftCompare(cache string, store *compareStore, src map[string]string, tb *
 				other = t
 			}
 		}
-		side.Tool, side.Pill, side.Other = ok[0], false, other
+		side.Tool, side.Pill = ok[0], false
 		o := got[other]
 		side.OtherWhy, side.OtherArgs = o.why, o.args
-		if o.side != nil || o.why == "" { // both comparable, but against checks made on different days
+		if o.side != nil { // both comparable, but against checks made on different days
 			side.OtherWhy = "cmp_why_other_day"
+		}
+		if side.OtherWhy != "" { // without a known reason none is given
+			side.Other = other
 		}
 		return side, ""
 	}
 	r := got[tools[0]]
+	if r.why == "" && len(tools) == 2 { // nothing to say of the first
+		r = got[tools[1]]
+	}
 	for k, v := range r.args {
 		args[k] = v
 	}
 	return nil, r.why
+}
+
+// givenUpSessions are the sessions with a judgment given up because its input was untrue (drift.GivenUp).
+func givenUpSessions(all []py.Value) map[string]bool {
+	m := map[string]bool{}
+	for _, r := range all {
+		if drift.GivenUp(r) {
+			m[r.Get("key").S] = true
+		}
+	}
+	return m
+}
+
+// oneJudgeCovers says whether one judge's results (judged, from oneJudge) cover every session of the window that
+// counts as checked under rubric, whoever judged it, and every one whose judgment was given up. raw are the window's
+// stored results, oldest first. A check without them would be a biased part of the window: after the correction, just
+// the sessions that had a serious finding. A session this judge tried last and failed on is not missing, nor is one
+// whose log is gone (it is not in the window).
+func oneJudgeCovers(judged, recs []*report.Record, raw []py.Value, tier, rubric string) bool {
+	covered := map[string]bool{}
+	mine := judgedBy(tier)
+	for _, r := range raw {
+		covered[r.Get("key").S] = mine(r.Get("tier").S, r.Get("requested_tier").S) && r.Get("error").Truthy() && r.Get("rubric_version").S == rubric
+	}
+	for _, r := range judged {
+		covered[r.Key] = true
+	}
+	for _, r := range recs {
+		if drift.CountsUnder(r.RubricVersion, rubric) && !covered[r.Key] {
+			return false
+		}
+	}
+	for k := range givenUpSessions(raw) {
+		if !covered[k] {
+			return false
+		}
+	}
+	return true
+}
+
+// checkedSince says whether a session of keys got a result after check c was saved: a later check was not saved
+// (oneJudgeCovers), so c is an older judgment of this report's sessions and does not stand for them.
+// A record of a version that did not keep LastResult was saved after every check of that version, so only results of
+// a later rubric version are later. other: another model gave one of them; updated: one has another rubric version.
+func checkedSince(c *report.CheckAgg, keys map[string]bool, all []py.Value) (since, other, updated bool) {
+	for _, r := range all {
+		if !keys[r.Get("key").S] || !drift.Succeeded(r) {
+			continue
+		}
+		ts := drift.ResultTime(r)
+		ver := r.Get("rubric_version").S
+		if c.LastResult > 0 && ts > c.LastResult || c.LastResult == 0 && ver != c.Rubric && drift.CountsUnder(c.Rubric, ver) {
+			since, other, updated = true, other || r.Get("tier").S != c.Tier, updated || ver != c.Rubric
+		}
+	}
+	return since, other, updated
+}
+
+// countsMisled says whether a check's saved numbers may count a given-up judgment: it was made with a rubric version
+// before the correction and has such a session.
+func countsMisled(c *report.CheckAgg, misled map[string]bool) bool {
+	return drift.BeforeCorrection(c.Rubric) && slices.ContainsFunc(c.Keys, func(k string) bool { return misled[k] })
+}
+
+// withoutMisledRubric is recs with no rubric version on the checks that count a given-up judgment, so that none of
+// them is a baseline (cmp_why_judge): the corrected sessions would look like the user's improvement.
+func withoutMisledRubric(recs []report.CheckAgg, misled map[string]bool) []report.CheckAgg {
+	out := slices.Clone(recs)
+	for i := range out {
+		if countsMisled(&out[i], misled) {
+			out[i].Rubric = ""
+		}
+	}
+	return out
 }
 
 func absDur(d time.Duration) time.Duration {
@@ -252,13 +348,19 @@ func absDur(d time.Duration) time.Duration {
 // currentCheck is this report's checked sessions of one tool as a check, taken from the check record that made them
 // (the most recent record sharing a session with them): only that record's judge and rubric count, one result per
 // session, through this report's own filters. nil, with a reason, when this report cannot stand for that check: no
-// record ("" reason: nothing was stored), sessions checked with more than one model family, another scope or window.
-func currentCheck(tool, src string, mine []*report.Record, recs []report.CheckAgg, hours, inWindow int, scope string) (*report.CheckAgg, string, map[string]any) {
+// record ("" reason: nothing was stored), sessions checked with more than one model or again since that record,
+// another scope or window.
+func currentCheck(tool, src string, mine []*report.Record, recs []report.CheckAgg, misled map[string]bool, all []py.Value, hours, inWindow int, scope string) (*report.CheckAgg, string, map[string]any) {
 	keys := map[string]bool{}
-	families := map[string]bool{}
+	families, models := map[string]bool{}, map[string]bool{}
 	for _, r := range mine {
 		keys[r.Key] = true
-		families[report.ModelFamily(r.Tier, r.Model)] = true
+	}
+	for _, r := range drift.Latest(all) { // the one that stands for each session, not one it replaced
+		if keys[r.Get("key").S] {
+			models[r.Get("tier").S] = true
+			families[report.ModelFamily(r.Get("tier").S, drift.ResultModel(r))] = true
+		}
 	}
 	var made *report.CheckAgg
 	for i := range recs {
@@ -275,24 +377,38 @@ func currentCheck(tool, src string, mine []*report.Record, recs []report.CheckAg
 			}
 		}
 	}
+	since, other, updated := false, false, false
+	if made != nil {
+		since, other, updated = checkedSince(made, keys, all)
+	}
 	switch {
-	case made == nil:
+	case made == nil && len(models) < 2:
 		return nil, "", nil
-	case len(families) > 1:
+	case made == nil || len(families) > 1 || other:
 		return nil, "cmp_why_mixed", nil
 	case made.WindowHours != hours:
 		return nil, "cmp_why_report_window", map[string]any{"then": made.WindowHours / 24, "now": hours / 24}
 	case made.Scope != scope:
 		return nil, "cmp_why_report_scope", nil
+	case updated: // the same model, another rubric version
+		return nil, "cmp_why_judge", nil
+	case since:
+		return nil, "", nil
 	}
 	judged := oneJudge(mine, made.Tier, made.Rubric)
-	n, serious, kinds := report.AggChecks(judged)
 	cur := *made
-	cur.Checked, cur.Serious, cur.Kinds, cur.Keys = n, serious, kinds, nil
+	if countsMisled(made, misled) { // counted again here without them: comparable with no saved check
+		cur.Rubric = made.Rubric + " corrected"
+	}
+	if cur.AsBase = 0; cur.Rubric == made.Rubric {
+		cur.AsBase = max(made.Base, 0)
+	}
+	cur.Count(judged)
+	cur.Keys = nil
 	for _, r := range judged {
 		cur.Keys = append(cur.Keys, r.Key)
 	}
-	cur.InWindow = max(inWindow, n)
+	cur.InWindow = max(inWindow, cur.Checked)
 	return &cur, "", nil
 }
 
@@ -379,14 +495,26 @@ func loadChecks(cache string) []report.CheckAgg {
 	for {
 		line, err := readLine(rd, 4<<20)
 		if line != nil {
-			var r report.CheckAgg
-			if json.Unmarshal(line, &r) == nil && r.Tool != "" && r.Checked >= 0 && r.Serious >= 0 && r.Serious <= r.Checked {
+			r := report.CheckAgg{Base: -1} // stays so for a record that does not have it
+			if json.Unmarshal(line, &r) == nil && r.Tool != "" && r.Serious >= 0 && r.Serious <= r.Checked && r.Base <= r.Checked && (r.Base < 0 || r.Serious <= r.Base) {
+				normalizeJudge(&r)
 				out = append(out, r)
 			}
 		}
 		if err != nil {
 			return out
 		}
+	}
+}
+
+// normalizeJudge names a stored check's judge as the results it counts are read now (LoadResults, report.Records). No
+// model stays none: several models judged that check (earlier versions saved those too), or the model is unknown.
+func normalizeJudge(r *report.CheckAgg) {
+	r.Family = report.ModelFamily(r.Tier, r.Model)
+	tier := r.Tier
+	r.Tier = drift.RecordTier(tier, r.Model)
+	if r.Model != "" {
+		r.Model = drift.JudgedModel(tier, r.Model)
 	}
 }
 
@@ -478,13 +606,13 @@ func appendChecks(cache string, now time.Time, recs ...report.CheckAgg) error {
 }
 
 // saveCheckRecords writes, after an in-depth check, one record per tool that this run judged at least one session
-// of (a result written since runStart): the window's checked sessions in numbers (counts, kinds, ids), the window,
+// of (a result written since runStart), when one judging model covers the tool's checked sessions: the window's checked sessions in numbers (counts, kinds, ids), the window,
 // the selection (the N most recent not checked yet), the scope and the judge.
-func saveCheckRecords(o *driftOpts, tb *pipeline.Tables, since, now time.Time, tiers map[string]string, rb *drift.Rubric, runStart float64) {
+func saveCheckRecords(o *driftOpts, tb *pipeline.Tables, copies *drift.Copies, since, now time.Time, tiers map[string]string, rb *drift.Rubric, runStart float64) {
 	cache := o.cacheDir()
 	src := snapSources(&o.logOpts)
-	results := drift.LoadResults(cache)
 	scope := scopeOf(cache, o)
+	results := copies.ReadSince(copies.LoadResults(cache), since, windowEnd(now))
 	var out []report.CheckAgg
 	for _, tool := range config.RecordedTools() {
 		tier, ok := tiers[tool]
@@ -493,8 +621,7 @@ func saveCheckRecords(o *driftOpts, tb *pipeline.Tables, since, now time.Time, t
 		}
 		judgedNow := false
 		for _, r := range results {
-			ts, _ := r.Get("ts").Or(py.Value{K: py.Int}).Num()
-			if r.Get("tool").S == tool && ts >= runStart && !r.Get("error").Truthy() && r.Get("out").Truthy() {
+			if r.Get("tool").S == tool && drift.ResultTime(r) >= runStart && drift.Succeeded(r) {
 				judgedNow = true
 				break
 			}
@@ -502,29 +629,23 @@ func saveCheckRecords(o *driftOpts, tb *pipeline.Tables, since, now time.Time, t
 		if !judgedNow {
 			continue
 		}
-		sel := drift.Select(tb, since, now.Add(time.Minute), []string{tool}, o.project, o.includeAuto, 0)
+		sel := copies.Sessions(drift.Select(tb, since, windowEnd(now), []string{tool}, o.project, o.includeAuto, 0), drift.Read(results))
 		last := map[string]time.Time{}
 		for _, s := range sel {
 			last[s.Key] = time.Unix(0, s.Last)
 		}
-		var raw []py.Value
-		for _, r := range results {
-			if _, in := last[r.Get("key").S]; in {
-				raw = append(raw, r)
-			}
-		}
-		order := make([]string, 0, len(sel))
-		for _, s := range sel {
-			order = append(order, s.Key)
-		}
-		recs, _ := report.Records(drift.InSessionOrder(raw, order), 0)
+		raw, _ := copies.Results(results, sel)
+		recs := report.RecordsByJudge(drift.ResultsInOrder(raw, sel))
 		mine := oneJudge(recs, tier, rb.Version)
-		if len(mine) == 0 {
+		if len(mine) == 0 || !oneJudgeCovers(mine, recs, raw, tier, rb.Version) {
 			continue
 		}
-		n, serious, kinds := report.AggChecks(mine)
 		r := report.CheckAgg{Tool: tool, CheckedAt: now.UTC(), WindowStart: since.UTC(), WindowHours: int(math.Round(now.Sub(since).Hours())),
-			Checked: n, Serious: serious, Kinds: kinds, InWindow: len(sel), Tier: tier, Rubric: rb.Version, Rule: o.maxSessions, Scope: scope, Source: src[tool]}
+			InWindow: len(sel), Tier: tier, Rubric: rb.Version, Rule: o.maxSessions, Scope: scope, Source: src[tool]}
+		r.Count(mine)
+		for _, x := range raw {
+			r.LastResult = max(r.LastResult, drift.ResultTime(x))
+		}
 		models := map[string]bool{}
 		for _, x := range mine {
 			r.Keys = append(r.Keys, x.Key)
@@ -540,10 +661,11 @@ func saveCheckRecords(o *driftOpts, tb *pipeline.Tables, since, now time.Time, t
 				r.Tier = x.Tier
 			}
 		}
-		if len(models) == 1 {
-			for k := range models {
-				r.Model = k
-			}
+		if len(models) > 1 { // an alias ("opus@latest") that moved to a new version: two judges
+			continue
+		}
+		for k := range models {
+			r.Model = k
 		}
 		r.Family = report.ModelFamily(r.Tier, r.Model)
 		out = append(out, r)
@@ -551,12 +673,21 @@ func saveCheckRecords(o *driftOpts, tb *pipeline.Tables, since, now time.Time, t
 	o.store.unsaved(appendChecks(cache, now, out...))
 }
 
-// oneJudge keeps one record per session: the one judged with this tier (or answered for it) and rubric.
+// judgedBy says whether a result is of the judge asked for as tier: by its own tier (RecordTier, what LoadResults calls
+// it), or by the tier that was asked for when the CLI answered with another model.
+func judgedBy(tier string) func(got, requested string) bool {
+	key := drift.RecordTier(tier, "")
+	return func(got, requested string) bool { return got == key || requested == tier }
+}
+
+// oneJudge keeps one record per session: the one judged with this tier (or answered for it) and rubric, or with an
+// earlier rubric version that counts as this one (drift.CountsUnder).
 func oneJudge(recs []*report.Record, tier, rubric string) []*report.Record {
 	by := map[string]*report.Record{}
 	var keys []string
+	mine := judgedBy(tier)
 	for _, r := range recs {
-		if (r.Tier != tier && r.RequestedTier != tier) || r.RubricVersion != rubric {
+		if !mine(r.Tier, r.RequestedTier) || !drift.CountsUnder(r.RubricVersion, rubric) {
 			continue
 		}
 		if _, ok := by[r.Key]; !ok {
@@ -577,7 +708,7 @@ func oneJudge(recs []*report.Record, tier, rubric string) []*report.Record {
 // sessions are exactly the min(50, N) most recent of the N sessions of that window, none checked before it, with one
 // judge and one rubric. Anything else (another --since or --max-sessions, the rest of a continued check, results
 // from other log folders or a made-up clock) is left: that user simply starts fresh.
-func deriveChecks(cache string, store *compareStore, src, tool string, tb *pipeline.Tables, all []py.Value, recs []report.CheckAgg) []report.CheckAgg {
+func deriveChecks(cache string, store *compareStore, src, tool string, tb *pipeline.Tables, copies *drift.Copies, all []py.Value, recs []report.CheckAgg) []report.CheckAgg {
 	known := map[string]bool{}
 	for _, r := range recs {
 		if r.Tool == tool && r.Source == src {
@@ -592,11 +723,10 @@ func deriveChecks(cache string, store *compareStore, src, tool string, tb *pipel
 	}
 	var items []item
 	for _, r := range all {
-		if r.Get("tool").S != tool || r.Get("error").Truthy() || !r.Get("out").Truthy() {
+		if r.Get("tool").S != tool || !drift.Succeeded(r) {
 			continue
 		}
-		ts, _ := r.Get("ts").Or(py.Value{K: py.Int}).Num()
-		items = append(items, item{r, ts})
+		items = append(items, item{r, drift.ResultTime(r)})
 	}
 	if len(items) == 0 {
 		return recs
@@ -613,12 +743,12 @@ func deriveChecks(cache string, store *compareStore, src, tool string, tb *pipel
 	var add []report.CheckAgg
 	for _, run := range runs {
 		var raw []py.Value
-		keys, shared := map[string]bool{}, false
+		keys, skip := map[string]bool{}, false
 		for _, it := range run {
 			raw = append(raw, it.v)
 			k := it.v.Get("key").S
 			keys[k] = true
-			shared = shared || known[k]
+			skip = skip || known[k] || drift.GivenUp(it.v) // a run with a given-up judgment is not whole
 		}
 		prior := checkedBefore
 		checkedBefore = map[string]bool{}
@@ -628,12 +758,12 @@ func deriveChecks(cache string, store *compareStore, src, tool string, tb *pipel
 		for k := range keys {
 			checkedBefore[k] = true
 		}
-		if shared {
+		if skip {
 			continue
 		}
 		at := time.Unix(int64(run[len(run)-1].ts), 0).UTC()
 		start := time.Unix(int64(run[0].ts), 0).UTC()
-		sel := drift.Select(tb, start.Add(-30*24*time.Hour), start.Add(time.Minute), []string{tool}, "", false, 0) // most recent first
+		sel := drift.Select(tb, start.Add(-30*24*time.Hour), start, []string{tool}, "", false, 0) // most recent first
 		if len(sel) == 0 {
 			continue
 		}
@@ -652,7 +782,8 @@ func deriveChecks(cache string, store *compareStore, src, tool string, tb *pipel
 		if !same {
 			continue
 		}
-		rs, _ := report.Records(raw, 0)
+		counted, _ := copies.Results(raw, sel)
+		rs := report.RecordsByJudge(counted)
 		tiers, models, rubrics := map[string]bool{}, map[string]bool{}, map[string]bool{}
 		for _, r := range rs {
 			tiers[r.Tier], models[r.Model], rubrics[r.RubricVersion] = true, true, true
@@ -660,9 +791,9 @@ func deriveChecks(cache string, store *compareStore, src, tool string, tb *pipel
 		if len(rs) == 0 || len(tiers) != 1 || len(models) != 1 || len(rubrics) != 1 {
 			continue
 		}
-		n, serious, kinds := report.AggChecks(rs)
-		r := report.CheckAgg{Tool: tool, CheckedAt: at, WindowStart: start.Add(-30 * 24 * time.Hour), WindowHours: 720, Checked: n, Serious: serious,
-			Kinds: kinds, InWindow: len(sel), Tier: rs[0].Tier, Model: rs[0].Model, Rubric: rs[0].RubricVersion, Rule: 50, Scope: "all", Source: src, Derived: true}
+		r := report.CheckAgg{Tool: tool, CheckedAt: at, WindowStart: start.Add(-30 * 24 * time.Hour), WindowHours: 720,
+			InWindow: len(copies.Sessions(sel, drift.Read(raw))), Tier: rs[0].Tier, Model: rs[0].Model, Rubric: rs[0].RubricVersion, Rule: 50, Scope: "all", Source: src, Derived: true, LastResult: run[len(run)-1].ts}
+		r.Count(rs)
 		r.Family = report.ModelFamily(r.Tier, r.Model)
 		last := map[string]time.Time{}
 		for _, s := range sel {

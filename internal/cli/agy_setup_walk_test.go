@@ -31,12 +31,13 @@ func TestAgySetupWalksBackToAStoredWorkspace(t *testing.T) {
 	tb := &pipeline.Tables{}
 	var chosen []drift.Selected
 	for _, c := range []string{"c1", "c2", "c3", "c4", "q1"} { // newest first; q is another project
-		tb.Threads = append(tb.Threads, logs.Thread{Tool: "agy", ThreadID: c, SessionID: logs.Some(c)})
+		tb.Threads = append(tb.Threads, logs.Thread{Tool: "agy", ThreadID: c, SessionID: logs.Some(c),
+			File: filepath.Join(brain, c, ".system_generated", "logs", "transcript_full.jsonl")})
 		chosen = append(chosen, drift.Selected{Key: "agy:" + c, Tool: "agy", Project: c[:1]})
 	}
 	o := &driftOpts{}
 	o.agyDir = brain
-	items := agySetup(o, tb, chosen, time.Now())
+	items := agySetup(tb, chosen, time.Now())
 	if len(items) != 1 || items[0].Kind != "rulesize" || items[0].Project != "c" || items[0].N != 30000 {
 		t.Fatalf("rows: %+v", items)
 	}

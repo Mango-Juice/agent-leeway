@@ -1,10 +1,12 @@
 package pipeline
 
 import (
-	"github.com/Mango-Juice/agent-leeway/internal/config"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
 )
 
@@ -28,15 +30,13 @@ type SessionOrigin struct {
 	SessionOrigin               string
 }
 
-// OrcaMarkers are phrases of an orchestrator's dispatched-worker preamble.
+// OrcaMarkers are the reference's phrases of a dispatched worker's preamble (parity tests).
 var OrcaMarkers = []string{"You are a dispatched worker", "You are working inside Orca"}
 
 var autoTriggers = map[string]string{"automation_heartbeat_scheduled": "auto:heartbeat", "goal": "auto:goal"}
 
-// BuildOrigin classifies sessions and responses (origin.classify). Rules, first match wins:
-// session: auto:orca_worker (worker preamble in a user prompt), auto:codex_exec, auto:orca_codex,
-// auto:agent_opened (Codex session without a user root opened by an agent); response (human sessions only):
-// auto:heartbeat, auto:goal; sub-agent threads take the class of the root turn running when they started.
+// BuildOrigin classifies sessions and responses (origin.classify). Sessions: classifySession, first match wins.
+// Responses, in human sessions only: auto:heartbeat, auto:goal; sub-agent threads take the class of the root turn running when they started.
 func (t *Tables) BuildOrigin() {
 	userThreads := map[string]bool{}
 	type grp struct {
@@ -62,20 +62,12 @@ func (t *Tables) BuildOrigin() {
 		g.threads = append(g.threads, x)
 	}
 	rules := config.Origin()
-	markers := rules.WorkerMarkers
+	var legacyWorkers map[string]bool
+	opening := map[string]string{}
 	if config.Legacy {
-		markers = OrcaMarkers
-	}
-	orca := map[string]bool{}
-	for _, u := range t.Turns {
-		if !userThreads[u.ThreadID] || !u.Key.OK {
-			continue
-		}
-		for _, m := range markers {
-			if m != "" && strings.Contains(u.Text, m) {
-				orca[u.Key.S] = true
-			}
-		}
+		legacyWorkers = t.legacyWorkers(userThreads)
+	} else {
+		opening = t.firstRequests(userThreads)
 	}
 	sort.Strings(keys)
 	t.SessOrigin = nil
@@ -107,14 +99,14 @@ func (t *Tables) BuildOrigin() {
 		tool := g.threads[0].Tool
 		so := &SessionOrigin{Key: k, Tool: tool, SessionClass: "human", SessionReason: "interactive"}
 		if config.Legacy {
-			legacySessionClass(so, orca[k], orig, ent, sources, tool, len(roots))
+			legacySessionClass(so, legacyWorkers[k], orig, ent, sources, tool, len(roots))
 		} else {
 			typed := 0
 			launch := set(src, func(x logs.Thread) logs.NS { return x.LaunchSource })
 			for _, x := range g.threads {
 				typed += x.TypedPrompts
 			}
-			classifySession(so, rules, orca[k], orig, ent, sources, launch, typed, len(roots))
+			classifySession(so, rules, opening[k], orig, ent, sources, launch, typed, len(roots))
 		}
 		cls[k] = so
 		t.SessOrigin = append(t.SessOrigin, *so)
@@ -201,6 +193,83 @@ func (t *Tables) BuildOrigin() {
 	}
 }
 
+// firstRequests gives, per session, the request it began with: the earliest user turn of its main thread that is not
+// an interrupt, without the lines the logs hold before the request itself (logs.Request). A Codex session can go on in
+// another file, under a thread id of its own; without its first file, whose thread id is the session's, the request it
+// began with is not known, and none is given.
+func (t *Tables) firstRequests(userThreads map[string]bool) map[string]string {
+	later := map[string]bool{}
+	for _, x := range t.Threads {
+		if id := logs.CodexThreadIDOf(x.File); x.Tool == "codex" && id != "" && !strings.EqualFold(id, x.SessionID.S) {
+			later[x.ThreadID] = true
+		}
+	}
+	first := map[string]TurnRow{}
+	for _, u := range t.Turns {
+		if !userThreads[u.ThreadID] || later[u.ThreadID] || !u.Key.OK || u.Kind == "interrupt" {
+			continue
+		}
+		if f, ok := first[u.Key.S]; !ok || lessTS(u.TS, f.TS) {
+			first[u.Key.S] = u
+		}
+	}
+	out := make(map[string]string, len(first))
+	for k, u := range first {
+		out[k] = logs.Request(u.Tool, u.Text)
+	}
+	return out
+}
+
+// orcaEvent is the start of an event as Orca writes it: a line with its source, name and time, a few lines on where it
+// came from, and the <<< before its data.
+var orcaEvent = regexp.MustCompile(`(?m)^\[Orca event: .+ · .+ · \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\]\n(?:.*\n){0,5}?<<<$`)
+
+// dataEnd is what closes an event's data: the first >>> with no ASCII letter or digit before it on its line, so that a
+// copied end with other spaces or a quote mark closes the data too.
+var dataEnd = regexp.MustCompile(`(?m)^\W*?>>>`)
+
+// endsWithEvent says whether a request ends with a whole event, as one does below an automation's own instructions. The
+// first >>> at the start of a line (dataEnd) closes the data, and it must be the request's end: anything behind it may be a
+// person's.
+func endsWithEvent(body string) bool {
+	at := orcaEvent.FindStringIndex(body)
+	if at == nil {
+		return false
+	}
+	data := body[at[1]:]
+	end := dataEnd.FindStringIndex(data)
+	return end != nil && end[1] == len(data)
+}
+
+// startedBy says which program wrote a session's first request, as the reason of its class: an orchestrator that
+// dispatched a worker (one of the markers), or the Orca app (an automation run, or an event of another chat); "" when
+// none did for certain. Only the start of the request counts, behind the notices Orca puts there, or, behind such a
+// notice, a whole event to the request's end (endsWithEvent). The same words elsewhere, or in a later request, may be a
+// person quoting them, and count as a person's. A person who copies an event directly behind such a notice, or a whole one
+// to the request's end, is taken for the app: the request looks the same.
+func startedBy(request string, markers []string) string {
+	body := logs.AfterNotices(request)
+	switch {
+	case slices.ContainsFunc(markers, func(m string) bool { return m != "" && strings.HasPrefix(body, m) }):
+		return "auto:worker_marker"
+	case strings.HasPrefix(body, "[Orca sent this automation run"),
+		body != request && (strings.HasPrefix(body, "[Orca event:") || endsWithEvent(body)):
+		return "auto:app_request"
+	}
+	return ""
+}
+
+// legacyWorkers are the sessions with a worker preamble in any request, as the reference has it.
+func (t *Tables) legacyWorkers(userThreads map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for _, u := range t.Turns {
+		if userThreads[u.ThreadID] && u.Key.OK && slices.ContainsFunc(OrcaMarkers, func(m string) bool { return strings.Contains(u.Text, m) }) {
+			out[u.Key.S] = true
+		}
+	}
+	return out
+}
+
 // legacySessionClass is the reference's session rule (one owner's setup), kept for the parity tests.
 func legacySessionClass(so *SessionOrigin, worker bool, orig, ent, sources map[string]bool, tool string, nRoots int) {
 	orca := map[string]bool{so.Key: worker}
@@ -251,14 +320,14 @@ func onlyIn(set map[string]bool, list []string) bool {
 }
 
 // classifySession decides from what the log records about how the session was started (first match):
-// a worker marker in a prompt; a launcher listed as automation (Claude Code entrypoint, Codex originator or
-// session source); a Codex thread opened by an agent; a launcher listed as interactive, or a prompt typed in
+// a first request a program wrote (startedBy); a launcher listed as automation (Claude Code entrypoint, Codex
+// originator or session source); a Codex thread opened by an agent; a launcher listed as interactive, or a prompt typed in
 // Claude Code's terminal UI. Anything else (an SDK program, an unknown app, no launcher recorded) is counted
 // as a person's conversation but marked uncertain.
-func classifySession(so *SessionOrigin, r config.OriginRules, worker bool, orig, ent, sources, launch map[string]bool, typed, nRoots int) {
+func classifySession(so *SessionOrigin, r config.OriginRules, request string, orig, ent, sources, launch map[string]bool, typed, nRoots int) {
 	auto := func(reason string) { so.SessionClass, so.SessionReason = "auto", reason }
-	if worker {
-		auto("auto:worker_marker")
+	if by := startedBy(request, r.WorkerMarkers); by != "" {
+		auto(by)
 		return
 	}
 	if so.Tool == "codex" {

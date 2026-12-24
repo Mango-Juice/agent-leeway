@@ -150,6 +150,7 @@ func handleOwned(line []byte, st *Stats, fn func(v py.Value)) {
 }
 
 func handleWith(loads func(string) (py.Value, error), line []byte, st *Stats, fn func(v py.Value)) {
+	st.line++
 	line = bytes.TrimSuffix(line, []byte("\n"))
 	line = bytes.TrimSuffix(line, []byte("\r"))
 	if len(bytes.TrimSpace(line)) == 0 {
@@ -167,6 +168,7 @@ func handleWith(loads func(string) (py.Value, error), line []byte, st *Stats, fn
 
 // Stats counts lines and records that were not used, so they are reported instead of dropped silently.
 type Stats struct {
+	line      int // the line being read, from 1
 	Blank     int
 	Broken    int            // not valid JSON (often a partial last line of a session being written)
 	NotObject int            // valid JSON that is not an object
@@ -181,6 +183,19 @@ func (s *Stats) unknown(kind string) {
 		s.Unknown = map[string]int{}
 	}
 	s.Unknown[kind]++
+}
+
+// KnownType says whether this version knows a record type of a tool's logs (Stats.Unknown counts the others).
+func KnownType(tool, typ string) bool {
+	switch tool {
+	case "claude":
+		return claudeTypes[typ]
+	case "codex":
+		return codexTypes[typ]
+	case "agy":
+		return agyTypes[typ]
+	}
+	return false
 }
 
 // UnknownKinds are the unknown record types ("tool:type") in a fixed order: by tool (Claude Code, Codex,

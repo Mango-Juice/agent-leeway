@@ -32,12 +32,12 @@ type axisRow struct{ label, lv, fact, dist string }
 
 func (s *Story) axisRows() []axisRow {
 	m, st := s.M, s.St
-	rows := []axisRow{{s.T("c_drift"), st.Drift, joinDot(s.T("f_drift", "n", st.Serious, "j", m.J), s.CmpTerm(true)), st.DDrift}}
+	rows := []axisRow{{s.T("c_drift"), st.Drift, joinDot(s.driftFact(), s.CmpTerm(true)), strings.Join(s.driftLines(), " · ")}}
 	if !s.DriftRun() {
 		rows[0] = axisRow{s.T("c_drift"), "none", s.NoneFact(), s.noneCmd(plain, plain)}
 	}
 	if m.HasLeak {
-		rows = append(rows, axisRow{s.T("c_cost"), costLv(st), joinDot(s.T("f_cost", "leak", Money(m.LeakUSD), "total", Money(m.TotalUSD)), s.CmpTerm(false)), st.DCost})
+		rows = append(rows, axisRow{s.T("c_cost"), costLv(st), joinDot(s.T("f_cost", "leak", Money(m.LeakUSD), "total", Money(m.TotalUSD))+" ("+s.T("usd_note_term")+")", s.CmpTerm(false)), st.DCost})
 	}
 	return rows
 }
@@ -55,7 +55,7 @@ func (s *Story) unit(f *Finding) string {
 		return s.setupFact(f)
 	}
 	if f.Side == "drift" {
-		return s.T("unit_s", "n", f.Sessions, "j", s.M.J)
+		return s.share(f, "unit_s")
 	}
 	return s.T("unit_usd", "usd", s.money(f.USD, estimated(f)))
 }
@@ -93,13 +93,16 @@ func (s *Story) Terminal(md, html string) string {
 		}
 		out = append(out, Wrap(r.label+strings.Repeat(" ", w-Width(r.label))+"  "+s.scale(r.lv)+"  "+joinDot(r.fact, r.dist), TermWidth, "  ")...)
 	}
-	if !s.DriftRun() && st.Cost != "na" {
-		out = append(out, Wrap(s.T("rating_cost_only"), TermWidth, "  ")...)
+	if l := s.costOnlyLine(); l != "" {
+		out = append(out, Wrap(l, TermWidth, "  ")...)
+	}
+	if l, _ := s.harmLine(); l != "" {
+		out = append(out, Wrap("! "+l, TermWidth, "  ")...)
 	}
 	if s.DriftRun() { // which model checked, per tool
 		var js []string
-		for _, v := range m.Verdicts {
-			js = append(js, s.X.Judge(v))
+		for _, vs := range byTool(m.Verdicts) {
+			js = append(js, s.X.JudgedBy(vs))
 		}
 		out = append(out, Wrap(strings.Join(js, "; "), TermWidth, "  ")...)
 	}
@@ -111,13 +114,9 @@ func (s *Story) Terminal(md, html string) string {
 		case th != nil && th.Mode == "theme": // the model's label, not the user's words: no quote marks
 			// the finding's size first, then the theme inside it
 			out = append(out, Wrap(s.SizeLine(s.Top[0]), TermWidth, "     ")...)
-			out = append(out, Wrap(s.WithinLine(th)+" "+Clip(th.Quote, 44), TermWidth, "     ")...)
+			out = append(out, Wrap(s.WithinLine(s.Top[0], th)+" "+Clip(th.Quote, 44), TermWidth, "     ")...)
 		case th != nil:
-			lead := s.T("eg")
-			if th.Mode == "repeat" {
-				lead = s.T("rep_short", "gs", th.GS)
-			}
-			out = append(out, Wrap(lead+" “"+Clip(th.Quote, 44)+"”", TermWidth, "     ")...)
+			out = append(out, Wrap(s.egLead(s.Top[0], th)+" "+marked(Clip(th.Quote, 44), th.By), TermWidth, "     ")...)
 		default: // cost fixes: the specific numbers; the why stays in the report
 			out = append(out, Wrap(q.Hook, TermWidth, "     ")...)
 			for _, l := range s.idleFix(s.Top[0]) {
@@ -128,7 +127,7 @@ func (s *Story) Terminal(md, html string) string {
 			out = append(out, "     "+s.T("source")+": "+q.SrcText())
 		}
 		for i, f := range s.Top[1:] {
-			out = append(out, Wrap(itoa(i+2)+". "+s.Plain(f).Short+" · "+s.unit(f), TermWidth, "  ")...)
+			out = append(out, Wrap(itoa(i+2)+". "+s.Plain(f).Action+" · "+s.unit(f), TermWidth, "  ")...)
 		}
 	}
 	for _, x := range s.idleAlso() { // not among the fixes: one line under them
@@ -138,14 +137,8 @@ func (s *Story) Terminal(md, html string) string {
 	if len(s.Good) > 0 {
 		out = append(out, "", s.T("t_good."+s.Good[0].Key, "v", s.Good[0].Value))
 	}
-	var lo []string
 	nj := s.NotJudgedLine()
-	for _, l := range s.LeftOutLines() {
-		if l != nj {
-			lo = append(lo, l)
-		}
-	}
-	extra := append(s.X.Warnings(m), lo...)
+	extra := append(s.X.Warnings(m), s.LeftOutLines()...)
 	if len(extra) > 0 {
 		out = append(out, "")
 		for _, x := range extra {
@@ -189,7 +182,7 @@ func (s *Story) Markdown() string {
 	md := []string{"# " + s.T("kicker") + ": " + s.T("rating."+st.Overall), "", s.T("period", "a", m.From, "b", m.To), ""}
 	md = append(md,
 		"| | "+s.T("md_rating")+" | "+s.T("md_detail")+" |", "|:--|:--|:--|",
-		"| "+s.T("c_drift")+" | "+scl(st.Drift)+" | "+joinDot(joinDot(s.T("f_drift", "n", st.Serious, "j", m.J), st.DDrift), s.PartialLine())+" |")
+		"| "+s.T("c_drift")+" | "+scl(st.Drift)+" | "+joinDot(s.driftFact(), strings.Join(s.driftLines(), " · "))+" |")
 	if !s.DriftRun() {
 		md[len(md)-1] = "| " + s.T("c_drift") + " | " + s.T("drift_none_word") + " | " + s.NoneFact() + " " + s.noneCmd(plain, code) + " |"
 	}
@@ -200,43 +193,33 @@ func (s *Story) Markdown() string {
 		md[n-1] += " " + s.CmpTerm(true) + " |"
 	}
 	if m.HasLeak {
-		md = append(md, "| "+s.T("c_cost")+" | "+scl(costLv(st))+" | "+joinDot(s.T("f_cost", "leak", Money(m.LeakUSD), "total", Money(m.TotalUSD))+" ("+Pct(st.Share)+")", st.DCost)+" |")
+		md = append(md, "| "+s.T("c_cost")+" | "+scl(costLv(st))+" | "+joinDot(s.T("f_cost", "leak", Money(m.LeakUSD), "total", Money(m.TotalUSD))+" ("+ratePct(st.Share, CostCuts)+") · "+s.T("usd_note"), st.DCost)+" |")
 		if s.CmpAny() {
 			md[len(md)-1] += " " + s.CmpTerm(false) + " |"
 		}
 	}
 	md = append(md, "")
-	if !s.DriftRun() && st.Cost != "na" {
-		md = append(md, "_"+s.T("rating_cost_only")+"_", "")
+	if l := s.costOnlyLine(); l != "" {
+		md = append(md, "_"+l+"_", "")
+	}
+	harm, harmID := s.harmLine()
+	if harm != "" {
+		md = append(md, "**"+mq(harm)+"** ["+s.T("show_ev")+"](#"+harmID+")", "")
 	}
 	for _, w := range s.X.Warnings(m) {
 		md = append(md, "> **!** "+w, "")
 	}
 	if len(s.Top) > 0 {
-		f0 := s.Top[0]
-		x := s.Plain(f0)
-		md = append(md, "### "+s.T("first_fix")+": "+x.Action, "")
-		switch th := s.Thing(f0); {
-		case th != nil && th.Mode == "theme":
-			md = append(md, s.SizeLine(f0)+" "+s.WithinLine(th)+" **"+mq(th.Quote)+"**", "")
-		case th != nil:
-			lead := s.T("eg")
-			if th.Mode == "repeat" {
-				lead = s.T("rep_short", "gs", th.GS)
-			}
-			md = append(md, lead+" “"+mq(Clip(th.Quote, 44))+"”", "")
-		default:
-			md = append(md, x.Hook, "")
+		// the titles only: the first fix, with its thing and its reason, comes right after
+		act, label := s.FirstAction()
+		if label != "" {
+			label = ": " + mq(label)
 		}
-		lead := ""
-		if sm := x.SrcMD(s.T("source")); sm != "" {
-			lead = sm + " · "
-		}
-		md = append(md, lead+"**→ ["+s.T("show_ev")+"](#"+f0.ID+")**", "")
+		md = append(md, "**"+s.T("first_fix")+":** ["+act+"](#"+s.Top[0].ID+")"+label, "")
 		if len(s.Top) > 1 {
 			var l []string
 			for _, f := range s.Top[1:] {
-				l = append(l, "["+s.Plain(f).Short+"](#"+f.ID+")")
+				l = append(l, "["+s.Plain(f).Action+"](#"+f.ID+")")
 			}
 			md = append(md, s.T("md_then")+": "+strings.Join(l, " · "), "")
 		}
@@ -248,21 +231,21 @@ func (s *Story) Markdown() string {
 		r := []string{`<a id="` + f.ID + `"></a>`, head + " " + s.T("fix_n", "i", i+1, "n", len(s.Top)) + ": " + x.Action, ""}
 		if th != nil && th.Mode == "theme" {
 			_, ctx := s.ThingText(f, th)
-			r = append(r, "**"+ctx+"**", "", "> "+s.WithinLine(th)+"  ", "> **"+mq(th.Theme.Label)+"**  ", "> "+s.T("th_words")+":  ")
+			r = append(r, "**"+ctx+"**", "", "> "+s.WithinLine(f, th)+"  ", "> **"+mq(th.Theme.Label)+"**  ")
+			if len(th.Quotes) > 0 {
+				r = append(r, "> "+s.T("th_words")+":  ")
+			}
 			for _, q := range th.Quotes {
 				r = append(r, "> “"+mq(q)+"”  ")
 			}
 			r = append(r, "> _"+s.T("th_by", "tool", s.X.Tool(th.Theme.Tool), "draft", map[bool]string{true: s.T("th_by_draft")}[s.Draft(f, th) != nil])+"_", "")
-			if ml := s.MoreLine(th); ml != "" {
-				r = append(r, mq(ml), "")
-			}
 		} else if th != nil {
 			lab, ctx := s.ThingText(f, th)
-			r = append(r, "**"+ctx+"**", "", "> "+mq(lab)+": “"+mq(th.Quote)+"”", "")
+			r = append(r, "**"+ctx+"**", "", "> "+mq(lab)+": "+marked(mq(th.Quote), th.By), "")
 		} else {
 			r = append(r, "**"+x.Hook+"**", "")
 		}
-		r = append(r, x.Why+" "+x.SrcMD(s.T("source")), "", "_"+s.T("how_sure")+": "+s.X.Level(f.Level)+joinPre(s.X.Notes(f), " · ")+"_", "")
+		r = append(r, x.Why+" "+x.SrcMD(s.T("source")), "", "_"+s.T("how_sure")+": "+s.X.Level(sure(f))+joinPre(s.X.Notes(f), " · ")+"_", "")
 		if estimated(f) {
 			r = append(r, "_"+s.T("shots_est")+"_", "")
 		}
@@ -280,28 +263,28 @@ func (s *Story) Markdown() string {
 				capKey = "cap.MISTAKE"
 			}
 			r = append(r, "**"+s.T(capKey, "file", fn)+"**", "")
-			if e.InstrQuote != "" {
-				who := s.T("you_before")
-				if strings.HasPrefix(e.InstrLoc, "I") {
-					who = s.T("rule_in", "file", fn)
+			add := func(lines []line6) {
+				for _, l := range lines {
+					r = append(r, "> "+l.label+": "+marked(mq(l.text), l.by)+"  ")
 				}
-				r = append(r, "> "+who+": “"+mq(e.InstrQuote)+"”  ")
 			}
+			before, after := s.talk(e)
+			add(before)
 			if e.Summary != "" {
 				r = append(r, "> "+s.T("agent_did")+": "+mq(ShortText(e.Summary, 150))+"  ")
 			}
-			res := e.Resolution
-			if res == "" {
-				res = "unknown"
-			}
-			r = append(r, "> "+s.T("you_after")+": “"+mq(e.Quote)+"”", "", "→ "+s.T("led."+res), "")
+			add(after)
+			r = append(r, "", "→ "+s.fixedLine(e), "")
 		}
-		for _, c := range f.Copy {
-			r = append(r, code(s.X.Scope(c)), "", "```text")
-			for _, l := range c.Lines {
-				r = append(r, l.Text)
+		if as := s.steps(f, s.Thing(f)); len(as) > 1 && s.oneStep(as) {
+			r = append(r, "**"+s.T("how_fix")+":** "+s.X.Do(as[0], code), "")
+		} else {
+			for _, a := range as {
+				r = append(r, "**"+s.X.Tool(a.Tool)+":** "+s.X.Do(a, code), "")
 			}
-			r = append(r, "```", "")
+		}
+		if eg := s.Plain(f).Eg; eg != "" {
+			r = append(r, eg, "")
 		}
 		return r
 	}
@@ -312,50 +295,51 @@ func (s *Story) Markdown() string {
 	if len(s.Good) > 0 {
 		md = append(md, "## "+s.T("good_h"), "")
 		for _, g := range s.Good {
-			md = append(md, "- **"+g.Value+"** "+g.Text)
+			md = append(md, "- **"+g.Value+"** "+g.Text+" "+g.Caption)
 		}
 		md = append(md, "")
 	}
 	drows, crows := s.PictureRows()
 	md = append(md, "## "+s.T("pic_h"), "")
 	if len(drows) > 0 {
-		md = append(md, "### "+s.T("pic8_drift_h"), "", s.T("pic8_drift_lead", "a", drows[0].Label, "n", int(drows[0].Value), "j", m.J), "",
+		md = append(md, "### "+s.T("pic8_drift_h"), "", s.picDriftLead(drows[0]), "",
 			"| | "+s.T("md_detail")+" |", "|:--|--:|")
 		for _, r := range drows {
-			md = append(md, "| "+r.Label+" | "+s.T("pic8_drift_val", "n", int(r.Value), "j", m.J)+" |")
+			md = append(md, "| "+r.Label+" | "+s.share(r.F, "pic8_drift_val")+" |")
 		}
-		md = append(md, "", "_"+s.T("pic8_drift_cap")+"_", "")
-		if f := s.mistakeNotOnTop(); f != nil {
-			md = append(md, s.T("mistake_note", "n", f.Sessions), "")
+		if drows[0].F.InBase > 0 {
+			md = append(md, "", "_"+s.T("pic8_drift_cap")+"_")
 		}
+		md = append(md, "")
 	}
 	if m.HasLeak && len(crows) > 0 {
 		lt := maxf(m.LeakUSD, 1e-9)
-		md = append(md, "### "+s.T("pic8_cost_h"), "", s.T("pic8_cost_lead", "a", crows[0].Label, "usd", s.money(crows[0].Value, crows[0].Approx), "total", Money(m.LeakUSD), "spend", Money(m.TotalUSD)), "",
+		md = append(md, "### "+s.T("pic8_cost_h"), "", s.T("pic8_cost_lead", "a", crows[0].Label, "usd", s.money(crows[0].Value, crows[0].Approx)), "",
 			"| | "+s.T("md_detail")+" |", "|:--|--:|")
 		for _, r := range crows {
 			md = append(md, "| "+r.Label+" | "+s.money(r.Value, r.Approx)+" ("+Pct(r.Value/lt)+") |")
 		}
-		md = append(md, "", "_"+s.T("pic8_cost_cap", "total", Money(m.LeakUSD))+"_", "")
+		md = append(md, "", "_"+s.costCap(crows)+"_", "")
 	}
 	if !s.DriftRun() {
 		md = append(md, "### "+s.T("pic8_drift_h"), "", s.NoneFact()+" "+s.T("drift_what")+" "+s.noneCmd(plain, code), "")
 	} else {
 		md = append(md, "### "+map[bool]string{true: s.T("pic_judge"), false: s.T("pic_judge1")}[len(m.Verdicts) > 1], "")
 	}
-	for _, v := range m.Verdicts {
-		var parts []string
-		for _, k := range Verdicts {
-			if n := v.Counts[k]; n > 0 {
-				parts = append(parts, s.T("leg.v_"+k)+" "+itoa(n))
-			}
+	for _, vs := range byTool(m.Verdicts) {
+		if len(vs) == 1 {
+			md = append(md, "- "+s.X.JudgedBy(vs)+": "+s.verdictWords(vs[0]))
+			continue
 		}
-		md = append(md, "- "+s.X.Judge(v)+": "+strings.Join(parts, " · "))
+		md = append(md, "- "+s.X.Tool(vs[0].Tool)) // the lines under it name its judges
+		for _, v := range vs {
+			md = append(md, "  - "+s.X.judge(v)+": "+s.verdictWords(v))
+		}
 	}
 	if nc := s.noCompare(); nc != "" {
 		md = append(md, "", "_"+nc+"_")
 	}
-	for _, l := range s.LeftOutLines() {
+	for _, l := range s.leftOutShown() {
 		md = append(md, "", l)
 	}
 	md = append(md, "", "## "+s.T("look_h"), "", s.T("look8_sub"), "")
@@ -364,15 +348,18 @@ func (s *Story) Markdown() string {
 		for _, f := range others {
 			x := s.Plain(f)
 			md = append(md, `<a id="`+f.ID+`"></a>`, "#### "+x.Action, "", "**"+x.Hook+"** "+x.Why+" "+x.SrcMD(x.SrcName), "",
-				"_"+s.T("how_sure")+": "+s.X.Level(f.Level)+joinPre(s.X.Notes(f), " · ")+"_", "")
+				"_"+s.T("how_sure")+": "+s.X.Level(sure(f))+joinPre(s.X.Notes(f), " · ")+"_", "")
+			if d := s.Draft(f, s.Thing(f)); d != nil {
+				md = append(md, d.Label, "", "```text", d.Line, "```", "")
+			}
 			md = append(md, s.setupFixMD(f)...)
 			md = append(md, evMD(f)...)
 		}
 	}
 	md = append(md, s.setupMD()...)
 	md = append(md, s.agyGapMD()...)
-	if len(sessionsWorstFirst(m)) > 0 {
-		md = append(md, "### "+s.T("look_sess"), "", s.T("look8_sess_lead", "n", len(sessionsWorstFirst(m)), "j", m.J), "")
+	if n := m.Split[SplitFound]; n > 0 {
+		md = append(md, "### "+s.T("look_sess"), "", s.sessLead(), "")
 	}
 	for _, r := range sessionsWorstFirst(m) {
 		tags := ""
@@ -382,9 +369,19 @@ func (s *Story) Markdown() string {
 		if r.Origin == "uncertain" {
 			tags += " · " + s.X.T["origin_uncertain"]
 		}
-		md = append(md, "#### "+s.T("leg.v_"+r.Verdict)+" · "+mq(r.Project)+" · "+code(r.Short())+" · "+s.X.Tool(r.Tool)+tags, "")
+		if !r.InBase() && r.verdictKey() != foundUnrated { // the verdict says it
+			tags += " · " + s.X.T["not_rated"]
+		}
+		if "s-"+r.Short() == harmID {
+			md = append(md, `<a id="`+harmID+`"></a>`)
+		}
+		md = append(md, "#### "+s.T("leg.v_"+r.verdictKey())+" · "+mq(s.folder(r.Project))+" · "+code(r.Short())+" · "+s.X.Tool(r.Tool)+tags, "")
 		for _, e := range r.Events {
-			md = append(md, "- "+e.Loc+" · "+s.X.Rule(e.Rule)+" · "+s.X.SizeWord(e.Size)+": “"+mq(e.Quote)+"”", "  - "+s.X.T["judge_note"]+": "+mq(e.Summary))
+			q := ""
+			if e.Quote != "" {
+				q = ": " + s.saidBy(e.QuoteBy, e.Rec.Tool, s.saidWhen(e)) + ": " + marked(mq(e.Quote), e.QuoteBy)
+			}
+			md = append(md, "- "+e.Loc+" · "+s.eventName(e)+" · "+s.X.SizeWord(e.Size)+q, "  - "+s.X.T["judge_note"]+": "+mq(e.Summary))
 		}
 		md = append(md, "")
 	}
@@ -392,7 +389,11 @@ func (s *Story) Markdown() string {
 	for _, r := range s.MethodRows() {
 		md = append(md, "- **"+r[0]+"**: "+r[1])
 	}
-	for _, n := range s.Notes() {
+	notes := s.Notes()
+	if len(m.CLIs) > 0 {
+		notes = append(notes, s.X.Tr("m_cli", "v", strings.Join(m.RubricVersions, ", "), "x", strings.Join(m.CLIs, ", ")))
+	}
+	for _, n := range notes {
 		md = append(md, "- "+n)
 	}
 	for _, l := range s.idleRules() {

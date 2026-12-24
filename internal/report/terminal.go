@@ -16,7 +16,7 @@ func cardsTerm(x Text, m *Model, top []*Finding) []string {
 	for i, f := range top {
 		head := itoa(i+1) + ". " + x.Title(f)
 		out = append(out, Wrap(head, TermWidth, "")...)
-		out = append(out, Wrap(x.Size(m, f)+" · "+x.Level(f.Level), TermWidth, "   ")...)
+		out = append(out, Wrap(x.Size(m, f)+" · "+x.Level(sure(f)), TermWidth, "   ")...)
 		for _, a := range f.Advice {
 			pre := ""
 			if len(f.Advice) > 1 {

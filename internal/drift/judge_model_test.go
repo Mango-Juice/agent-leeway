@@ -14,7 +14,7 @@ func TestClaudeHelperModelIsPricedButNotNamedAsJudge(t *testing.T) {
 	out := `{"result":"{}","num_turns":1,"usage":{"input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},
 	"modelUsage":{"claude-haiku-5-5":{"inputTokens":3000,"outputTokens":100,"cacheReadInputTokens":0,"cacheCreationInputTokens":0},
 	"claude-opus-5-5":{"inputTokens":1000,"outputTokens":200,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}`
-	_, u, err := parseClaude(procResultOut(0, out), config.Prices().JudgeModel("claude:opus"))
+	_, u, err := parseClaude(procResultOut(0, out), config.JudgeModel("claude:opus"))
 	if err != nil {
 		t.Fatal(err)
 	}

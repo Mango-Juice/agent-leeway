@@ -60,8 +60,11 @@ func TestAgyMarkerLayout(t *testing.T) {
 		n, _ := v.Get("bad_quotes").Num()
 		return n
 	}
-	if check("[skill] commit-helper") != 0 || check("/commit-helper commit what changed") != 0 {
-		t.Error("a quote of the marker or of the request does not verify")
+	if check("/commit-helper commit what changed") != 0 {
+		t.Error("a quote of the request does not verify")
+	}
+	if check("[skill] commit-helper") != 1 {
+		t.Error("the marker line, which Leeway adds, passes for the user's words")
 	}
 	if check("[slash command] [skill] commit-helper") != 1 {
 		t.Error("a header tag is not part of the location")

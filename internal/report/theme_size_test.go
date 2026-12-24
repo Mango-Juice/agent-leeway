@@ -48,20 +48,17 @@ func TestThemedFixShowsFindingSize(t *testing.T) {
 			t.Fatalf("%s: order %v (the larger finding must come first)", lang, ks)
 		}
 		a, b := s.Thing(s.Top[0]), s.Thing(s.Top[1])
-		if a == nil || a.Mode != "theme" || a.Theme.Label != "Keep existing tables" || a.GS != 2 || a.GE != 3 ||
-			len(a.Others) != 1 || a.Others[0].Theme.Label != "Ask before deleting" {
+		if a == nil || a.Mode != "theme" || a.Theme.Label != "Keep existing tables" || a.GS != 2 || a.GE != 3 {
 			t.Fatalf("%s: theme of the larger finding: %+v", lang, a)
 		}
 		if b == nil || b.Mode != "theme" || b.GS != 3 {
 			t.Fatalf("%s: theme of the smaller finding: %+v", lang, b)
 		}
 		want := map[string][]string{
-			"en": {"In 6 of 10 sessions it ignored what you had already said.", "Of those, 2 had the same request:", "Keep existing tables",
-				"In 4 of 10 sessions the request left out something you wanted.", "Of those, 3 had the same request:", "Tests must pass",
-				"Also grouped within this problem: Ask before deleting (2 sessions)"},
-			"ko": {"세션 10개 중 6개에서 이미 한 말을 어겼습니다.", "그중 같은 요청이 세션 2개에서 반복됐습니다:", "Keep existing tables",
-				"세션 10개 중 4개에서 요청에 빠진 내용이 있었습니다.", "그중 같은 요청이 세션 3개에서 반복됐습니다:", "Tests must pass",
-				"이 문제 안에서 함께 묶인 것: Ask before deleting (세션 2개)"},
+			"en": {"In 6 of 10 sessions it ignored what you had said.", "The same request, in at least 2 sessions:", "Keep existing tables",
+				"In 4 of 10 sessions the request left out something you wanted (all small).", "The same request, in at least 3 sessions:", "Tests must pass"},
+			"ko": {"세션 10개 중 6개에서 에이전트가 내 말을 어겼습니다.", "같은 요청이 나온 세션이 적어도 2개:", "Keep existing tables",
+				"세션 10개 중 4개에서 요청에 빠진 내용이 있었습니다(모두 작은 것).", "같은 요청이 나온 세션이 적어도 3개:", "Tests must pass"},
 		}[lang]
 		inOrder := func(surface, text string, parts ...string) {
 			t.Helper()
@@ -78,15 +75,15 @@ func TestThemedFixShowsFindingSize(t *testing.T) {
 		h := strings.ReplaceAll(s.HTML(), "&#39;", "'")
 		i := strings.Index(h, `<div class="panel7">`)
 		panel := h[i : i+strings.Index(h[i:], `</div></div>`)]
-		inOrder("first screen", panel, want[0], want[1], "<strong>"+want[2]+"</strong>")
+		inOrder("first screen", panel, "<strong>"+want[2]+"</strong>")
 		fix1 := h[strings.Index(h, `id="s-fix1"`):strings.Index(h, `id="s-fix2"`)]
-		inOrder("fix 1", fix1, `<p class="big">6 / 10</p>`, want[0], `<p class="tin">`+want[1], want[2], want[6])
+		inOrder("fix 1", fix1, `<p class="big">6 / 10</p>`, want[0], `<p class="tin">`+want[1], want[2])
 		fix2 := h[strings.Index(h, `id="s-fix2"`):]
 		inOrder("fix 2", fix2, `<p class="big">4 / 10</p>`, want[3], `<p class="tin">`+want[4], want[5])
 		term := Terminal(s.M, "", "")
 		inOrder("terminal", term, want[0], want[1]+" "+want[2])
 		md := Markdown(s.M)
-		inOrder("markdown", md, want[0]+" "+want[1]+" **"+want[2]+"**", "**"+want[0]+"**", want[1], want[2], want[6], "**"+want[3]+"**", want[4], want[5])
+		inOrder("markdown", md, "**"+want[0]+"**", want[1], want[2], "**"+want[3]+"**", want[4], want[5])
 	}
 }
 
@@ -105,7 +102,7 @@ func TestThemeChoiceIsDeterministic(t *testing.T) {
 		g, _ := py.Loads(`{"tool": "claude", "group_version": "g2", "error": null, "ts": 1, "themes": [` + order + `]}`)
 		s := storyOf(t, nil, []py.Value{g}, recs...)
 		th := s.Thing(s.Top[0])
-		if th == nil || th.Theme.Label != "Alpha" || len(th.Others) != 1 || th.Others[0].Theme.Label != "Zeta" {
+		if th == nil || th.Theme.Label != "Alpha" {
 			t.Errorf("tie: %+v", th)
 		}
 	}

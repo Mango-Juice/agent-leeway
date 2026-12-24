@@ -31,6 +31,15 @@ type builder struct {
 	imageCall  map[int]int // image index -> call index (Codex: the call's response is known only later)
 	startRaw   string
 	endRaw     string
+	notes      []Note
+	line       int             // of the record being read
+	actedTo    int             // the notes before this one came before something the agent did
+	working    bool            // the agent has something to do: it was given a message and has not ended its turn
+	wasWorking bool            // working before the user's last turn
+	begun      int             // the note readWith last took a turn's start from, -1 for none
+	plan       bool            // Codex: the turn is in plan mode
+	unsaid     bool            // Codex: the last note is a program's turn whose message has not come yet
+	queued     map[string]bool // Claude Code: the ids of the queued messages noted (claudeQueued)
 }
 
 // metaV holds thread fields as raw values while reading ("a or b" assignments keep Python's semantics).
@@ -56,9 +65,10 @@ func (b *builder) ts(v py.Value) {
 }
 
 func (b *builder) addStep(ts py.Value, uncached, cached, cw, output, reasoning int64, afterCompaction bool) {
+	b.actedTo = len(b.notes) // not acted: Codex may count a compaction before the message its turn began with
 	seq := len(b.steps)
 	b.steps = append(b.steps, Step{Seq: seq, TS: tsOf(ts), Trigger: FromValue(b.trigger), Uncached: uncached, Cached: cached,
-		CacheWrite: cw, Output: output, Reasoning: reasoning, InputTotal: uncached + cached + cw, AfterCompaction: afterCompaction})
+		CacheWrite: cw, Output: output, Reasoning: reasoning, InputTotal: uncached + cached + cw, AfterCompaction: afterCompaction, Line: b.line})
 	for _, ci := range b.pending {
 		b.calls[ci].Step = seq
 	}
@@ -66,7 +76,9 @@ func (b *builder) addStep(ts py.Value, uncached, cached, cw, output, reasoning i
 }
 
 func (b *builder) addCall(c Call, step int) int {
-	c.Step = step
+	b.acted()
+	b.working = true
+	c.Step, c.Line = step, b.line
 	b.calls = append(b.calls, c)
 	if step < 0 {
 		b.pending = append(b.pending, len(b.calls)-1)
@@ -139,7 +151,7 @@ func (b *builder) finish() *File {
 			th.NHumanTurns++
 		}
 	}
-	return &File{Thread: th, Steps: b.steps, Calls: b.calls, Turns: b.turns, Commits: b.commits, Images: b.images}
+	return &File{Thread: th, Steps: b.steps, Calls: b.calls, Turns: b.turns, Notes: b.keptNotes(), Commits: b.commits, Images: b.images}
 }
 
 // pySlice is s[a:b] in Python for code points; negative indexes count from the end.

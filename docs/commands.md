@@ -24,7 +24,7 @@ Every command prints its options with `-h`.
 | `--since 30d` | Window: `30d`, `2w`, `12h` and so on |
 | `--tool claude\|codex\|agy\|all` | Which tool's sessions (`agy` is the Antigravity CLI). Default `all` from a terminal; the skill passes the calling tool. In `report` it limits only the drift part |
 | `--lang en\|ko` | Language of the summary and report (`privacy` takes it too). Default: settings `"language"`, then `LC_ALL` / `LANG`, then English |
-| `--claude-dir`, `--codex-dir`, `--agy-dir` | Read logs from another folder (`idle` and `privacy` take these too). The Antigravity CLI folder can also be set with `LEEWAY_AGY_DIR` or `"agy_dir"` in settings.json |
+| `--claude-dir`, `--codex-dir`, `--agy-dir` | Read logs from another folder (`idle` and `privacy` take these too). The Antigravity CLI folder can also be set with `LEEWAY_AGY_DIR` or `"agy_dir"` in settings.json; it is read instead of the default ones (the standard folder and the agy homes of the Orca app, [which folders](privacy.md#antigravity-cli-sessions-experimental-log-reading)) |
 | `--no-archived` | Skip Codex `archived_sessions` |
 | `--refresh` | Ignore the cache and read the logs again |
 | `--workers N` | Parallel log readers |
@@ -56,11 +56,11 @@ Every command prints its options with `-h`.
 
 `report` also takes `--run-drift` (judge first), `--out DIR` (default: `reports` in the cache folder) and `--quote-chars 160` (longest excerpt).
 
-`report` compares each card with its own baseline and says which: the cost side with the previous period of the same length ("vs prior 30 days"), or, when Claude Code has deleted those logs, with an earlier report ("vs 1 Sep report"); the in-depth side with your last in-depth check made the same way ("vs 1 Sep check"). The line always shows both rates; the word Better or Worse is shown only when the change is bigger than normal swings for this many sessions (twice the standard error, and a Fisher exact test with p < 0.05). Nothing is compared when:
+`report` compares each card with its own baseline and says which: the cost side with the previous period of the same length ("vs prior 30 days"), or, when Claude Code has deleted those logs, with an earlier report ("vs 1 Sep report"); the in-depth side with your last in-depth check made the same way ("vs 1 Sep check"). The page shows the earlier rate next to this period's, the terminal and Markdown both; the icon or the word for better or worse is shown only when the change is bigger than normal swings for this many sessions (twice the standard error, and a Fisher exact test with p < 0.05). Nothing is compared when:
 
 - the window is under a day;
 - cost: the previous period spent under $5, or either period had fewer than 10 sessions, or this period spent under $5 (too little to rate cost), or the logs are gone and no report of the same length from the last 60 days ended before this period;
-- in-depth: no earlier check with the same selection, scope, window length, judging model family and rubric from the last 60 days shares no session with this one; or this report's `--project`, `--include-auto` or window differs from the check that made its results; or this period's sessions were checked with more than one model family; or either side has fewer than 10 checked sessions (the card line needs 15).
+- in-depth: no earlier check with the same selection, scope, window length, judging model family and rubric from the last 60 days shares no session with this one; or this report's `--project`, `--include-auto` or window differs from the check that made its results; or this period's sessions were checked with more than one model, or one was judged again after its check was saved; or the earlier check was saved by a version that did not keep how many sessions could be judged; or either side has fewer than 10 sessions that could be judged (the card line needs 15).
 
 The whole picture then says why in one line. Details: [how-it-works.md](how-it-works.md#compared-with-the-previous-period).
 
@@ -77,9 +77,9 @@ Optional: `~/.config/agent-leeway/settings.json`, or `%APPDATA%\agent-leeway\set
  "origin": {"auto_entrypoints": ["sdk-cli"], "interactive_originators": ["codex_cli_rs", "codex-tui"]}}
 ```
 
-`"agy": false` stops reading the Antigravity CLI logs even when their folder exists, and `"agy_dir"` names another folder.
+`"agy": false` stops reading the Antigravity CLI logs even when their folders exist (the agy homes of the Orca app included), and `"agy_dir"` names one folder to read instead of the default ones. `false` wins over a folder named there or in `LEEWAY_AGY_DIR`; only `--agy-dir` or `--tool agy` on the command line reads them for that one command.
 
-The `"origin"` lists decide what counts as automation ([how-it-works.md](how-it-works.md#direct-conversations-and-automation)). A list you give replaces that list's defaults. A list you leave out keeps them.
+The `"origin"` lists decide what counts as automation ([how-it-works.md](how-it-works.md#direct-conversations-and-automation)). `worker_markers` are the words an orchestrator starts its worker's first request with. A list you give replaces that list's defaults. A list you leave out keeps them.
 
 ## Prices
 

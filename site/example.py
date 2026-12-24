@@ -28,7 +28,7 @@ from pathlib import Path
 
 HOME = '/home/dev'  # privacy-ok: the made-up person's home folder
 PROJ_C, PROJ_X = 'trail-planner', 'invoice-sync'
-CLAUDE_MODEL, CODEX_MODEL = 'claude-opus-5-5', 'gpt-6.2-astra'
+CLAUDE_MODEL, CODEX_MODEL = 'claude-opus-5-6', 'gpt-6.2-astra'
 
 
 def T(en, ko):
@@ -463,7 +463,7 @@ def cmd_check(out, raw):
                 then, now = (x[0] / x[1], x[2] / x[3]) if L == 'en' else (x[1] / x[0], x[3] / x[2])
                 counts.append((then, now))
         cards = re.findall(r'<p class="chg (\w+)">(.*?)</p>', html)
-        label = {'en': ('vs prior 30 days', 'check'), 'ko': ('직전 30일 대비', '점검 대비')}[L]
+        label = {'en': ('prior 30 days', 'check'), 'ko': ('직전 30일', '점검')}[L]
         # what the stand-in judged: every session once, with its hand-written verdict
         by_key = {f"{x['tool']}:{sid(L, x['name'])}": x for x in sess}
         got = {}
@@ -486,7 +486,7 @@ def cmd_check(out, raw):
             'evidence dialog': 'data-ev=' in html,
             'a setup fix: the skill list over its budget, as Fix 3': re.search(r'<a id="f-setup-skills-claude"></a>\n## [^\n:]*3[^\n:]*3: ', md) is not None,
             'your setup: three rows, one over the line': html.count('<li class="ok"><span class="ci"') == 2 and html.count('<li class="over"><span class="ci"') == 1,
-            'in-depth card: both rates, no word (within normal swings), against the first check': len(cards) == 2 and cards[0][0] == 'neutral' and label[1] in cards[0][1],
+            'in-depth card: the earlier rate, no word (within normal swings), against the first check': len(cards) == 2 and cards[0][0] == 'neutral' and label[1] in cards[0][1],
             'cost card: Better, against the previous 30 days': len(cards) == 2 and cards[1][0] == 'better' and label[0] in cards[1][1],
             'some kinds of problem fewer than at the first check, some more': any(b < a for a, b in counts[1:]) and any(b > a for a, b in counts[1:]),
             f'first screen within budget ({words} of {75 if L == "en" else 155})': words <= (75 if L == 'en' else 155),

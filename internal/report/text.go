@@ -39,8 +39,8 @@ func (x Text) Tr(key string, kv ...any) string {
 }
 
 var (
-	oneNoun   = regexp.MustCompile(`\b1 (session|time|thing|rule|problem|request|day|theme|screenshot|image|skill|line)s\b`)
-	maybeMany = regexp.MustCompile(`\b(\d+) ([a-z]+)\(s\)`)
+	oneNoun   = regexp.MustCompile(`\b1 ((?:Claude Code|Codex|Antigravity CLI) )?(session|time|thing|rule|problem|request|day|theme|screenshot|image|skill|line)s\b`)
+	maybeMany = regexp.MustCompile(`\b(\d+) ((?:[A-Za-z]+ ){0,2})([a-z]+)\(s\)`)
 	oneWere   = regexp.MustCompile(`\b1 (?:different )?(thing|rule)s?( you had said)? were\b`)
 )
 
@@ -53,11 +53,11 @@ func Number(lang, s string) string {
 	s = maybeMany.ReplaceAllStringFunc(s, func(m string) string {
 		p := maybeMany.FindStringSubmatch(m)
 		if p[1] == "1" {
-			return p[1] + " " + p[2]
+			return p[1] + " " + p[2] + p[3]
 		}
-		return p[1] + " " + p[2] + "s"
+		return p[1] + " " + p[2] + p[3] + "s"
 	})
-	s = oneNoun.ReplaceAllString(s, "1 $1")
+	s = oneNoun.ReplaceAllString(s, "1 $1$2")
 	return oneWere.ReplaceAllString(s, "1 $1$2 was")
 }
 
@@ -102,19 +102,12 @@ func (x Text) Title(f *Finding) string {
 	return x.T["K_"+f.Kind]
 }
 
-// Size is the plain size line of a card.
+// Size is the plain size line of a leak card.
 func (x Text) Size(m *Model, f *Finding) string {
-	if f.Side == "leak" {
-		if f.Count > 0 {
-			return x.Tr("leak_size", "n", Thousands(f.Count), "usd", Money(f.USD), "total", Money(m.TotalUSD), "pct", Pct(f.Share))
-		}
-		return x.Tr("leak_size_auto", "usd", Money(f.USD), "total", Money(m.TotalUSD), "pct", Pct(f.Share))
+	if f.Count > 0 {
+		return x.Tr("leak_size", "n", Thousands(f.Count), "usd", Money(f.USD), "total", Money(m.TotalUSD), "pct", Pct(f.Share))
 	}
-	s := x.Tr("drift_size", "s", f.Sessions, "j", m.J, "e", f.NEvents)
-	if f.Maj > 0 {
-		s += x.Tr("drift_major", "m", f.Maj)
-	}
-	return s
+	return x.Tr("leak_size_auto", "usd", Money(f.USD), "total", Money(m.TotalUSD), "pct", Pct(f.Share))
 }
 
 // Level is the confidence badge word.
@@ -156,8 +149,8 @@ func (x Text) Do(a ToolAdvice, quote func(string) string) string {
 // Basis is "Official docs" and the like.
 func (x Text) Basis(b string) string { return x.T["basis_"+b] }
 
-// Judge is "Claude Code · judged by opus".
-func (x Text) Judge(v JudgeVerdicts) string {
+// judge is the name of a judging model, with a note when it is not tested.
+func (x Text) judge(v JudgeVerdicts) string {
 	j := drift.ModelName(v.Tier)
 	switch {
 	case v.Tool == "agy": // the model, not the agy CLI version: that one has its own warning in the plan
@@ -167,7 +160,27 @@ func (x Text) Judge(v JudgeVerdicts) string {
 	case !drift.Checked(v.Tier):
 		j += x.T["not_validated"]
 	}
-	return x.Tr("judged_by", "tool", x.Tool(v.Tool), "judge", j)
+	return j
+}
+
+// JudgedBy is "Claude Code · judged by Claude Opus 5.6, Claude Opus 5.5": a tool with all its judges.
+func (x Text) JudgedBy(vs []JudgeVerdicts) string {
+	var js []string
+	for _, v := range vs {
+		js = append(js, x.judge(v))
+	}
+	return x.Tr("judged_by", "tool", x.Tool(vs[0].Tool), "judge", strings.Join(js, ", "))
+}
+
+// byTool splits the judges' results into one part per tool; Model.Verdicts has a tool's judges next to each other.
+func byTool(vs []JudgeVerdicts) (out [][]JudgeVerdicts) {
+	for i, v := range vs {
+		if i == 0 || v.Tool != vs[i-1].Tool {
+			out = append(out, nil)
+		}
+		out[len(out)-1] = append(out[len(out)-1], v)
+	}
+	return out
 }
 
 // Stale is the old-data warnings (price table, advice catalogue).
@@ -202,20 +215,12 @@ func (x Text) Rule(r string) string {
 	return r
 }
 
-// SizeWord is "undone or redone" or "small fix".
+// SizeWord is "serious" or "small".
 func (x Text) SizeWord(s string) string {
 	if v, ok := x.T["size_"+s]; ok {
 		return v
 	}
 	return s
-}
-
-// Scope is the file a copy block goes to.
-func (x Text) Scope(c CopyScope) string {
-	if c.Project == "" {
-		return x.T["scope_user_"+c.Tool]
-	}
-	return x.Tr("scope_proj_"+c.Tool, "p", c.Project)
 }
 
 // ---------------------------------------------------------------- display width

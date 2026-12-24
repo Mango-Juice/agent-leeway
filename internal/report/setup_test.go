@@ -88,7 +88,7 @@ func TestSetupRanking(t *testing.T) {
 	if len(s.Top) != 2 || s.Top[0].Side == "setup" || s.Top[1].Side != "setup" {
 		t.Errorf("likely only: %v", sides(s.Top))
 	}
-	// nothing else to fix: the setup fix is Fix first
+	// nothing else to fix: the setup fix is the first one
 	s = NewStory(setupModel(t, "en", nil, judged(t, 10, 0), ccInstr(236)))
 	if len(s.Top) != 1 || s.Top[0].Side != "setup" {
 		t.Errorf("alone: %v", sides(s.Top))
@@ -183,7 +183,7 @@ func TestSetupWithinState(t *testing.T) {
 	}
 }
 
-// The first-screen budget (75 English words, 155 Hangul syllables) holds when a setup fix is Fix first.
+// The first-screen budget (75 English words, 155 Hangul syllables) holds when a setup fix is the first one.
 func TestSetupFirstScreenBudget(t *testing.T) {
 	t.Parallel()
 	tag := regexp.MustCompile(`<[^>]+>`)
@@ -441,7 +441,7 @@ func TestCostReasonCauseSet(t *testing.T) {
 	}
 }
 
-// B3: screenshots as Fix first keep the first screen within its budget (75 English words, 155 Hangul syllables).
+// B3: screenshots as the first fix keep the first screen within its budget (75 English words, 155 Hangul syllables).
 func TestScreenshotsFirstScreenBudget(t *testing.T) {
 	t.Parallel()
 	tag := regexp.MustCompile(`<[^>]+>`)
@@ -479,7 +479,6 @@ func TestReviewWording(t *testing.T) {
 	for _, c := range [][2]string{
 		{en.T("su.codex.instr.line", "lim", 32), "nothing past 32 KiB in total is read"},
 		{ko.T("su.codex.instr.line", "lim", 32), "합쳐서 32 KiB를 넘는 부분은 읽지 않음"},
-		{ko.T("pl.SETUP_SKILLS.short"), "직접 부르는 스킬은 목록에서 빼기"},
 		{ko.T("su.docs", "tool", "Codex"), "Codex 문서"},
 		{ko.T("pl.SETUP_INSTR.term", "file", "CLAUDE.md", "n", 236), "CLAUDE.md: 236줄"},
 		{en.T("pl.screenshots.hook", "n", 9, "usd", "$2.40"), "9 screenshots left in the conversation cost about $2.40."},
@@ -589,8 +588,8 @@ func TestSetupIdleRow(t *testing.T) {
 		s := NewStory(m)
 		h := html.UnescapeString(s.HTML())
 		val := map[string]string{"en": "5 of 41 not used in the last 30 days", "ko": "최근 30일 동안 41개 중 5개를 쓰지 않음"}[lang]
-		all := map[string]string{"en": "atlas: none of this plugin's 3 skills was used in the last 30 days.", "ko": "atlas: 최근 30일 동안 이 플러그인의 스킬 3개를 하나도 쓰지 않았습니다."}[lang]
-		pct := map[string]string{"en": "49% of the list; list seen in 31 sessions", "ko": "목록 글자 수의 49%, 목록이 기록된 세션 31개"}[lang]
+		all := map[string]string{"en": "Plugins with no skill used in the last 30 days: atlas (3 skills).", "ko": "최근 30일 동안 스킬을 하나도 쓰지 않은 플러그인: atlas(스킬 3개)."}[lang]
+		pct := map[string]string{"en": "49% of the list's text; list seen in 31 sessions", "ko": "목록 글자 수의 49%, 목록이 기록된 세션 31개"}[lang]
 		for what, out := range map[string]string{"html": h, "md": Markdown(m)} {
 			if !strings.Contains(out, val) || !strings.Contains(out, all) || !strings.Contains(out, pct) || !strings.Contains(out, "/plugin disable") {
 				t.Errorf("%s %s: row, plugin line, share or advice missing", lang, what)
@@ -825,5 +824,17 @@ func TestIdleShortNameAll(t *testing.T) {
 	}
 	if strings.Join(unused, ",") != "notes" {
 		t.Errorf("unused %v, want only notes", unused)
+	}
+}
+
+// A plugin with one skill has "1 skill" (Number takes the plural away).
+func TestIdlePluginWithOneSkill(t *testing.T) {
+	t.Parallel()
+	for lang, want := range map[string]string{"en": "atlas (1 skill).", "ko": "atlas(스킬 1개)."} {
+		s := NewStory(setupModel(t, lang, nil, nil))
+		x := &SkillIdle{Days: 30, Groups: []SkillGroup{{Source: "atlas", Listed: 1, Names: []string{"atlas:maps"}}}}
+		if got := strings.Join(s.idleGroups(x, false), " "); !strings.HasSuffix(got, want) {
+			t.Errorf("%s: %q", lang, got)
+		}
 	}
 }

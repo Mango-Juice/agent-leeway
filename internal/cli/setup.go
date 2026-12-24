@@ -17,23 +17,19 @@ import (
 // "project_doc_max_bytes" (Codex config.toml) are read. The Antigravity CLI rows read the rule files themselves
 // (agySetup): their sizes and the trigger line of the files in rules/.
 //
-// Only the sessions the rest of the report is about count (skill uses count every file active in the window): direct conversations with a request in the window (not
-// automations, unless --include-auto), of the tools and the project asked for (--tool, --project).
-func setupItems(o *driftOpts, tb *pipeline.Tables, since, now time.Time) []report.SetupItem {
-	var tools []string
-	if o.tool != "" {
-		tools = []string{o.tool}
-	}
+// chosen are the sessions the rest of the report is about, and only they count (skill uses count every file active in
+// the window): direct conversations with a request in the window (not automations, unless --include-auto), of the
+// tools and the project asked for (--tool, --project).
+func setupItems(o *driftOpts, tb *pipeline.Tables, chosen []drift.Selected, since, now time.Time) []report.SetupItem {
 	sel := map[string]string{}
-	chosen := drift.Select(tb, since, now.Add(time.Minute), tools, o.project, o.includeAuto, 0)
 	for _, s := range chosen {
 		sel[s.Key] = s.Project
 	}
-	agy := agySetup(o, tb, chosen, now)
+	agy := agySetup(tb, chosen, now)
 	// skill uses count from every log file of the tool active in the window (automations, sub-agent threads, other
 	// projects): calling a used skill unused is the costly mistake, so uses are counted wide; the sessions that count
 	// toward the list stay the report's
-	from, to := since.UnixNano(), now.Add(time.Minute).UnixNano()
+	from, to := since.UnixNano(), windowEnd(now).UnixNano()
 	useBy := map[string]report.SkillUse{}
 	add := func(m *map[string]int, from map[string]int) {
 		for k, n := range from {
@@ -84,16 +80,13 @@ func setupItems(o *driftOpts, tb *pipeline.Tables, since, now time.Time) []repor
 // guessed from the commands a conversation ran is not used, as agy reads no rules below the folder it started in. A
 // project whose stored workspace is unknown or gone is passed over for its sessions before, newest first, until one is known; with none known it is left out. With no agy
 // session in the report (none logged, "agy": false, --tool) nothing is read, the personal files included.
-func agySetup(o *driftOpts, tb *pipeline.Tables, chosen []drift.Selected, now time.Time) []report.SetupItem {
-	conv := map[string]string{}
+func agySetup(tb *pipeline.Tables, chosen []drift.Selected, now time.Time) []report.SetupItem {
+	file := map[string]string{} // session key -> its own transcript (not a sub-agent's)
 	for _, x := range tb.Threads {
-		if x.Tool == "agy" && x.SessionID.OK {
-			if _, ok := conv[x.Tool+":"+x.SessionID.S]; !ok {
-				conv[x.Tool+":"+x.SessionID.S] = x.ThreadID
-			}
+		if x.Tool == "agy" && x.SessionID.OK && x.SessionID.S == x.ThreadID {
+			file[x.Tool+":"+x.SessionID.S] = x.File
 		}
 	}
-	brain := o.agy()
 	var dirs []agysetup.Dir
 	got, seen := map[string]bool{}, false
 	for _, s := range chosen { // newest first
@@ -104,7 +97,7 @@ func agySetup(o *driftOpts, tb *pipeline.Tables, chosen []drift.Selected, now ti
 		if got[s.Project] {
 			continue
 		}
-		if d := logs.AgyStoredWorkspace(brain, conv[s.Key]); d != "" {
+		if d := logs.AgyStoredWorkspace(file[s.Key]); d != "" {
 			got[s.Project] = true
 			dirs = append(dirs, agysetup.Dir{Project: s.Project, Path: d})
 		}

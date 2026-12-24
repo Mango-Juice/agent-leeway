@@ -239,6 +239,9 @@ type Habit struct {
 	Per100 float64          `json:"per100"`
 	Where  map[string]Where `json:"where"`
 	Tip    string           `json:"tip"`
+	// of USD and Count, the part from automated runs; for the report's cards, not in the JSON output
+	AutoUSD   float64 `json:"-"`
+	AutoCount int     `json:"-"`
 }
 
 // AutoFix is a "fix it in the automation settings" block.
@@ -393,7 +396,7 @@ func Compute(E *Events, since, until time.Time, tool, origin string, loc *time.L
 		}
 	}
 	for _, k := range causeKeys() {
-		lt := messages.Causes[k]
+		lt := labelText(messages.Causes, k)
 		usd := 0.0
 		if s := usdBy[k]; s != nil {
 			usd = s.sum
@@ -409,7 +412,7 @@ func Compute(E *Events, since, until time.Time, tool, origin string, loc *time.L
 	R.TotalUSD = py.Round(total, 2)
 	// habits: where (weekday / time of day / project, local time) each habit happens
 	for _, h := range habits() {
-		lt := messages.Habits[h.Key]
+		lt := labelText(messages.Habits, h.Key)
 		var d []Event
 		for _, e := range ev {
 			for _, c := range h.Causes {
@@ -419,9 +422,14 @@ func Compute(E *Events, since, until time.Time, tool, origin string, loc *time.L
 			}
 		}
 		usd := sumf(len(d), func(i int) float64 { return d[i].USD })
-		n := 0.0
+		n, autoN := 0.0, 0.0
+		var auto kahan
 		for _, e := range d {
 			n += e.N
+			if e.Origin == "auto" {
+				auto.add(e.USD)
+				autoN += e.N
+			}
 		}
 		where := map[string]Where{}
 		if usd > 0 {
@@ -446,7 +454,8 @@ func Compute(E *Events, since, until time.Time, tool, origin string, loc *time.L
 		if total != 0 {
 			per100 = py.Round(100*usd/total, 3)
 		}
-		R.Habits = append(R.Habits, Habit{Habit: h.Key, Label: lt[0], Causes: h.Causes, USD: py.Round(usd, 2), Count: int(n), Per100: per100, Where: where, Tip: lt[1]})
+		R.Habits = append(R.Habits, Habit{Habit: h.Key, Label: lt[0], Causes: h.Causes, USD: py.Round(usd, 2), Count: int(n), Per100: per100, Where: where, Tip: lt[1],
+			AutoUSD: py.Round(auto.sum, 2), AutoCount: int(autoN)})
 	}
 	// sessions: in-window leak and spend, and the in-window activity range
 	S := map[string]*SessionLeak{}
@@ -709,6 +718,15 @@ func (k *kahan) add(x float64) {
 	k.sum = t
 }
 
+// labelText is the label and text of a cause or habit; parity tests get the reference's text.
+func labelText(m map[string][2]string, k string) [2]string {
+	lt := m[k]
+	if x, ok := messages.LegacyText[k]; ok && config.Legacy {
+		lt[1] = x
+	}
+	return lt
+}
+
 func sumf(n int, at func(int) float64) float64 {
 	var k kahan
 	for i := 0; i < n; i++ {
@@ -725,33 +743,41 @@ type Assumed struct {
 	TokenShare float64
 }
 
+// PricedLike is the id of the price row that stood in for the model.
+func (a Assumed) PricedLike() string {
+	return config.Prices().FallbackRow(a.Tool).ID
+}
+
+// assumedPrices are the models without a price row, per tool: each tool has a fallback row of its own.
 func assumedPrices(sw []Resp) []Assumed {
+	type model struct{ name, tool string }
 	var total int64
-	by := map[string]*Assumed{}
-	tok := map[string]int64{}
-	var names []string
+	by := map[model]*Assumed{}
+	tok := map[model]int64{}
 	for _, r := range sw {
 		total += r.Tokens
 		if r.Assumed == "" {
 			continue
 		}
-		a := by[r.Assumed]
-		if a == nil {
-			a = &Assumed{Tool: r.Tool, Model: r.Assumed}
-			by[r.Assumed] = a
-			names = append(names, r.Assumed)
+		k := model{r.Assumed, r.Tool}
+		if by[k] == nil {
+			by[k] = &Assumed{Tool: r.Tool, Model: r.Assumed}
 		}
-		a.Responses++
-		tok[r.Assumed] += r.Tokens
+		by[k].Responses++
+		tok[k] += r.Tokens
 	}
-	sort.Strings(names)
 	var out []Assumed
-	for _, n := range names {
-		a := *by[n]
+	for k, a := range by {
 		if total > 0 {
-			a.TokenShare = float64(tok[n]) / float64(total)
+			a.TokenShare = float64(tok[k]) / float64(total)
 		}
-		out = append(out, a)
+		out = append(out, *a)
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Model != out[j].Model {
+			return out[i].Model < out[j].Model
+		}
+		return out[i].Tool < out[j].Tool
+	})
 	return out
 }

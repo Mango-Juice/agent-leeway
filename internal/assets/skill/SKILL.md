@@ -64,12 +64,17 @@ Two words are fixed, toward the user: the **basic report** ("기본 리포트": 
      "Whether the agent did what you asked has not been checked yet. That takes a separate **in-depth check**:
      it reads each session and finds where the agent did something other than what you asked, why, and what to
      change."
+     Only when the drift command's line in the summary says that some sessions were checked before ("전에 점검했지만" /
+     "checked before"), the first sentence is instead "이 기간의 세션은 아직 정밀 점검 결과가 없습니다." / "The
+     sessions of this period have no in-depth result yet." (when some have a result: "남은 세션은 ..." / "The
+     remaining sessions have ..."), and the bracket in ④ is "(정밀 점검 결과가 없는
+     세션 {unchecked}개 중)" / "(of {unchecked} with no in-depth result yet)".
    - ④ From the dry run. {count} is the number of sessions its plan line says it will check, {unchecked} the
      number not checked yet (the total of its "By project" line plus any it leaves out with --max-sessions);
      drop the bracket when {count} equals {unchecked}. {model} is the name on its "Expected judging model" /
      "예상 판정 모델" line; when it has one such line per tool ("Expected judging model for Claude Code sessions"
      / "Claude Code 세션 예상 판정 모델"), {model} is each name followed by its tool in brackets, joined with
-     "와" / "and", for example "Claude Opus 5.5(Claude Code)와 Gemini 4 Neon Medium(Antigravity CLI)". {usd} is
+     "와" / "and", for example "Claude Opus 5.6(Claude Code)와 Gemini 4 Neon Medium(Antigravity CLI)". {usd} is
      its dollar estimate. When its plan line gives the amount in two parts (one for the Claude Code and Codex
      CLIs, one for agy), the third sentence is instead those two sentences of the plan line, word for word.
      "대상은 최근 세션 {count}개입니다(확인하지 않은 세션 {unchecked}개 중). 세션마다 {model} 모델을 한 번씩
@@ -125,7 +130,7 @@ Two words are fixed, toward the user: the **basic report** ("기본 리포트": 
 
 ## Presenting the report (skip when step 2 applies)
 
-After `agent-leeway report`, present the "What to fix first" findings in your own words or as printed,
+After `agent-leeway report`, present the "First habit to fix" findings in your own words or as printed,
 whichever reads better in the conversation, then give the report's file path (the HTML; the Markdown copy is in
 the same folder). Answer follow-up questions from the
 report files. Keep these rules:

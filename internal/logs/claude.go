@@ -50,6 +50,7 @@ func ParseClaude(path string) (*File, error) {
 	var lastModel, lastShape, anySID py.Value
 	su := newSetup()
 	err := ReadLines(path, &st, func(o py.Value) {
+		b.line = st.line
 		if o.K != py.Obj {
 			st.NotObject++
 			return
@@ -103,6 +104,9 @@ func ParseClaude(path string) (*File, error) {
 		}
 		if isStr(typ, "attachment") {
 			su.claudeAttachment(o.Get("attachment"), tsOf(ts))
+			if !sub {
+				b.claudeQueued(o.Get("attachment"), tsOf(ts))
+			}
 			return
 		}
 		if !inStrs(typ, "user", "assistant") {
@@ -117,6 +121,10 @@ func ParseClaude(path string) (*File, error) {
 		m := o.Get("message")
 		if isStr(typ, "assistant") {
 			mid := m.Get("id").Or(o.Get("uuid"))
+			b.acted()
+			if r := m.Get("stop_reason"); r.Truthy() && !inStrs(r, "tool_use", "pause_turn") {
+				b.working = false
+			}
 			b.meta.model = b.meta.model.Or(m.Get("model"))
 			mk := key(mid)
 			if _, seen := seenMsg[mk]; !seen && !isStr(m.Get("model"), "<synthetic>") {
@@ -126,6 +134,7 @@ func ParseClaude(path string) (*File, error) {
 				compaction = false
 				st := &b.steps[len(b.steps)-1]
 				st.Model = FromValue(m.Get("model"))
+				st.MsgID = strName(m.Get("id"))
 				cc := u.Get("cache_creation")
 				st.CW5m, st.CW1h = orZero(cc.Get("ephemeral_5m_input_tokens")), orZero(cc.Get("ephemeral_1h_input_tokens"))
 				seenMsg[mk] = len(b.steps) - 1
@@ -225,7 +234,11 @@ func ParseClaude(path string) (*File, error) {
 					call.OutChars = py.Len(text)
 					call.Failed = TriOf(c.Get("is_error").Truthy())
 					if call.Kind == "commit" {
+						n := len(b.commits)
 						b.addCommits(text, ts, FromValue(o.Get("cwd")))
+						for i := n; i < len(b.commits); i++ {
+							b.commits[i].Step = call.Step
+						}
 					}
 				}
 				return
@@ -238,21 +251,10 @@ func ParseClaude(path string) (*File, error) {
 				}
 			}
 		}
-		var text string
-		switch content.K {
-		case py.Str:
-			text = content.S
-		case py.Arr:
-			var parts []string
-			for _, c := range content.A {
-				if c.K == py.Obj && isStr(c.Get("type"), "text") {
-					parts = append(parts, textOrEmpty(c.Get("text"), c.Has("text")))
-				}
-			}
-			text = strings.Join(parts, "\n")
-		default:
+		if content.K != py.Str && content.K != py.Arr {
 			return
 		}
+		text := claudeText(content)
 		s := py.LStrip(text)
 		// a typed skill counts wherever it is logged: a meta record (Claude desktop), a sub-agent, a scheduled prompt,
 		// in any text block (an opened-file note may come first)
@@ -267,19 +269,27 @@ func ParseClaude(path string) (*File, error) {
 				su.typedUse(s)
 			}
 		}
+		origin := o.Get("origin").Get("kind")
+		if !sub && s != "" && claudeProgram(origin, s) {
+			b.program(tsOf(ts), text)
+			return
+		}
 		if o.Get("isMeta").Truthy() || sub || o.Get("isCompactSummary").Truthy() {
 			return
 		}
 		if inStrs(o.Get("promptSource"), "typed", "suggestion_accepted", "queued") {
 			b.meta.typedPrompts++
 		}
-		if origin := o.Get("origin").Get("kind"); origin.Truthy() && !isStr(origin, "human") {
+		if origin.Truthy() && !isStr(origin, "human") {
 			return
 		}
 		if strings.HasPrefix(s, "[Request interrupted by user") {
 			b.meta.nAborted++
-			b.turns = append(b.turns, Turn{TS: tsOf(ts), Kind: "interrupt"})
+			b.turn(Turn{TS: tsOf(ts), Kind: "interrupt"})
 			return
+		}
+		if strings.HasPrefix(s, "<local-command-stdout>") || strings.HasPrefix(s, "<local-command-stderr>") {
+			b.localCommand()
 		}
 		if s == "" || strings.HasPrefix(s, "<local-command") || strings.HasPrefix(s, "<system-reminder>") || strings.HasPrefix(s, "<task-notification") ||
 			strings.HasPrefix(s, "Caveat:") || strings.HasPrefix(s, "<command-stdout") {
@@ -289,7 +299,15 @@ func ParseClaude(path string) (*File, error) {
 		if strings.HasPrefix(s, "<command-name>") {
 			kind = "slash"
 		}
-		b.turns = append(b.turns, Turn{TS: tsOf(ts), Kind: kind, Text: text})
+		if b.queued[strName(o.Get("uuid"))] { // it counts where it came first
+			b.turns = append(b.turns, Turn{TS: tsOf(ts), Kind: kind, Text: text, Line: b.line, Noted: true})
+			b.working = true // it is handed over now
+			return
+		}
+		b.turn(Turn{TS: tsOf(ts), Kind: kind, Text: text})
+		if isStr(o.Get("permissionMode"), "plan") {
+			b.note(Note{TS: tsOf(ts), Kind: NotePlan})
+		}
 	})
 	if err != nil {
 		return nil, err

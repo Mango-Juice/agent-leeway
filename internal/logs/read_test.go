@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 
@@ -69,6 +70,28 @@ func TestZstdAndTwins(t *testing.T) {
 	n := 0
 	if err := ReadLines(srcs[0].Path, &st, func(py.Value) { n++ }); err != nil || n != 1 {
 		t.Fatalf("zstd read: %v %d", err, n)
+	}
+}
+
+// A Codex thread that goes on in other files is read whole when one of them is recent enough; no other old file is.
+func TestCodexThreadIsReadWhole(t *testing.T) {
+	const a, b, own = "01a00000-0000-7000-8000-00000000000a", "01a00000-0000-7000-8000-00000000000b", "01a00000-0000-7000-8000-0000000000ff"
+	dir := t.TempDir()
+	old, now := time.Unix(1_700_000_000, 0), time.Unix(1_760_000_000, 0)
+	for name, at := range map[string]time.Time{"rollout-2026-01-01T00-00-00-" + a: old, "rollout-2026-01-02T00-00-00-" + a + "_" + own: now,
+		"rollout-2026-01-03T00-00-00-" + b: old, "rollout-old": old, "rollout-recent": now} {
+		p := filepath.Join(dir, name+".jsonl")
+		writeFile(t, p, []byte("{}\n"))
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	for _, s := range Discover(Discovery{CodexDirs: []string{dir}, SinceEpoch: 1_750_000_000}) {
+		got = append(got, strings.TrimSuffix(filepath.Base(s.Path), ".jsonl"))
+	}
+	if want := "rollout-2026-01-01T00-00-00-" + a + " rollout-2026-01-02T00-00-00-" + a + "_" + own + " rollout-recent"; strings.Join(got, " ") != want {
+		t.Errorf("read %v", got)
 	}
 }
 

@@ -94,6 +94,9 @@ func TestGroupingGoodAnswer(t *testing.T) {
 	if d := g.Get("dropped").A; len(d) != 1 || d[0].Get("reason").S != "fewer than two sessions" {
 		t.Errorf("dropped: %s", py.Dumps(g.Get("dropped")))
 	}
+	if !g.Get(correctedField).Truthy() {
+		t.Error("the stored grouping does not say it was made without given-up records")
+	}
 	if g.Get("group_version").S != GroupVersion || g.Get("input_hash").S == "" || g.Get("n_events").I != 5 {
 		t.Errorf("record: %s", py.Head(py.Dumps(g), 300))
 	}
@@ -179,6 +182,17 @@ func TestGroupInputSendsOnlyThePersonsWords(t *testing.T) {
 	evs := GroupInput([]py.Value{r}, "claude")
 	if len(evs) != 1 || strings.Join(evs[0].Quotes, "|") != "you did not check" || strings.Contains(GroupPrompt(evs), "I checked everything") {
 		t.Errorf("input: %+v", evs)
+	}
+}
+
+// A cited instruction is the person's request or a file's rule; what the agent said is not sent as one.
+func TestGroupInputInstructions(t *testing.T) {
+	for loc, want := range map[string]string{"U1": "keep it", "I1": "keep it", "A1": ""} {
+		r, _ := py.Loads(`{"key": "claude:x", "tool": "claude", "tier": "claude:opus", "error": null, "out": {"events": [
+			{"loc": "U3", "rule": "R2a", "cause": "agent_error", "summary": "s", "instruction": {"loc": "` + loc + `", "quote": "keep it"}}]}}`)
+		if evs := GroupInput([]py.Value{r}, "claude"); len(evs) != 1 || evs[0].Instruction != want || evs[0].Summary != "s" {
+			t.Errorf("%s: %+v", loc, evs)
+		}
 	}
 }
 

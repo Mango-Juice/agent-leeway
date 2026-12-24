@@ -55,6 +55,10 @@ func shotLogs(t *testing.T, root string) {
 		u["origin"] = map[string]any{"kind": "human"}
 		u["promptSource"] = "typed"
 		recs := []map[string]any{u}
+		msg := sid
+		if sub { // a sub-agent's responses have message ids of their own
+			msg += "-a1"
+		}
 		ctx := 30000
 		for i := 1; i <= steps; i++ {
 			a := base("assistant", 2*i)
@@ -62,7 +66,7 @@ func shotLogs(t *testing.T, root string) {
 			if i <= nImages {
 				content = []any{map[string]any{"type": "tool_use", "id": fmt.Sprintf("%s-t%d", sid, i), "name": "Read", "input": map[string]any{"file_path": fmt.Sprintf("/home/dev/shot-%d.png", i)}}} // privacy-ok: made-up path
 			}
-			a["message"] = map[string]any{"id": fmt.Sprintf("%s-m%d", sid, i), "model": "claude-opus-5-5", "role": "assistant", "content": content,
+			a["message"] = map[string]any{"id": fmt.Sprintf("%s-m%d", msg, i), "model": "claude-opus-5-5", "role": "assistant", "content": content,
 				"usage": map[string]any{"input_tokens": 10, "cache_read_input_tokens": ctx, "cache_creation_input_tokens": 3000, "output_tokens": 200}}
 			recs = append(recs, a)
 			ctx += 3000
@@ -73,7 +77,6 @@ func shotLogs(t *testing.T, root string) {
 				recs = append(recs, r)
 			}
 		}
-		_ = sub
 		return recs
 	}
 	sid := "sess-shots-0001"

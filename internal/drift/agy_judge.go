@@ -496,9 +496,6 @@ func AgyJudgeIDs(caches ...string) map[string]bool {
 	return ids
 }
 
-// agyBrain is where agy saves conversations (whatever folder Leeway reads logs from).
-func agyBrain() string { return filepath.Join(config.Home(), ".gemini", "antigravity-cli", "brain") }
-
 // AgyTranscriptPoll is the pause between the ten looks for a judge run's transcript after agy ended (3 s in all).
 // Tests shorten it; the product never changes it.
 var AgyTranscriptPoll = 300 * time.Millisecond
@@ -507,24 +504,25 @@ var AgyTranscriptPoll = 300 * time.Millisecond
 // written just after the process ends: a short wait).
 func verifyExcluded(c *AgyCheck, dir string) {
 	c.IDCaught = AgyJudgeIDs()[c.Conversation]
-	p := filepath.Join(agyBrain(), c.Conversation, ".system_generated", "logs", "transcript_full.jsonl")
-	for i := 0; i < 10; i++ {
-		if _, err := os.Stat(p); err == nil {
-			break
-		}
+	saved := agyRunCopies(c.Conversation)
+	for i := 0; i < 10 && len(saved) == 0; i++ {
 		time.Sleep(AgyTranscriptPoll)
+		saved = agyRunCopies(c.Conversation)
 	}
-	f, err := logs.ParseAgyWith(p, dir)
-	if err != nil {
-		return
-	}
-	c.TranscriptSeen = true
-	c.MarkerCaught, c.FolderCaught = f.JudgeMarker, f.JudgeFolder
-	for _, s := range f.Steps {
-		if m := s.Model.S; s.Model.OK && m != "" && !containsS(c.AnsweredModels, m) {
-			c.AnsweredModels = append(c.AnsweredModels, m)
+	marker, folder := len(saved) > 0, len(saved) > 0 // each sign must be on every copy
+	for _, p := range saved {
+		f, err := logs.ParseAgyWith(p, dir)
+		if err != nil {
+			return // a copy that cannot be read: nothing is known of the run
+		}
+		marker, folder = marker && f.JudgeMarker, folder && f.JudgeFolder
+		for _, s := range f.Steps {
+			if m := s.Model.S; s.Model.OK && m != "" && !containsS(c.AnsweredModels, m) {
+				c.AnsweredModels = append(c.AnsweredModels, m)
+			}
 		}
 	}
+	c.TranscriptSeen, c.MarkerCaught, c.FolderCaught = len(saved) > 0, marker, folder
 }
 
 func containsS(xs []string, s string) bool {
@@ -605,7 +603,7 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 		verifyExcluded(&c, dir) // waits a little for the transcript
 		// the same function as for a run a killed Leeway left: the transcript and the stream together, however the
 		// run ended (one function decides, as the judge log rules below say)
-		state, c.ToolsExecuted, c.ToolsBlocked = agyRunTools(agyTranscript(run.conv), &run)
+		state, c.ToolsExecuted, c.ToolsBlocked = agyRunTools(agyRunCopies(run.conv), &run)
 	}
 	asked := CLIModel(tier)
 	var other []string // a model other than the one asked for, said by the stream or the saved run
@@ -957,15 +955,32 @@ func openAgyRuns(recs []agyLogRec, now time.Time) []agyOpen {
 		o := agyOpen{s: r.AgyCheck, file: r.file, deadline: agyDeadlineOf(r.AgyCheck)}
 		d, err := time.Parse(time.RFC3339, o.deadline)
 		o.past = err != nil || now.After(d)
-		o.state, o.ran, o.denied = agyRunTools(agyTranscript(r.Conversation), nil)
+		o.state, o.ran, o.denied = agyRunTools(agyRunCopies(r.Conversation), nil)
 		out = append(out, o)
 	}
 	return out
 }
 
-// agyTranscript is where agy saves a conversation's transcript.
-func agyTranscript(conv string) string {
-	return filepath.Join(agyBrain(), conv, ".system_generated", "logs", "transcript_full.jsonl")
+// agyRunCopies are the saved transcripts of a judge run, one per agy folder that has it (whatever folder
+// Leeway reads logs from). agy takes its home from its command line only and Leeway names none, so a run is expected
+// in the standard folder; Orca's homes are looked in too, as a tool step in a run saved there must not be missed.
+func agyRunCopies(conv string) []string {
+	var out []string
+	std, seen := config.AgyStandardDir(), map[string]bool{}
+	for _, brain := range append([]string{std}, config.AgyOrcaDirs()...) {
+		if real, err := filepath.EvalSymlinks(brain); err == nil {
+			if seen[real] { // a link to a folder already looked in: the same copy, not another one
+				continue
+			}
+			seen[real] = true
+		}
+		p := filepath.Join(brain, conv, ".system_generated", "logs", "transcript_full.jsonl")
+		// one that cannot be looked at in the standard folder counts as a copy (which cannot be read), not as none
+		if _, err := os.Stat(p); err == nil || brain == std && !errors.Is(err, fs.ErrNotExist) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // closing is the record that closes a cut run, dated when it could no longer be going (its Deadline): a refusal when
@@ -1087,8 +1102,12 @@ const (
 // makes it AgyMayHaveRun. Without a transcript it is AgyUnknown, whatever the stream says was blocked: the stream of a
 // cut run may stop before a step's result, and only the transcript is there for every way a run ends. ran and denied
 // are the larger counts of the two.
-func agyRunTools(transcript string, stream *agyRun) (state AgyToolState, ran, denied int) {
-	ran, denied, found := agyTranscriptTools(transcript)
+func agyRunTools(copies []string, stream *agyRun) (state AgyToolState, ran, denied int) {
+	found := len(copies) > 0
+	for _, p := range copies {
+		r, d, ok := agyTranscriptTools(p)
+		ran, denied, found = max(ran, r), max(denied, d), found && ok // one that cannot be read may hold a tool step
+	}
 	if stream != nil {
 		ran, denied = max(ran, stream.toolsDone), max(denied, stream.toolsBlocked)
 	}

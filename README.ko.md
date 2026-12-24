@@ -7,11 +7,11 @@
 Leeway(`agent-leeway`)는 내 컴퓨터에 쌓인 Claude Code와 Codex 세션 로그(Antigravity CLI를 쓰면 그 로그도)를 읽고 두 가지를 알려 줍니다.
 
 - **돈이 샌 곳**: 쉬는 동안 캐시가 만료됐거나 같은 명령이 계속 실패한 경우처럼, 습관 때문에 낭비된 비용
-- **에이전트가 엇나간 곳**: 내 요청과 다르게 움직여서 바로잡아야 했던 순간과 그 원인
+- **엇나간 이유**: 내 요청과 다르게 움직여서 바로잡아야 했던 순간과 그 원인
 
 그리고 무엇부터 고치면 되는지 리포트 한 장으로 보여 줍니다. macOS, Linux, Windows에서 실행 파일 하나로 동작합니다.
 
-![testdata/의 합성 테스트 로그로 만든 리포트 첫 화면](docs/img/report-ko.png)
+![지어낸 세션으로 만든 예시 리포트의 첫 화면](docs/img/report-ko.png)
 
 리포트 전체 예시: [예시 리포트](https://mango-juice.github.io/agent-leeway/ko/). 지어낸 세션으로 만들었습니다.
 
@@ -80,7 +80,7 @@ agent-leeway report --lang ko            # 리포트: 비용 점검 + 지금까�
 
 `report`는 HTML 파일과 같은 내용의 Markdown 파일을 `~/.cache/agent-leeway/reports`(Windows는 `%LOCALAPPDATA%\agent-leeway\reports`)에 만들고, 터미널에 짧은 요약을 출력합니다. 리포트에는 이런 내용이 들어갑니다.
 
-- 비용 점검과 정밀 점검의 총평, 그리고 직전 기간이나 지난 점검과의 비교(비용 등급은 사용액 $5, 세션 10개부터 매김)
+- 비용 점검과 정밀 점검의 총평, 그리고 직전 기간이나 지난 점검과의 비교(비용 등급은 사용액 $5, 세션 10개부터, "요청대로 했는지"는 판단할 수 있는 세션 10개부터 매김)
 - 가장 효과가 큰 개선점 3가지와 각각의 근거
 - 잘하고 있는 것
 - 에이전트가 요청에서 벗어난 곳과 비용이 샌 곳(원인이 된 사용 습관별로 묶음)
@@ -89,17 +89,17 @@ agent-leeway report --lang ko            # 리포트: 비용 점검 + 지금까�
 정밀 점검은 내가 에이전트를 바로잡아야 했던 순간마다 원인을 셋 중 하나로 나눕니다.
 
 - 에이전트가 이미 받은 지시를 어겼거나 스스로 실수했다
-- 내 지시가 없거나 모호했다. 이때는 `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`에 추가할 문장을 제안합니다
+- 내 지시가 없거나 모호했다. 같은 내용이 세션 2개 이상에서 빠졌으면 `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`에 추가할 문장을 제안합니다
 - 로그만으로는 판단할 수 없다
 
 동작 방식은 [docs/how-it-works.md](docs/how-it-works.md)에 있습니다.
 
 ## 밖으로 나가는 것과 비용
 
-- 비용 점검과 `report`는 아무것도 보내지 않고, 비용도 들지 않습니다. 읽는 것은 로그이고, Antigravity CLI는 `report`가 지시 파일과 규칙 파일(`GEMINI.md`, `AGENTS.md`, `rules/*.md`)도 읽어 바이트 수를 세고 맨 위 머리말을 봅니다. 파일 내용은 남기지 않습니다.
+- 비용 점검과 `report`는 아무것도 보내지 않고, 비용도 들지 않습니다. 읽는 것은 로그이고, Antigravity CLI는 `report`가 지침 파일과 규칙 파일(`GEMINI.md`, `AGENTS.md`, `rules/*.md`)도 읽어 바이트 수를 세고 맨 위 머리말을 봅니다. 파일 내용은 남기지 않습니다.
 - 정밀 점검은 내가 승인한 세션의 일부 내용을 Anthropic이나 OpenAI로 보냅니다. 내 `claude`나 `codex` CLI와 그 로그인을 그대로 씁니다. Antigravity CLI 세션의 정밀 점검은 꺼 둔 상태로 시작하며, Leeway의 사용이 허용되는지는 Google이 판단합니다. 원하면 `claude`, `codex` 또는 내 `agy`로 판정하도록 고를 수 있습니다(`--model agy=...`, [docs/privacy.md](docs/privacy.md#antigravity-cli-sessions-experimental-log-reading)).
 - 세션마다 한 번 호출하고, 결과를 주제별로 정리할 때 Claude Code와 Codex에 한 번씩 더 호출합니다.
-- 구독 요금제를 쓰면 사용량 한도에서 차감됩니다. API 키를 쓰면 세션당 약 $0.15~$0.35입니다(기본값 50개 세션이면 약 $8~$18).
+- 구독 요금제를 쓰면 사용량 한도에서 차감됩니다. API 키를 쓰면 세션당 약 $0.15~$0.35입니다(기본값 50개 세션이면 약 $8~$18). Claude Opus 5.5와 gpt-6.2-astra로 잰 값이며, 지금 Claude Code 세션의 기본 판정 모델인 Claude Opus 5.6은 아직 재지 않았습니다.
 
 `agent-leeway privacy`를 실행하면 읽고 쓰는 폴더와 밖으로 나가는 데이터를 모두 보여 줍니다. 자세한 내용은 [docs/privacy.md](docs/privacy.md)에 있습니다.
 

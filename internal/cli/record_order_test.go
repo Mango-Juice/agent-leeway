@@ -131,7 +131,7 @@ func TestSessionOrderKeepsTheLatestJudgment(t *testing.T) {
 	newer := set(recs[0], "tier", "claude:claude-sonnet-5", "requested_tier", asked, "ts", 2, "derived", "agent_drift")
 	key, rubric := recs[0].Get("key").S, recs[0].Get("rubric_version").S
 	pick := func(raw []py.Value) string {
-		rs, _ := report.Records(raw, 0)
+		rs := report.RecordsByJudge(raw)
 		mine := oneJudge(rs, asked, rubric)
 		if len(mine) != 1 {
 			t.Fatalf("%d records for the judge", len(mine))

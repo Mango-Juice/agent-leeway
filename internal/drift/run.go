@@ -25,8 +25,17 @@ import (
 // sessions already judged with the same tier, rubric file and settings.
 func ResultsPath(cache string) string { return filepath.Join(cache, "drift", "results.jsonl") }
 
-// LoadResults reads every record (unreadable lines are skipped).
-func LoadResults(cache string) []py.Value { return loadJSONL(ResultsPath(cache)) }
+// LoadResults reads every record (unreadable lines are skipped). Each one's tier is given by the model that judged
+// it (RecordTier), so every reader tells two versions of a model apart; the file is not changed.
+func LoadResults(cache string) []py.Value {
+	recs := loadJSONL(ResultsPath(cache))
+	for _, r := range recs {
+		if t := r.Get("tier").S; t != "" {
+			r.O.Set("tier", py.String(RecordTier(t, recordedModel(r))))
+		}
+	}
+	return recs
+}
 
 // loadJSONL reads one JSON object per line (nil when the file cannot be read; other lines are skipped).
 func loadJSONL(path string) []py.Value {
@@ -99,9 +108,10 @@ func InSessionOrder(recs []py.Value, keys []string) []py.Value {
 }
 
 // RunID identifies a judgment: session, tier, rubric version and a hash of the settings
-// (json.dumps(settings, sort_keys=True, ensure_ascii=False), as the reference writes it).
+// (json.dumps(settings, sort_keys=True, ensure_ascii=False), as the reference writes it). Spellings of one model
+// ("claude:claude-opus-5-5[1m]") share the tier its results are read under.
 func RunID(key, tier, rubricVer string, st Settings) string {
-	return key + "|" + tier + "|" + rubricVer + "|" + settingsHash(st)
+	return key + "|" + RecordTier(tier, "") + "|" + rubricVer + "|" + settingsHash(st)
 }
 
 // settingsHash is the part of a run id that names the rubric settings S1..S10.
@@ -143,8 +153,10 @@ func EstimateLines(items []Item, done map[string]bool, rubricVer string, st Sett
 	total := 0.0
 	for _, t := range tiers {
 		ref := ""
-		if r := config.MeasuredUSDPerSession(t); r != 0 {
+		if r := config.MeasuredUSDPerSession(RecordTier(t, "")); r != 0 {
 			ref = fmtMsg(messages.Drift["est_ref"], "ref", r)
+		} else if !strings.HasPrefix(t, "agy:") { // agy judges on its plan: est_total_agy says what its amount means
+			ref = messages.Drift["est_no_ref"]
 		}
 		if _, priced := config.JudgeUSD(t, config.Usage{}); !priced && config.MeasuredUSDPerSession(t) == 0 {
 			lines = append(lines, fmtMsg(messages.Drift["est_unpriced"], "tier", t, "n", by[t].n))
@@ -580,6 +592,9 @@ func judgeOne(ctx context.Context, it Item, system string, rb *Rubric, o Options
 	set("n_user", py.Value{K: py.Int, I: int64(it.NUser)})
 	set("out", kept)
 	// facts about how this judgment was made (not part of the judge input)
+	if !config.Legacy {
+		set(inputRulesField, py.Value{K: py.Int, I: inputRules})
+	}
 	if it.OmittedChars > 0 {
 		po := &py.Object{}
 		po.Set("omitted_chars", py.Value{K: py.Int, I: int64(it.OmittedChars)})
@@ -609,23 +624,42 @@ func judgeOne(ctx context.Context, it Item, system string, rb *Rubric, o Options
 // AnyModelID), so a change of judging model never makes the user pay for the same session twice. --recheck
 // (DoneIDsExact) counts only the same model.
 func DoneIDs(records []py.Value) map[string]bool {
-	m := DoneIDsExact(records)
-	for _, r := range records {
-		if !r.Get("error").Truthy() {
-			if p := strings.Split(r.Get("run_id").S, "|"); len(p) == 4 {
-				m[AnyModelID(p[0], p[2], p[3])] = true
-			}
+	m := map[string]bool{}
+	for id := range DoneIDsExact(records) {
+		m[id] = true
+		if a := anyModelOf(id); a != "" {
+			m[a] = true
 		}
 	}
 	return m
 }
 
-// DoneIDsExact counts a session as done only for the same model (run id).
+// DoneIDsExact counts a session as done only for the same model: the run id of the tier that was asked for, and of
+// the model that judged (RecordTier). A short key counts only when the model it stands for judged. A judgment that
+// also counts for a later rubric version (CarriedVersion) gives the same ids under that version; one resting on an
+// untrue input (GivenUp) gives none.
 func DoneIDsExact(records []py.Value) map[string]bool {
 	m := map[string]bool{}
 	for _, r := range records {
-		if !r.Get("error").Truthy() {
-			m[r.Get("run_id").S] = true
+		if r.Get("error").Truthy() || GivenUp(r) {
+			continue
+		}
+		id := r.Get("run_id").S
+		p := strings.Split(id, "|")
+		if len(p) != 4 {
+			m[id] = true
+			continue
+		}
+		tiers := []string{RecordTier(p[1], recordedModel(r))}
+		if _, short := config.StoredJudgeModels[p[1]]; !short {
+			tiers = append(tiers, p[1])
+		}
+		for _, ver := range []string{p[2], CarriedVersion(p[2])} {
+			for _, t := range tiers {
+				if ver != "" {
+					m[strings.Join([]string{p[0], t, ver, p[3]}, "|")] = true
+				}
+			}
 		}
 	}
 	return m

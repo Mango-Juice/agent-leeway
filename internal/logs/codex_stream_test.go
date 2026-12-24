@@ -21,6 +21,9 @@ func sameParse(t *testing.T, path string) {
 		t.Errorf("%s: errors differ: %v / %v", filepath.Base(path), errA, errB)
 		return
 	}
+	if a != nil {
+		a.Notes = nil // v0.1.13 read none
+	}
 	if !reflect.DeepEqual(a, b) {
 		t.Errorf("%s: the streaming reader differs from v0.1.13", filepath.Base(path))
 	}

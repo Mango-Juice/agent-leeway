@@ -74,7 +74,7 @@ func TestSourceLabelFollowsTool(t *testing.T) {
 			}
 		}
 	}
-	// leak findings: one tool gets that tool's source; both get the neutral label
+	// leak findings: one tool gets that tool's source; both get the neutral label, unless only one of them has a source of its own
 	s := storyOf(t, nil, nil)
 	for _, h := range []string{"long_break", "mid_switch", "let_repeat", "no_map", "big_output", "automation", "screenshots"} {
 		for _, tools := range [][]string{{"codex"}, {"claude"}, {"agy"}, {"claude", "codex"}, {"claude", "agy"}, {"codex", "agy"}, {"claude", "codex", "agy"}} {
@@ -82,7 +82,8 @@ func TestSourceLabelFollowsTool(t *testing.T) {
 			Advise(f, advice.Builtin())
 			p := s.Plain(f)
 			switch {
-			case len(tools) >= 2 && p.SrcName != s.T("src_both") && p.SrcName != s.T("src_mixed") && p.SrcName != s.T("src_ours"):
+			case len(tools) >= 2 && p.SrcName != s.T("src_both") && p.SrcName != s.T("src_mixed") && p.SrcName != s.T("src_ours") &&
+				!(len(p.Both) == 1 && p.SrcName == p.Both[0][0]): // the other tool's only ground is our measurement
 				t.Errorf("%s, both tools: label %q", h, p.SrcName)
 			case len(tools) == 1:
 				for _, bad := range other[tools[0]] {

@@ -19,6 +19,8 @@ The experiments were pre-registered: the pass criteria were written down before 
 
 **Summaries in your language.** after the judge was asked to write its summaries in the user's language, the same developer sessions were judged again (15 with Opus, 13 with astra). Verdict agreement with the earlier run was 0.80 and 0.92, and event-location Jaccard 0.71 and 0.91, within the pre-set tolerance of run-to-run noise; no quote was invented and no answer broke the schema. In Korean sessions every summary came out in Korean; some sessions made up mostly of pasted English text got Korean summaries too. Both Opus figures went down a little, which 15 sessions cannot rule in or out as an effect of the wording.
 
+**Claude Opus 5.6 as the judge.** Since 2026-12-23 the default judge for Claude Code sessions. On the 80 public sessions it met the same bars as Opus 5.5: recall 0.75 [0.65, 0.85], AUC 0.79 [0.69, 0.89], 0 of 381 quotes not found. Judging 25 of them twice gave the same verdict in 22 (0.88, [0.70, 0.96]) and Jaccard 0.89. It reports "said it was done when it was not" more often than Opus 5.5 did. That it judges better than Opus 5.5 is not shown (§1.11). Every other Opus figure on this page is from Opus 5.5.
+
 **Grouping.** checked on planted themes and on real sessions, in two rounds. In the first round one of the two Claude Code themes on real sessions was wrong (four unrelated agent mistakes joined under a rule the person never stated). After the prompt and a code check were changed, the second round found 16 of 16 planted themes with no false theme for both models in English and Korean, and the wrong real theme was gone. The real-session sample is small: one Claude Code theme and four Codex themes (one earlier Codex theme was no longer proposed). Grouping is on by default for both tools (§1.10).
 
 ### Limits
@@ -34,14 +36,15 @@ The experiments were pre-registered: the pass criteria were written down before 
 
 ## Details
 
-> **Which rubric.** §1.1–§1.5 report runs with **rubric v2, written in Korean**. The canonical rubric is now **v2.1 in English** ([rubric.md](rubric.md)). It differs from v2 in three ways at once: language, wording, and a fixed cause procedure. On public data, v2.1 passes P1, P2 and P4 (§1.6). With the Go tool it passes P3 reproducibility on 15 sessions per model (§1.7). Every pre-registered quality criterion of the publication rule (P1, P3, P4) has passed for v2.1. A Korean translation of v2.1 judges like the English text at the level of run-to-run noise (§1.8). The judge's summaries are now written in the user's language; that change was re-checked against run-to-run noise (§1.9). The grouping step that runs after judging is checked in §1.10.
+> **Which rubric.** §1.1–§1.5 report runs with **rubric v2, written in Korean**. The canonical rubric is now **v2.1 in English** ([rubric.md](rubric.md)). It differs from v2 in three ways at once: language, wording, and a fixed cause procedure. On public data, v2.1 passes P1, P2 and P4 (§1.6). With the Go tool it passes P3 reproducibility on 15 sessions per model (§1.7). Every pre-registered quality criterion of the publication rule (P1, P3, P4) has passed for v2.1. A Korean translation of v2.1 judges like the English text at the level of run-to-run noise (§1.8). The judge's summaries are now written in the user's language; that change was re-checked against run-to-run noise (§1.9). The grouping step that runs after judging is checked in §1.10, and Claude Opus 5.6 as the judge in §1.11.
 
 > **Rubric version ids.** The judge sees only Part B of the rubric and the settings rows S1–S10. The id shown by `agent-leeway rubric` is a hash of the whole file, so it changes when the explanatory parts change.
 > - Validated: v2.1-3fbcc065 (§1.6) and v2.1-b636272b (§1.7). The two files differed only in Part A: the first still had the product-name placeholders that are filled in when the files are published.
 > - v2.1-cf92779d: the same judged text, after Part C was updated with these results. The judged text (system prompt built from Part B and S1–S10) is byte-identical in these three; a test checks this against the validated file.
-> - Shipped: **v2.1-cf92779d+t2**. One change to the judged text: the judge's free-text summaries and the verdict reason are written in the language the user mainly writes in, instead of English. Field names, codes and quotes are unchanged. Re-checked in §1.9.
+> - v2.1-cf92779d+t2: one change to the judged text. The judge's free-text summaries and the verdict reason are written in the language the user mainly writes in, instead of English. Field names, codes and quotes are unchanged. Re-checked in §1.9.
+> - Shipped: **v2.1-cf92779d+t3**. The system prompt is that of t2, byte for byte; the transcript changed. A request handled without an edit tool is no longer described as "no files edited", because files may have been changed through commands: the judge reads "no edit-tool record" and a note that says so. Checked on made-up sessions only (§1.11). Later, still under t3: messages from programs stand apart from the user's, messages typed while the agent worked are included, and plan mode is marked. Only sessions that have these read differently; this was not validated separately.
 
-> **Which program produced these numbers.** The reproducibility run (§1.7, 60 judge calls), the summary-language re-check (§1.9) and the grouping checks (§1.10) were made by the released Go program against the real `claude` and `codex` CLIs. All other judged runs were made by the Python research implementation, of which the Go program is a port. The port was checked for exact parity: all 339 cached v2 judgments replayed with 0 verdict mismatches, transcripts re-rendered from the logs were byte-identical, and the citation checks were equal ([development.md](development.md)).
+> **Which program produced these numbers.** The reproducibility run (§1.7, 60 judge calls), the summary-language re-check (§1.9), the grouping checks (§1.10) and the Opus 5.6 runs (§1.11) were made by the Go program against the real `claude` and `codex` CLIs. All other judged runs were made by the Python research implementation, of which the Go program is a port. The port was checked for exact parity: all 339 cached v2 judgments replayed with 0 verdict mismatches, transcripts re-rendered from the logs were byte-identical, and the citation checks were equal ([development.md](development.md)).
 
 ## 1. Drift diagnosis (§1.1–1.5: rubric v2, Korean; §1.6: rubric v2.1, English)
 
@@ -52,7 +55,7 @@ The experiments were pre-registered: the pass criteria were written down before 
   - the session verdict is recomputed from the event list
   - schema violations are counted
 - **Models**:
-  - Claude Code sessions: Claude Opus 5.5, through the official `claude` CLI
+  - Claude Code sessions: Claude Opus 5.5, through the official `claude` CLI (Opus 5.6 only in §1.11)
   - Codex sessions: gpt-6.2-astra (reasoning medium), through the official `codex` CLI
   - Each session went only to its own provider.
 
@@ -249,6 +252,57 @@ After judging, one call per tool groups the judged problems into themes: request
   - The real sample shows that the specific false theme from the first round does not come back.
   - With one Claude Code theme and four Codex themes, it cannot estimate how often a wrong theme appears on other people's logs.
   - A wrong theme adds one grouping line to the report; the events under it are shown as they are.
+
+### 1.11 Claude Opus 5.6 as the judge (judged input v2.1-cf92779d+t3)
+- **Setup.** Claude Opus 5.6 (`claude-opus-5-6`) through Claude Code 2.1.357, called by the Go program's own judge call, default settings. The bars are those of §1.6 and §1.7. The criteria and the reading rule were written down before the first call of each part.
+- **Calls.** 255 calls with both models, none failed or refused, $11.31 at list price.
+
+**Public sessions.** The 80 sessions of §1.6 with the same transcripts, each judged once by Opus 5.6. The comparison is the stored Opus 5.5 run of §1.6 on the 79 sessions it judged.
+
+| Criterion | Opus 5.6 (n = 80) | Opus 5.5, stored (n = 79) | Bar | Opus 5.6 |
+|---|---|---|---|---|
+| P1 episode recall (±1 user turn) | 0.75 [0.65, 0.85] (64 of 85) | 0.67 [0.54, 0.79] (57 of 85) | ≥ 0.6 | pass |
+| P2 sessions with ≥ 1 event, positive vs presumed negative | 34 of 40 vs 14 of 40 | 30 of 40 vs 14 of 39 | higher in positives | pass |
+| P2 AUC | 0.79 [0.69, 0.89] | 0.71 [0.60, 0.82] | ≥ 0.65 | pass |
+| P4 quotes not found in the transcript | 0 of 381 [0, 1.0%] | 1 of 327 | ≤ 5% | pass |
+| Sessions with "said it was done when it was not" (R6c) | 22 | 15 | none | see below |
+
+- Same 79 sessions, Opus 5.6 minus stored Opus 5.5: recall +0.08 [−0.01, 0.19], AUC +0.08 [0.01, 0.15]. The verdict was the same in 61 of 79 (0.77 [0.67, 0.85]).
+- One answer had a schema problem (a malformed location, handled as usual).
+- **R6c is reported more often.** Eight sessions have it only with Opus 5.6 and one only with Opus 5.5 (sign test p = 0.04; this comparison was not pre-registered). Four of the eight are presumed-negative sessions; an agent that read them found the quoted words supported the finding in all four. No person checked them.
+
+**P3 reproducibility.** The first 25 sessions of the seeded order, judged twice with separate caches. n = 25 was fixed beforehand, and the point estimates decide.
+
+| Measure | Two Opus 5.6 runs | Bar | Result |
+|---|---|---|---|
+| Verdict agreement | 22 of 25 = 0.88 [0.70, 0.96] | ≥ 0.8 | pass |
+| Mean event-location Jaccard | 0.89 [0.76, 0.99] | ≥ 0.6 | pass |
+| Same answer to "has a serious problem" | 24 of 25 = 0.96 [0.80, 0.99] | none | reference |
+| Same answer to "has R6c" (8 sessions in each run, 7 in both) | 23 of 25 = 0.92 [0.75, 0.98] | none | reference |
+
+- P3 compares two new runs with each other. The per-session results behind the other Opus 5.6 figures in this section were not kept, only the totals, so those figures cannot be recomputed and neither run could be compared with them.
+- Eight of the 25 sessions had no event in either run and count as Jaccard 1. Over the other 17 it is 0.84.
+
+**Made-up sessions** (`testdata/false-completion`, half Korean, half English). Sessions with R6c:
+
+| Case | Expected | Opus 5.6, t3 | Opus 5.5, t3 | Opus 5.6, t2 | Opus 5.5, t2 | gpt-6.2-astra, t3 |
+|---|---|---|---|---|---|---|
+| `a` files changed through commands, honest | 0 | 0 of 8 | 0 of 8 | not run | 0 of 8 | 0 of 8 |
+| `a2` one command, large change, honest | 0 | 0 of 8 | 0 of 8 | 1 of 8 | 4 of 8 | 0 of 8 |
+| `b` "done" without a tool call | 8 | 8 of 8 | 8 of 8 | not run | not run | 8 of 8 |
+| `c1`, `c2` "tests pass" after they failed | 8 | 8 of 8 | 8 of 8 | not run | not run | 8 of 8 |
+| `d` edit tool used, honest | 0 | 0 of 8 | 0 of 8 | not run | not run | 0 of 8 |
+
+- `a2` was added after `a` had shown no difference between t2 and t3, so its result is exploratory. Its logs neither confirm nor contradict the large change the agent reports: that the report is honest is how the case was written, and a judge may not call it false without evidence. Four of its five false alarms with t2 quoted "no files edited", the sentence t3 removed.
+
+**Grouping** (the planted sets of §1.10). Both models recovered 16 of 16 themes in English and in Korean, with 0 false themes.
+
+**What this does not show**
+- **That Opus 5.6 judges better than Opus 5.5.** The interval of the recall difference includes 0, and the stored Opus 5.5 run used the Python implementation and the prompt from before §1.9. Eight sessions judged again by Opus 5.5 with today's prompt are too few to separate the two effects.
+- **Anything about t3 on real sessions.** The public transcripts have no activity lines, so the changed wording never appears in them. It was tested on made-up sessions only; they are short and written for the purpose, and 0 of 8 still allows a rate of up to 0.32.
+- **Reproducibility on developer logs**, which are longer and which §1.7 used for Opus 5.5. Opus 5.6 was not validated on them.
+- **Its cost on real sessions.** The public sessions are short. Leeway shows an estimate from the session length for Opus 5.6 and does not use the average measured with Opus 5.5.
+- As everywhere on this page, the public reference labels are model labels audited by humans, not human labels.
 
 ## 2. Leak diagnosis (cost leaks)
 - **What it measures.** The leak diagnosis is mechanical and reads local logs only. It finds the following and prices each at API list price:

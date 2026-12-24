@@ -110,13 +110,13 @@ func TestAgyCardsUseAgyText(t *testing.T) {
 			// the report's words: GEMINI.md is the "instruction file" (a "rule file" is one under .agents/rules/), and
 			// agy starts a new "conversation"
 			if lang == "ko" {
-				for _, l := range []string{p.Action, p.Short, p.Why, s.X.Action(a)} {
+				for _, l := range []string{p.Action, p.Why, s.X.Action(a)} {
 					if strings.Contains(l, "규칙 파일") || strings.Contains(l, "새 세션") {
 						t.Errorf("ko %s: %q", c.key, l)
 					}
 				}
 			}
-			for _, l := range []string{p.Action, p.Short, p.Why, p.SrcName, p.SrcURL, p.Hook, s.X.Action(a), s.X.How(a, func(x string) string { return x })} {
+			for _, l := range []string{p.Action, p.Why, p.SrcName, p.SrcURL, p.Hook, s.X.Action(a), s.X.How(a, func(x string) string { return x })} {
 				if m := otherTools.FindString(l); m != "" {
 					t.Errorf("%s %s: %q in %q", lang, c.key, m, l)
 				}
@@ -124,21 +124,21 @@ func TestAgyCardsUseAgyText(t *testing.T) {
 		}
 		// the shared lines that name a step agy does not have are replaced: "after two failed fixes", "compact";
 		// and so are the titles that would say something other than the agy reason under them
-		for _, k := range []string{"MISTAKE", "screenshots", "big_output", "FALSE_DONE", "BROKE_FILE"} {
+		for _, k := range []string{"MISTAKE", "screenshots", "big_output", "FALSE_DONE"} {
 			f := &Finding{Side: "drift", Kind: k, Tools: []string{"agy"}}
 			if k == "screenshots" || k == "big_output" {
 				f = &Finding{Side: "leak", Habit: k, AdviceID: "leak." + k, Tools: []string{"agy"}}
 			}
 			Advise(f, s.M.Advice)
 			p := s.Plain(f)
-			if p.Action == s.T("pl."+k+".action") || p.Short == s.T("pl."+k+".short") {
+			if p.Action == s.T("pl."+k+".action") {
 				t.Errorf("%s %s: the shared action %q is kept for agy", lang, k, p.Action)
 			}
 		}
 	}
 }
 
-// A card of two or three tools with agy: a neutral label, one source per tool with agy's own page, and the HTML's one
+// A card of two or three tools with agy: a neutral label, one source per tool that has one of its own, with agy's own page, and the HTML's one
 // link is the first tool's page (never Claude Code's when Claude Code is not on the card).
 func TestAgyMixedCards(t *testing.T) {
 	t.Parallel()
@@ -156,15 +156,24 @@ func TestAgyMixedCards(t *testing.T) {
 				}
 				continue
 			}
-			if p.SrcName != s.T("src_both") && p.SrcName != s.T("src_mixed") {
+			own := 0 // the tools with a source other than our own measurement
+			for _, t := range tools {
+				if t == "claude" || toolSrcs[t][c.key] != "ours" {
+					own++
+				}
+			}
+			if own > 1 && p.SrcName != s.T("src_both") && p.SrcName != s.T("src_mixed") || own == 1 && (len(p.Both) != 1 || p.SrcName != p.Both[0][0]) {
 				t.Errorf("%s %s: label %q", c.key, name, p.SrcName)
 			}
-			if len(p.Both) != len(tools) {
+			if len(p.Both) != own {
 				t.Fatalf("%s %s: sources %v", c.key, name, p.Both)
+			}
+			if own == 0 {
+				continue
 			}
 			last := p.Both[len(p.Both)-1]
 			if c.ours {
-				if last[0] != s.T("src_ours") {
+				if strings.Contains(last[1], "antigravity.google") {
 					t.Errorf("%s %s: agy source %v", c.key, name, last)
 				}
 			} else if last[0] != "Antigravity docs" || !strings.HasPrefix(last[1], "https://antigravity.google/docs/") {
@@ -226,7 +235,7 @@ func TestAgyCardWithoutAgyText(t *testing.T) {
 		recs = append(recs, rec(t, "a"+itoa(i), "agy", "p", ev{Loc: "U2", Rule: "R6c", Cause: "agent_error", Size: "major", Quote: "it was not done"}))
 	}
 	m := NewModel(Input{Records: recs,
-		Advice: cat, Lang: "en", BundledRubric: "v-test", Now: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
+		Advice: cat, Lang: "en", BundledRubric: testRubric, Now: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
 		Since: time.Date(2026, 10, 31, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)})
 	st := NewStory(m)
 	if len(st.Top) == 0 || !st.Plain(st.Top[0]).NoSrc() {
@@ -246,7 +255,7 @@ func TestAgyJudgeNote(t *testing.T) {
 	t.Parallel()
 	x := NewText("en")
 	for tier, note := range map[string]bool{"agy:gemini-4-neon-medium": false, "claude:opus": false, "agy:gemini-4-neon-high": true, "codex:gpt-6.2-astra": true} {
-		got := x.Judge(JudgeVerdicts{Tool: "agy", Tier: tier})
+		got := x.JudgedBy([]JudgeVerdicts{{Tool: "agy", Tier: tier}})
 		if strings.Contains(got, "not validated") != note || !strings.HasPrefix(got, "Antigravity CLI · judged by ") {
 			t.Errorf("%s: %q", tier, got)
 		}

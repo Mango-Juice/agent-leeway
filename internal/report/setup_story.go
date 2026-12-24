@@ -210,7 +210,7 @@ func (s *Story) setupKey(f *Finding, k string) string {
 }
 
 func (s *Story) setupArgs(x *SetupItem) []any {
-	proj := x.Project
+	proj := s.folder(x.Project)
 	if x.agyPersonal() { // your personal rule files
 		proj = "~/.gemini"
 	}
@@ -254,7 +254,7 @@ func (s *Story) setupPlain(f *Finding) Plain {
 		kv = append(s.idleArgs(f.Setup.Idle), "tool", s.X.Tool(f.Setup.Tool))
 	}
 	src := setupSrc[f.Setup.Tool+"/"+f.Setup.Kind]
-	return Plain{Action: s.T(s.setupKey(f, "action"), kv...), Short: s.T(s.setupKey(f, "short"), kv...), Hook: s.T(s.setupKey(f, "hook"), kv...),
+	return Plain{Action: s.T(s.setupKey(f, "action"), kv...), Hook: s.T(s.setupKey(f, "hook"), kv...),
 		Why: s.T(s.setupKey(f, "why"), kv...), SrcName: s.T("su.docs", "tool", src[0]), SrcURL: src[1]}
 }
 
@@ -298,41 +298,30 @@ func (s *Story) setupCardK(f *Finding) string {
 	return s.T("su.card."+x.Tool+".instr", s.setupArgs(x)...)
 }
 
-// squares is a grid of small squares, dark first (or, with tail, dark last).
-func squares(dark, all, cols int, cls string, tail bool) string {
-	if all <= 0 {
-		return ""
-	}
-	rows := (all + cols - 1) / cols
-	var b strings.Builder
-	for i := 0; i < all; i++ {
-		c := "dot-off"
-		if (!tail && i < dark) || (tail && i >= all-dark) {
-			c = cls
-		}
-		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="8" height="8" rx="1.5" class="%s"/>`, (i%cols)*11, (i/cols)*11, c)
-	}
-	return fmt.Sprintf(`<svg class="dots" viewBox="0 0 %d %d" role="img" aria-label="%d / %d">%s</svg>`, cols*11, rows*11, dark, all, b.String())
-}
-
-// setupViz is the fix's squares and their caption.
+// setupViz is the fix's dots and their caption; past maxDots of them one dot stands for several, as everywhere.
 func (s *Story) setupViz(f *Finding) string {
 	x := f.Setup
+	up := func(n, u int) int { return (n + u - 1) / u }
 	var v string
+	size, unit := 1, 1              // what one dot stands for: unit times size skills, files, lines, bytes or KiB
+	past := func(over, limit int) { // the limit, then what is over it
+		unit = dotUnit(limit + up(over, size))
+		limit, over = up(limit, unit), up(over, size*unit)
+		v = dots(over, limit+over, run{limit, "dot-off"}, run{over, "f-agent_drift"})
+	}
 	switch {
 	case x.Kind == "skills" || x.Kind == "rulefmt":
-		v = squares(x.K, x.N, 25, "f-agent_drift", false)
+		v, unit = countDots(x.K, x.N, "f-agent_drift")
 	case x.Kind == "rulesize":
-		over := min((x.OverBy()+999)/1000, 76) // at most 100 squares
-		v = squares(over, agysetup.Limit/1000+over, 25, "f-agent_drift", true)
+		size = 1000
+		past(x.OverBy(), agysetup.Limit/size)
 	case x.Tool == "codex":
-		n := KiB(x.Limit)
-		v = squares(n, n, 16, "f-leak", false)
+		v, unit = countDots(KiB(x.Limit), KiB(x.Limit), "f-leak")
 	default:
-		over := (x.N - ClaudeMDLines + 9) / 10
-		v = squares(over, ClaudeMDLines/10+over, 25, "f-agent_drift", true)
+		size = 10
+		past(x.N-ClaudeMDLines, ClaudeMDLines/size)
 	}
-	return v + `<p class="cap">` + E(s.T(s.setupKey(f, "cap"), s.setupArgs(x)...)) + `</p>`
+	return v + `<p class="cap">` + E(s.T(s.setupKey(f, "cap"), append(s.setupArgs(x), "n", Thousands(unit*size))...)) + `</p>`
 }
 
 var tickRe = regexp.MustCompile("`([^`]+)`")
@@ -367,8 +356,14 @@ func (s *Story) setupCount(f *Finding) string {
 	if x.Project == "" && !x.agyPersonal() { // your user-level file: no project
 		out = strings.TrimSuffix(strings.TrimSuffix(out, " ()"), "()")
 	}
-	if len(x.OverIn) > 0 {
-		out += " " + s.T("su.also", "list", strings.Join(s.shownNames(x.OverIn), ", "))
+	var in []string
+	for _, n := range x.OverIn {
+		if !isTempFolder(n) {
+			in = append(in, n)
+		}
+	}
+	if len(in) > 0 {
+		out += " " + s.T("su.also", "list", strings.Join(s.shownNames(in), ", "))
 	}
 	return out
 }
@@ -444,7 +439,7 @@ func (s *Story) setupRows() []setupRow {
 		src := setupSrc[x.Tool+"/"+x.Kind]
 		r := setupRow{DocName: s.T("su.docs", "tool", s.X.Tool(x.Tool)), URL: src[1], Over: x.Over, FixID: fix[x]}
 		if x.Kind == "idle" { // a tool whose list is not checked against a budget: only its unused skills
-			rows = append(rows, s.idleRow(x, r))
+			rows = s.addIdle(rows, x, r)
 			continue
 		}
 		switch {
@@ -481,7 +476,7 @@ func (s *Story) setupRows() []setupRow {
 		r.State = s.T(setupState(x))
 		rows = append(rows, r)
 		if x.Idle != nil {
-			rows = append(rows, s.idleRow(x, r))
+			rows = s.addIdle(rows, x, r)
 		}
 	}
 	return rows
@@ -516,6 +511,16 @@ func (r setupRow) stateLine(state string) string {
 	return state + ": " + r.Line
 }
 
+// addIdle adds the unused-skills row unless a card under Other things worth fixing says the same.
+func (s *Story) addIdle(rows []setupRow, x *SetupItem, list setupRow) []setupRow {
+	for _, f := range s.Idle {
+		if f.Setup == x {
+			return rows
+		}
+	}
+	return append(rows, s.idleRow(x, list))
+}
+
 // idleRow is the unused-skills row under a tool's skill list: a count to look at, not a vendor line crossed.
 func (s *Story) idleRow(x *SetupItem, list setupRow) setupRow {
 	kv := s.idleArgs(x.Idle)
@@ -543,20 +548,23 @@ func idlePct(x *SkillIdle) int {
 	return p
 }
 
-// idleGroups are the unused skills by source, one sentence each with every name (the fold is where they are
-// looked up): a plugin none of whose skills was used says so, so turning the plugin off is the step to take.
+// idleGroups are the unused skills: the plugins none of whose skills was used in one sentence (turning the plugin off
+// is the step to take), then the other sources, one sentence each with every name.
 func (s *Story) idleGroups(x *SkillIdle, allOnly bool) []string {
-	var out []string
+	var out, whole []string
 	for _, g := range x.Groups {
 		switch {
 		case g.All():
-			out = append(out, s.T("su.idle.all", "src", g.Source, "n", g.Listed, "days", x.Days))
+			whole = append(whole, s.T("su.idle.all_src", "src", g.Source, "n", g.Listed))
 		case allOnly:
 		case g.Source != "":
 			out = append(out, s.T("su.idle.some", "src", g.Source, "u", len(g.Names), "n", g.Listed, "names", strings.Join(g.Names, ", ")))
 		default:
 			out = append(out, s.T("su.idle.rest", "names", strings.Join(g.Names, ", ")))
 		}
+	}
+	if len(whole) > 0 {
+		out = append([]string{s.T("su.idle.all", "days", x.Days, "list", strings.Join(whole, ", "))}, out...)
 	}
 	return out
 }
@@ -599,9 +607,17 @@ func (s *Story) idleNotes(x *SkillIdle) []string {
 	return out
 }
 
-// idleBody is the skills by source, the notes, what to do and (with sources) the vendor's words, in HTML.
+// idleBody is what to do, the skills by source, the notes and (with sources) the vendor's words, in HTML.
 func (s *Story) idleBody(tool string, x *SkillIdle, sources bool) string {
 	var b strings.Builder
+	a := s.idleAdvice(tool)
+	if a != nil { // first: the list under it can be long
+		line := E(s.X.Action(*a))
+		if h := s.X.How(*a, func(h string) string { return "<code>" + E(h) + "</code>" }); h != "" {
+			line += " → " + h
+		}
+		fmt.Fprintf(&b, `<p class="tooldo">%s</p>`, line)
+	}
 	b.WriteString(`<ul>`)
 	for _, l := range s.idleGroups(x, false) {
 		fmt.Fprintf(&b, `<li>%s</li>`, E(l))
@@ -610,19 +626,8 @@ func (s *Story) idleBody(tool string, x *SkillIdle, sources bool) string {
 	for _, n := range s.idleNotes(x) {
 		fmt.Fprintf(&b, `<p class="t3">%s</p>`, E(n))
 	}
-	if a := s.idleAdvice(tool); a != nil {
-		var how []string
-		for _, h := range a.A.How {
-			how = append(how, "<code>"+E(h)+"</code>")
-		}
-		line := E(s.X.Action(*a))
-		if len(how) > 0 {
-			line += " → " + strings.Join(how, ", ")
-		}
-		fmt.Fprintf(&b, `<p class="tooldo">%s</p>`, line)
-		if sources {
-			b.WriteString(s.sourcesHTML(&Finding{Advice: []ToolAdvice{*a}}))
-		}
+	if a != nil && sources {
+		b.WriteString(s.sourcesHTML(&Finding{Advice: []ToolAdvice{*a}}))
 	}
 	return b.String()
 }
@@ -634,6 +639,10 @@ func (s *Story) idleMD(r setupRow) []string {
 		return nil
 	}
 	md := []string{"**" + r.Name + "**: " + s.idleWhy(r.Tool), ""}
+	a := s.idleAdvice(r.Tool)
+	if a != nil {
+		md = append(md, "**"+s.X.T["do"]+":** "+s.X.Do(*a, code), "")
+	}
 	for _, l := range s.idleGroups(x, false) {
 		md = append(md, "- "+mq(l))
 	}
@@ -641,8 +650,7 @@ func (s *Story) idleMD(r setupRow) []string {
 	for _, n := range s.idleNotes(x) {
 		md = append(md, n, "")
 	}
-	if a := s.idleAdvice(r.Tool); a != nil {
-		md = append(md, "**"+s.X.T["do"]+":** "+s.X.Do(*a, code), "")
+	if a != nil {
 		for _, src := range a.A.Sources {
 			md = append(md, "- "+s.X.Basis(a.A.Basis)+": "+link(src.Title, src.URL)+" · "+src.Read+" · “"+mq(src.Claim)+"”")
 		}
@@ -735,7 +743,7 @@ func (s *Story) setupMD() []string {
 	return md
 }
 
-const setupCSS = `.su9{list-style:none;margin:16px 0 0;padding:0;border-top:1px solid var(--line)}.su9 li{display:grid;grid-template-columns:22px minmax(150px,.8fr) minmax(0,1.1fr) minmax(0,1.6fr);gap:4px 12px;align-items:baseline;padding:11px 0;border-bottom:1px solid var(--line);font-size:14.5px}.su9 .ci{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:700;border:1.5px solid currentColor;align-self:center}.su9 li.ok .ci{color:var(--good)}.su9 li.over .ci{color:var(--poor)}.su9 .nm{font-weight:600}.su9 .vv{color:var(--t1)}.su9 li.ok .vv{color:var(--t2)}.su9 .ln{font-size:13px;color:var(--t3)}.su9 li.over .ln{color:var(--t2)}.su9 li.idle .ci{color:var(--t2)}.su9 .idle9{grid-column:2/-1;font-size:13.5px;color:var(--t2)}.su9 .idle9 summary{cursor:pointer;color:var(--t2)}.su9 .idle9 ul{margin:6px 0;padding-left:18px}.su9 .idle9 li{display:list-item;padding:2px 0;border:0;font-size:13.5px}.su9 .idle9 p{margin:6px 0}.hk8{font-size:14.5px;margin-top:4px}@media (max-width:760px){.su9 li{grid-template-columns:22px minmax(0,1fr)}.su9 .vv,.su9 .ln{grid-column:2}}`
+const setupCSS = `.su9{list-style:none;margin:16px 0 0;padding:0;border-top:1px solid var(--line)}.su9 li{display:grid;grid-template-columns:22px minmax(150px,.8fr) minmax(0,1.1fr) minmax(0,1.6fr);gap:4px 12px;align-items:baseline;padding:11px 0;border-bottom:1px solid var(--line);font-size:14.5px}.su9 .ci{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:700;border:1.5px solid currentColor;align-self:center}.su9 li.ok .ci{color:var(--good)}.su9 li.over .ci{color:var(--poor)}.su9 .nm{font-weight:600}.su9 .vv{color:var(--t1)}.su9 li.ok .vv{color:var(--t2)}.su9 .ln{font-size:13px;color:var(--t3)}.su9 li.over .ln{color:var(--t2)}.su9 li.idle .ci{color:var(--t2)}.su9 .idle9{grid-column:2/-1;font-size:13.5px;color:var(--t2)}.su9 .idle9 summary{cursor:pointer;color:var(--t2)}.su9 .idle9 ul{margin:6px 0;padding-left:18px}.su9 .idle9 li{display:list-item;padding:2px 0;border:0;font-size:13.5px}.su9 .idle9 p{margin:6px 0}.su9 li.plain .nm{grid-column:1/3}.hk8{font-size:14.5px;margin-top:4px}@media (max-width:760px){.su9 li{grid-template-columns:22px minmax(0,1fr)}.su9 .vv,.su9 .ln{grid-column:2}.su9 li.plain .nm,.su9 li.plain .vv{grid-column:1/-1}}`
 
 // setupFixMD is a setup fix's how-to-fix, names and details in Markdown (nothing for other findings).
 func (s *Story) setupFixMD(f *Finding) []string {

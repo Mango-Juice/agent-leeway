@@ -40,7 +40,7 @@ func TestAgyCostSide(t *testing.T) {
 		golden(t, "report-agy."+lang+".md", string(md))
 		golden(t, "report-agy-terminal."+lang+".txt", strings.ReplaceAll(term, dir+string(filepath.Separator), "<reports>/"))
 		exp := map[string]string{"en": "Antigravity CLI is read experimentally", "ko": "Antigravity CLI는 실험적으로 읽습니다"}[lang]
-		gap := map[string]string{"en": "Antigravity CLI: cache re-processing by gap", "ko": "Antigravity CLI: 간격별 캐시 재처리"}[lang]
+		gap := map[string]string{"en": "Antigravity CLI: text re-read, by time since the last response", "ko": "Antigravity CLI: 쉰 시간별로 다시 읽은 비용"}[lang]
 		if !strings.Contains(string(md), exp) || !strings.Contains(term, exp) || !strings.Contains(string(md), gap) {
 			t.Errorf("%s: the experimental note or the gap block is missing", lang)
 		}

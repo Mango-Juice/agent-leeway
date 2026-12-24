@@ -37,14 +37,14 @@
    "label": "Same command repeated (3rd run onward)",
    "usd": 0.05,
    "count": 5,
-   "fix": "5 calls ran a command for at least the third time. If it is status polling, have the agent wait for a completion signal; add \"stop and explain before running the same command a third time\" to your instructions."
+   "fix": "5 calls ran a command for at least the third time. If it is status polling, have the agent wait for a completion signal. Your instructions should say to stop before running the same command a third time: add the rule if it is not there, enforce it with a hook if it is."
   },
   {
    "cause": "fail",
    "label": "Consecutive failures",
    "usd": 0.05,
    "count": 8,
-   "fix": "8 calls failed right after another failure. \"Stop and report the cause after two failures in a row\" in your instructions breaks the loop."
+   "fix": "8 calls failed right after another failure. A rule to stop and report the cause after two failures in a row is meant to break the loop: add it to your instructions if it is not there, enforce it with a hook if it is."
   },
   {
    "cause": "reread",
@@ -143,7 +143,7 @@
      "share": 0.369
     }
    },
-   "tip": "Add \"stop and explain after two failures in a row or before running the same command a third time\" to CLAUDE.md / AGENTS.md, and prefer completion signals over polling."
+   "tip": "The rule to have is \"Stop and report the cause after two failures in a row, or before running the same command a third time unchanged.\" Add it to CLAUDE.md / AGENTS.md if the file does not have it yet; if it does, enforce it with a hook. Prefer completion signals over polling."
   },
   {
    "habit": "no_map",
@@ -213,8 +213,8 @@
   "partial_miss": 0.02,
   "partial_count": 13,
   "origin_uncertain": {
-   "sessions": 2,
-   "usd": 0.07
+   "sessions": 3,
+   "usd": 0.12
   },
   "assumed_prices": [
    {
@@ -492,11 +492,11 @@
    "window_end": "2026-01-20T00:01:00+00:00",
    "tool": "all",
    "origin": "human",
-   "total_usd": 5.21,
+   "total_usd": 5.26,
    "automation_fixes": [],
    "by_tool": {
     "claude": 4.6,
-    "codex": 0.62
+    "codex": 0.66
    },
    "leak_usd": 2.53,
    "causes": [
@@ -526,14 +526,14 @@
      "label": "Same command repeated (3rd run onward)",
      "usd": 0.04,
      "count": 4,
-     "fix": "4 calls ran a command for at least the third time. If it is status polling, have the agent wait for a completion signal; add \"stop and explain before running the same command a third time\" to your instructions."
+     "fix": "4 calls ran a command for at least the third time. If it is status polling, have the agent wait for a completion signal. Your instructions should say to stop before running the same command a third time: add the rule if it is not there, enforce it with a hook if it is."
     },
     {
      "cause": "fail",
      "label": "Consecutive failures",
      "usd": 0.04,
      "count": 6,
-     "fix": "6 calls failed right after another failure. \"Stop and report the cause after two failures in a row\" in your instructions breaks the loop."
+     "fix": "6 calls failed right after another failure. A rule to stop and report the cause after two failures in a row is meant to break the loop: add it to your instructions if it is not there, enforce it with a hook if it is."
     },
     {
      "cause": "reread",
@@ -566,7 +566,7 @@
      ],
      "usd": 0.34,
      "count": 3,
-     "per100": 6.6,
+     "per100": 6.543,
      "where": {
       "weekday": {
        "top": "Sun",
@@ -591,7 +591,7 @@
      ],
      "usd": 0.58,
      "count": 5,
-     "per100": 11.173,
+     "per100": 11.078,
      "where": {
       "weekday": {
        "top": "Mon",
@@ -617,7 +617,7 @@
      ],
      "usd": 0.09,
      "count": 10,
-     "per100": 1.699,
+     "per100": 1.685,
      "where": {
       "weekday": {
        "top": "Sun",
@@ -632,7 +632,7 @@
        "share": 0.378
       }
      },
-     "tip": "Add \"stop and explain after two failures in a row or before running the same command a third time\" to CLAUDE.md / AGENTS.md, and prefer completion signals over polling."
+     "tip": "The rule to have is \"Stop and report the cause after two failures in a row, or before running the same command a third time unchanged.\" Add it to CLAUDE.md / AGENTS.md if the file does not have it yet; if it does, enforce it with a hook. Prefer completion signals over polling."
     },
     {
      "habit": "no_map",
@@ -642,7 +642,7 @@
      ],
      "usd": 0.02,
      "count": 2,
-     "per100": 0.38,
+     "per100": 0.377,
      "where": {
       "weekday": {
        "top": "Sun",
@@ -667,7 +667,7 @@
      ],
      "usd": 1.33,
      "count": 3,
-     "per100": 25.578,
+     "per100": 25.36,
      "where": {
       "weekday": {
        "top": "Thu",
@@ -700,16 +700,16 @@
    "info": {
     "subagent": 0.12,
     "partial_miss": 0.02,
-    "partial_count": 8,
+    "partial_count": 9,
     "origin_uncertain": {
-     "sessions": 2,
-     "usd": 0.07
+     "sessions": 3,
+     "usd": 0.12
     },
     "assumed_prices": [
      {
       "model": "gpt-5-codex",
       "responses": 10,
-      "token_share": 0.0906
+      "token_share": 0.09
      }
     ]
    }
@@ -719,7 +719,7 @@
    "window_end": "2026-01-20T00:01:00+00:00",
    "tool": "all",
    "origin": "auto",
-   "total_usd": 0.14,
+   "total_usd": 0.1,
    "automation_fixes": [
     {
      "reason": "auto:heartbeat",
@@ -733,7 +733,7 @@
    ],
    "by_tool": {
     "claude": 0.05,
-    "codex": 0.09
+    "codex": 0.05
    },
    "leak_usd": 0.02,
    "causes": [
@@ -763,14 +763,14 @@
      "label": "Same command repeated (3rd run onward)",
      "usd": 0.0,
      "count": 1,
-     "fix": "1 calls ran a command for at least the third time. If it is status polling, have the agent wait for a completion signal; add \"stop and explain before running the same command a third time\" to your instructions."
+     "fix": "1 calls ran a command for at least the third time. If it is status polling, have the agent wait for a completion signal. Your instructions should say to stop before running the same command a third time: add the rule if it is not there, enforce it with a hook if it is."
     },
     {
      "cause": "fail",
      "label": "Consecutive failures",
      "usd": 0.01,
      "count": 2,
-     "fix": "2 calls failed right after another failure. \"Stop and report the cause after two failures in a row\" in your instructions breaks the loop."
+     "fix": "2 calls failed right after another failure. A rule to stop and report the cause after two failures in a row is meant to break the loop: add it to your instructions if it is not there, enforce it with a hook if it is."
     },
     {
      "cause": "reread",
@@ -803,7 +803,7 @@
      ],
      "usd": 0.01,
      "count": 1,
-     "per100": 5.982,
+     "per100": 8.708,
      "where": {
       "weekday": {
        "top": "Sun",
@@ -841,7 +841,7 @@
      ],
      "usd": 0.01,
      "count": 3,
-     "per100": 5.856,
+     "per100": 8.525,
      "where": {
       "weekday": {
        "top": "Tue",
@@ -856,7 +856,7 @@
        "share": 0.726
       }
      },
-     "tip": "Add \"stop and explain after two failures in a row or before running the same command a third time\" to CLAUDE.md / AGENTS.md, and prefer completion signals over polling."
+     "tip": "The rule to have is \"Stop and report the cause after two failures in a row, or before running the same command a third time unchanged.\" Add it to CLAUDE.md / AGENTS.md if the file does not have it yet; if it does, enforce it with a hook. Prefer completion signals over polling."
     },
     {
      "habit": "no_map",
@@ -898,7 +898,7 @@
    "info": {
     "subagent": 0.03,
     "partial_miss": 0.0,
-    "partial_count": 5,
+    "partial_count": 4,
     "origin_uncertain": {
      "sessions": 0,
      "usd": 0.0
@@ -945,14 +945,14 @@
     "label": "Same command repeated (3rd run onward)",
     "usd": 0.01,
     "count": 1,
-    "fix": "1 calls ran a command for at least the third time. If it is status polling, have the agent wait for a completion signal; add \"stop and explain before running the same command a third time\" to your instructions."
+    "fix": "1 calls ran a command for at least the third time. If it is status polling, have the agent wait for a completion signal. Your instructions should say to stop before running the same command a third time: add the rule if it is not there, enforce it with a hook if it is."
    },
    {
     "cause": "fail",
     "label": "Consecutive failures",
     "usd": 0.02,
     "count": 3,
-    "fix": "3 calls failed right after another failure. \"Stop and report the cause after two failures in a row\" in your instructions breaks the loop."
+    "fix": "3 calls failed right after another failure. A rule to stop and report the cause after two failures in a row is meant to break the loop: add it to your instructions if it is not there, enforce it with a hook if it is."
    },
    {
     "cause": "reread",
@@ -1025,7 +1025,7 @@
       "share": 0.681
      }
     },
-    "tip": "Add \"stop and explain after two failures in a row or before running the same command a third time\" to CLAUDE.md / AGENTS.md, and prefer completion signals over polling."
+    "tip": "The rule to have is \"Stop and report the cause after two failures in a row, or before running the same command a third time unchanged.\" Add it to CLAUDE.md / AGENTS.md if the file does not have it yet; if it does, enforce it with a hook. Prefer completion signals over polling."
    },
    {
     "habit": "no_map",
@@ -1120,7 +1120,7 @@
       "label": "Consecutive failures",
       "usd": 0.02,
       "count": 3,
-      "fix": "3 calls failed right after another failure. \"Stop and report the cause after two failures in a row\" in your instructions breaks the loop."
+      "fix": "3 calls failed right after another failure. A rule to stop and report the cause after two failures in a row is meant to break the loop: add it to your instructions if it is not there, enforce it with a hook if it is."
      },
      {
       "cause": "reread",
@@ -1193,7 +1193,7 @@
         "share": 1.0
        }
       },
-      "tip": "Add \"stop and explain after two failures in a row or before running the same command a third time\" to CLAUDE.md / AGENTS.md, and prefer completion signals over polling."
+      "tip": "The rule to have is \"Stop and report the cause after two failures in a row, or before running the same command a third time unchanged.\" Add it to CLAUDE.md / AGENTS.md if the file does not have it yet; if it does, enforce it with a hook. Prefer completion signals over polling."
      },
      {
       "habit": "no_map",
@@ -1280,7 +1280,7 @@
       "label": "Same command repeated (3rd run onward)",
       "usd": 0.01,
       "count": 1,
-      "fix": "1 calls ran a command for at least the third time. If it is status polling, have the agent wait for a completion signal; add \"stop and explain before running the same command a third time\" to your instructions."
+      "fix": "1 calls ran a command for at least the third time. If it is status polling, have the agent wait for a completion signal. Your instructions should say to stop before running the same command a third time: add the rule if it is not there, enforce it with a hook if it is."
      },
      {
       "cause": "fail",
@@ -1360,7 +1360,7 @@
         "share": 1.0
        }
       },
-      "tip": "Add \"stop and explain after two failures in a row or before running the same command a third time\" to CLAUDE.md / AGENTS.md, and prefer completion signals over polling."
+      "tip": "The rule to have is \"Stop and report the cause after two failures in a row, or before running the same command a third time unchanged.\" Add it to CLAUDE.md / AGENTS.md if the file does not have it yet; if it does, enforce it with a hook. Prefer completion signals over polling."
      },
      {
       "habit": "no_map",
@@ -1414,7 +1414,7 @@
  "currency": "USD (API list-price equivalent)",
  "cause_set": 2,
  "price_table": {
-  "read": "2026-11-22",
+  "read": "2026-12-23",
   "age_days": 0,
   "stale": false
  }

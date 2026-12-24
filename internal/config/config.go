@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -87,9 +88,6 @@ var LegacyCacheTTL = map[string]time.Duration{"codex": 10 * time.Minute, "claude
 // are not judged unless a judge is chosen for them (--model agy=... or settings.json "judge"); "agy" here is the
 // model --model agy=agy uses, Gemini 4 Neon Medium, the one validated for them.
 var JudgeDefault = map[string]string{"claude": "claude:opus", "codex": "codex:gpt-6.2-astra", "agy": "agy:gemini-4-neon-medium"}
-
-// JudgeLower are lower tiers that invent citations more often (a warning is shown).
-var JudgeLower = map[string]bool{"claude:haiku": true, "claude:sonnet": true, "codex:gpt-6-luna": true}
 
 // legacyJudgePrice and legacyMeasured are the reference's judge prices (parity tests only).
 var legacyJudgePrice = map[string]Price{
@@ -234,13 +232,66 @@ func CodexDir() string {
 	return filepath.Join(CodexHome(), "sessions")
 }
 
-// AgyDir is where Antigravity CLI conversations are read from (experimental): $LEEWAY_AGY_DIR or
-// <home>/.gemini/antigravity-cli/brain.
-func AgyDir() string {
-	if v := env("LEEWAY_AGY_DIR"); v != "" {
-		return v
-	}
+// AgyStandardDir is the folder agy saves its conversations in: <home>/.gemini/antigravity-cli/brain.
+func AgyStandardDir() string {
 	return filepath.Join(Home(), ".gemini", "antigravity-cli", "brain")
+}
+
+// agyOrcaRoot is the folder holding the agy homes of the Orca app, one per chat: agy-sessions in Orca's data folder,
+// which is "orca" in the user's settings folder. The macOS place was seen on a real computer; the Windows and Linux
+// ones follow from the app's code (it uses Electron's default data folder there).
+func agyOrcaRoot() string {
+	d, err := os.UserConfigDir()
+	if err != nil {
+		d = filepath.Join(Home(), ".config")
+	}
+	return filepath.Join(d, "orca", "agy-sessions")
+}
+
+// AgyOrcaPattern names the conversation folders of Orca's agy homes in one line, "*" standing for a home's name.
+func AgyOrcaPattern() string { return filepath.Join(agyOrcaRoot(), "*", "brain") }
+
+var agyOrcaHomeRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// IsAgyOrcaDir says whether dir is one AgyOrcaDirs can give.
+func IsAgyOrcaDir(dir string) bool {
+	home, root := filepath.Dir(dir), agyOrcaRoot()
+	return dir == root || filepath.Base(dir) == "brain" && filepath.Dir(home) == root && agyOrcaHomeRE.MatchString(filepath.Base(home))
+}
+
+// AgyOrcaDirs are the conversation folders of Orca's agy homes, sorted: exactly <root>/<32 hex digits>/brain, looked
+// up at that one depth; nothing else in a home is listed or opened. What is there but cannot be looked at is included
+// (a home's folder, or the root itself when it cannot be listed), so that reading it says why.
+func AgyOrcaDirs() []string {
+	root := agyOrcaRoot()
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return []string{root}
+	}
+	var out []string
+	for _, e := range ents {
+		d := filepath.Join(root, e.Name(), "brain")
+		if !IsAgyOrcaDir(d) || e.Type().IsRegular() {
+			continue
+		}
+		if fi, err := os.Stat(d); err == nil && fi.IsDir() || err != nil && !errors.Is(err, fs.ErrNotExist) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// AgyDefaultDirs are the Antigravity CLI conversation folders read when none is chosen: the standard one when it is
+// there, and those of Orca's agy homes.
+func AgyDefaultDirs() []string {
+	var out []string
+	if fi, err := os.Stat(AgyStandardDir()); err == nil && fi.IsDir() {
+		out = append(out, AgyStandardDir())
+	}
+	return append(out, AgyOrcaDirs()...)
 }
 
 // CacheDir is the local cache (never sent anywhere).
@@ -293,8 +344,8 @@ type Settings struct {
 	RubricSettings map[string]any    `json:"rubric_settings"`
 	ClaudeDir      string            `json:"claude_dir"`
 	CodexDir       string            `json:"codex_dir"`
-	// AgyDir names the Antigravity CLI folder to read. The reader is on when the default folder exists, like the
-	// other tools' logs; Agy false turns it off (true reads the default folder whether or not it was found).
+	// AgyDir names the Antigravity CLI folder to read instead of the default ones (AgyDefaultDirs). The reader is on
+	// when one of those exists, like the other tools' logs; Agy false turns them all off.
 	AgyDir   string          `json:"agy_dir"`
 	Agy      *bool           `json:"agy"`
 	Origin   *OriginRules    `json:"origin"`
@@ -303,11 +354,11 @@ type Settings struct {
 }
 
 // OriginRules tell automation from a person's own conversations (settings.json "origin"; missing lists keep
-// the defaults). A session is automation when a user prompt contains a worker marker, or the launcher the log
-// records is listed as automation; it is a person's conversation when the launcher is listed as interactive
+// the defaults). A session is automation when a program wrote its first request (pipeline.startedBy) or the launcher the
+// log records is listed as automation; it is a person's conversation when the launcher is listed as interactive
 // (or a prompt was typed in the terminal UI); anything else is counted as uncertain.
 type OriginRules struct {
-	WorkerMarkers          []string `json:"worker_markers"`          // phrases of an orchestrator's worker preamble
+	WorkerMarkers          []string `json:"worker_markers"`          // how an orchestrator starts its worker's first request
 	AutoEntrypoints        []string `json:"auto_entrypoints"`        // Claude Code entrypoint values
 	InteractiveEntrypoints []string `json:"interactive_entrypoints"` //
 	AutoOriginators        []string `json:"auto_originators"`        // Codex originator values
@@ -318,12 +369,14 @@ type OriginRules struct {
 // DefaultOrigin: today's markers. Claude Code's transcript format is internal and its entrypoint values are not
 // documented; these are the values seen in logs (cli, claude-desktop, claude-vscode for the official apps,
 // sdk-cli for "claude -p"). Codex's originator values are not documented either (codex_exec for "codex exec",
-// codex_cli_rs / codex-tui for the terminal UI, Codex Desktop and codex_vscode for the apps).
+// codex_cli_rs / codex-tui for the terminal UI, Codex Desktop and codex_vscode for the apps). orca_desktop is on
+// neither list: the Orca app starts both a person's chats and an orchestrator's workers with it, and a worker is told
+// by its prompt.
 var DefaultOrigin = OriginRules{
 	WorkerMarkers:          []string{"You are a dispatched worker", "You are working inside Orca"},
 	AutoEntrypoints:        []string{"sdk-cli"},
 	InteractiveEntrypoints: []string{"cli", "claude-desktop", "claude-vscode"},
-	AutoOriginators:        []string{"codex_exec", "orca_desktop"},
+	AutoOriginators:        []string{"codex_exec"},
 	InteractiveOriginators: []string{"codex_cli_rs", "codex-tui", "Codex Desktop", "codex_vscode", "codex_work_desktop"},
 	AutoSources:            []string{"exec", "mcp"},
 }

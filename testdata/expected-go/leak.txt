@@ -1,25 +1,25 @@
 Leak check · 2025-12-21 09:00 – 2026-01-20 09:00 +0900 (local time)
-Amounts are USD at the providers' API list prices (price table read 2026-11-22; `agent-leeway prices` shows it). A subscription is not billed per token: read them as list-price equivalents.
+Amounts are USD at the providers' API list prices (price table read 2026-12-23; `agent-leeway prices` shows it). A subscription is not billed per token: read them as list-price equivalents.
 Only responses inside the window are counted; a session that began earlier contributes only its in-window part.
 Spend in this window $5.36 (Claude Code $4.65 · Codex $0.71); mechanical leak $2.55 (47.6%)
 Previous window of the same length: spend $0.33, leak $0.03 (9.1%) -> leak per $100 of spend 9.09 -> 47.57
-  Direct conversations: spend $5.21, leak $2.53 (48.6%)
-  Automation runs: spend $0.14, leak $0.02 (14.3%)
-  (automation = Codex automations and goal continuation, worker sessions started by another agent, non-interactive exec, sessions opened by an agent)
+  Direct conversations: spend $5.26, leak $2.53 (48.1%)
+  Automation runs: spend $0.10, leak $0.02 (20.0%)
+  (automation = Codex automations and goal continuation, worker sessions started by another agent, runs and notices the Orca app wrote, non-interactive exec, sessions opened by an agent)
 
 By habit (direct conversations only)
-  - Letting long logs and outputs into the context whole: 3 times, $1.33 (per $100 of spend 25.58, previous window 0.00)
+  - Letting long logs and outputs into the context whole: 3 times, $1.33 (per $100 of spend 25.36, previous window 0.00)
       Where: Thu 99% · 18-24h 99% · project big logs 99% (largest share by amount)
       Change: Ask the agent to read only the tail or a summary of test and build logs.
-  - Switching model, reasoning effort or tools mid-session: 5 times, $0.58 (per $100 of spend 11.17, previous window 0.00)
+  - Switching model, reasoning effort or tools mid-session: 5 times, $0.58 (per $100 of spend 11.08, previous window 0.00)
       Where: Mon 76% · 06-12h 79% · project 데모 프로젝트 76% (largest share by amount)
       Change: Pick model, reasoning effort, MCP servers and tools when the session starts; switch in a new session.
-  - Resuming the same session after a long break: 3 times, $0.34 (per $100 of spend 6.60, previous window 0.00)
+  - Resuming the same session after a long break: 3 times, $0.34 (per $100 of spend 6.54, previous window 0.00)
       Where: Sun 50% · 06-12h 50% · project demo-project 100% (largest share by amount)
       Change: After a gap longer than the cache lifetime (Claude Code: 5 min or 1 h, Codex: 30 min), leave a summary and start a new session.
-  - Letting the agent repeat or retry the same command: 10 times, $0.09 (per $100 of spend 1.70, previous window 7.31)
+  - Letting the agent repeat or retry the same command: 10 times, $0.09 (per $100 of spend 1.69, previous window 7.31)
       Where: Sun 38% · 06-12h 47% · project 코덱스 38% (largest share by amount)
-      Change: Add "stop and explain after two failures in a row or before running the same command a third time" to CLAUDE.md / AGENTS.md, and prefer completion signals over polling.
+      Change: The rule to have is "Stop and report the cause after two failures in a row, or before running the same command a third time unchanged." Add it to CLAUDE.md / AGENTS.md if the file does not have it yet; if it does, enforce it with a hook. Prefer completion signals over polling.
   - Not telling the agent where the key files are (it re-reads them): 2 times, $0.02 (per $100 of spend 0.38, previous window 0.00)
       Where: Sun 59% · 06-12h 100% · project 코덱스 59% (largest share by amount)
       Change: Put the key file locations and layout in the first request or in your instructions file.
@@ -42,7 +42,7 @@ By cause (detail)  [direct / automation]
 For reference (not counted as leak)
   - Sub-agents spent $0.15 (3% of spend). That is the cost of delegating, not a leak.
   - Small cache shortfalls $0.02 (13 responses, under 20% of the previous context): cache-block granularity, nothing to fix.
-  - Origin unclear for 2 sessions ($0.07 of spend): counted as direct conversations; settings.json "origin" can classify their launcher.
+  - Origin unclear for 3 sessions ($0.12 of spend): counted as direct conversations; settings.json "origin" can classify their launcher.
   - Assumed price: 10 responses (8.7% of tokens) of model gpt-5-codex have no row in the price table and were priced like gpt-6.2-astra.
 
 Sessions with the largest leak (in-window activity dates and amounts)

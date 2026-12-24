@@ -415,7 +415,7 @@ func runStarted(t *testing.T) <-chan struct{} {
 				if none {
 					return true
 				}
-				p := filepath.Join(agyBrain(), c.Conversation, ".system_generated", "logs", "transcript_full.jsonl")
+				p := filepath.Join(config.AgyStandardDir(), c.Conversation, ".system_generated", "logs", "transcript_full.jsonl")
 				if fi, err := os.Stat(p); err == nil && fi.Size() > 0 {
 					return true
 				}

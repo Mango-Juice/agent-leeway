@@ -1,18 +1,18 @@
-Your AI coding agents, overall: POOR   (2025-12-21 – 2026-01-20)
+Your AI coding agents, overall: TOO EARLY   (2025-12-21 – 2026-01-20)
 
-  Did what you asked  good fair [POOR]  Serious misses in 6 of 9 sessions · 6 fewer missed
-  sessions to reach Good
+  Did what you asked  Too early  Serious misses in 6 of 7 sessions · Of 11 sessions, 9 checked,
+  7 rated by AI · Rated from 10 such sessions.
   Claude Code · judged by Claude Opus 5.5; Codex · judged by GPT-6.2 Astra
 
-Fix first:
+First habit to fix:
   1. Add what you had to repeat to CLAUDE.md or AGENTS.md
-     In 2 sessions: “deja la tabla como está”
+     In at least 2 sessions: “…deja la tabla como está”
      Source: Official docs: https://code.claude.com/docs/en/memory.md · https://learn.chatgpt.com/docs/agent-configuration/agents-md
-  2. Make broken rules checkable · 1 of 9 sessions
+  2. Have the broken rules checked automatically, or drop them · 1 of 7 sessions
 
 Fixed in-session: 9 / 9 misses
 
-! Checked with your edited rubric v2.1-b636272b+t2; the validation figures in this report were
+! Checked with your edited rubric v2.1-b636272b+t3; the validation figures in this report were
 measured with the bundled rubric v2.1-cf92779d
 
 More in the report: `agent-leeway report`

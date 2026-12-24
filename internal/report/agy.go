@@ -27,7 +27,7 @@ func (s *Story) agyGapBlock() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `<div class="setup9" id="agy-gap"><h3>%s</h3><p class="lsub">%s</p><ul class="su9">`, E(s.T("agy_gap.h")), E(s.T("agy_gap.sub")))
 	for _, r := range rows {
-		fmt.Fprintf(&b, `<li class="ok"><span class="ci" aria-hidden="true">·</span><span class="nm">%s</span><span class="vv">%s</span><span class="ln"></span></li>`, E(r[0]), E(r[1]))
+		fmt.Fprintf(&b, `<li class="plain"><span class="nm">%s</span><span class="vv">%s</span><span class="ln"></span></li>`, E(r[0]), E(r[1]))
 	}
 	b.WriteString(`</ul></div>`)
 	return b.String()

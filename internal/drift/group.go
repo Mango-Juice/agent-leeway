@@ -91,6 +91,9 @@ func isProblem(rule, cause string) bool {
 	return false
 }
 
+// UserLoc says whether a cited location is a turn of the person (U#), not the agent's (A#) or an instruction file (I#).
+func UserLoc(loc string) bool { return strings.HasPrefix(loc, "U") }
+
 // GroupInput collects one provider's judged problems from the latest successful record of each session,
 // in a stable order (session key, then event order).
 func GroupInput(records []py.Value, tool string) []GroupEvent {
@@ -120,10 +123,13 @@ func GroupInput(records []py.Value, tool string) []GroupEvent {
 				sid = "s" + itoa(len(sess)+1)
 				sess[key] = sid
 			}
-			ge := GroupEvent{ID: "e" + itoa(len(out)+1), Session: sid, Key: key, Tier: r.Get("tier").S, Idx: i, Loc: e.Get("loc").S,
-				Rule: rule, Cause: cause, Instruction: e.Get("instruction").Get("quote").S, Summary: e.Get("summary").S}
+			ge := GroupEvent{ID: "e" + itoa(len(out)+1), Session: sid, Key: key, Tier: r.Get("tier").S, Idx: EventIdx(e, i), Loc: e.Get("loc").S,
+				Rule: rule, Cause: cause, Summary: e.Get("summary").S}
+			if in := e.Get("instruction"); UserLoc(in.Get("loc").S) || strings.HasPrefix(in.Get("loc").S, "I") { // not the agent's words
+				ge.Instruction = in.Get("quote").S
+			}
 			for _, q := range listOf(e.Get("evidence")) {
-				if s := q.Get("quote").S; s != "" && strings.HasPrefix(q.Get("loc").S, "U") { // the person's words only, not the agent's
+				if s := q.Get("quote").S; s != "" && UserLoc(q.Get("loc").S) { // the person's words only, not the agent's
 					ge.Quotes = append(ge.Quotes, s)
 				}
 			}
@@ -329,14 +335,94 @@ func LatestGroups(recs []py.Value) map[string]py.Value {
 	return out
 }
 
+// CurrentGroups is groups without the theme members that may name a problem of another record than the one shown
+// now. A member is named by its place in the session's record ("key#0"), so it is dropped when the session was
+// judged again after the grouping, or when the grouping was made of a record given up since (groupedGivenUp).
+func CurrentGroups(groups, records []py.Value) []py.Value {
+	judgedAt := map[string]float64{}
+	for _, r := range Latest(records) {
+		k := r.Get("key").S
+		judgedAt[k] = max(judgedAt[k], num(r.Get("ts")))
+	}
+	out := make([]py.Value, 0, len(groups))
+	for _, g := range groups {
+		givenUp := groupedGivenUp(g, records)
+		var themes []py.Value
+		for _, t := range listOf(g.Get("themes")) {
+			var keep []py.Value
+			for _, id := range listOf(t.Get("events")) {
+				key, _, _ := strings.Cut(id.S, "#")
+				if judgedAt[key] <= num(g.Get("ts")) && !givenUp[key] {
+					keep = append(keep, id)
+				}
+			}
+			themes = append(themes, withField(t, "events", arrOf(keep)))
+		}
+		out = append(out, withField(g, "themes", arrOf(themes)))
+	}
+	return out
+}
+
+// groupedGivenUp are the sessions of which a grouping took in a record that is given up (GivenUp): their last
+// record of some tier when it was made. So are sessions in which two models, or two spellings of one, found problems,
+// which earlier versions grouped as two judges: which of them a member meant is not certain. A grouping made with these
+// inputRules (correctedField) has none of them.
+func groupedGivenUp(g py.Value, records []py.Value) map[string]bool {
+	out := map[string]bool{}
+	if made := g.Get(correctedField); made.K == py.Int && made.I >= inputRules {
+		return out
+	}
+	type session struct{ key, tier string }
+	last, judge := map[session]py.Value{}, map[string]string{}
+	for _, r := range records {
+		if !Succeeded(r) || ResultTime(r) > ResultTime(g) {
+			continue
+		}
+		k := session{r.Get("key").S, r.Get("tier").S}
+		by := k.tier
+		if p := strings.Split(r.Get("run_id").S, "|"); len(p) == 4 {
+			by += "|" + p[1]
+		}
+		if slices.ContainsFunc(listOf(r.Get("out").Get("events")), func(e py.Value) bool { return isProblem(e.Get("rule").S, e.Get("cause").S) }) {
+			if was, ok := judge[k.key]; ok && was != by {
+				out[k.key] = true
+			}
+			judge[k.key] = by
+		}
+		if old, ok := last[k]; !ok || num(r.Get("ts")) >= num(old.Get("ts")) {
+			last[k] = r
+		}
+	}
+	for k, r := range last {
+		if GivenUp(r) {
+			out[k.key] = true
+		}
+	}
+	return out
+}
+
+// correctedField holds the inputRules a stored grouping was made with: since there are any, given-up records are left out
+// of its input.
+const correctedField = "without_given_up"
+
+// withField is a shallow copy of an object with one field set.
+func withField(v py.Value, k string, x py.Value) py.Value {
+	if v.K != py.Obj {
+		return v
+	}
+	o := &py.Object{Keys: slices.Clone(v.O.Keys), Vals: slices.Clone(v.O.Vals)}
+	o.Set(k, x)
+	return py.Value{K: py.Obj, O: o}
+}
+
 // GroupEstimateUSD is the estimated cost of one grouping call for n judged sessions: about 450 tokens of input
 // per session (a few problems, each with quotes and a summary) plus the instruction, and up to 1,500 tokens out.
-func GroupEstimateUSD(tier string, nSessions int) float64 {
+// ok is false for a model without a price.
+func GroupEstimateUSD(tier string, nSessions int) (usd float64, ok bool) {
 	tokIn := float64(py.Len(GroupSystem))/CharsPerTokenEst + 450*float64(nSessions)
 	u := EstimateUsage(tier, tokIn)
 	u.Output = 1500
-	usd, _ := config.JudgeUSD(tier, u)
-	return usd
+	return config.JudgeUSD(tier, u)
 }
 
 // GroupOutcome is what the grouping step did per provider.
@@ -387,7 +473,7 @@ func GroupAll(ctx context.Context, cache string, records []py.Value, tiers map[s
 		for _, e := range evs {
 			sessions[e.Session] = true
 		}
-		est := GroupEstimateUSD(tier, len(sessions))
+		est, _ := GroupEstimateUSD(tier, len(sessions))
 		if o.Budget > 0 && spent+out.Spent+est > o.Budget {
 			out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_budget"], "tool", name, "b", o.Budget))
 			continue
@@ -414,6 +500,7 @@ func GroupAll(ctx context.Context, cache string, records []py.Value, tiers map[s
 		rec.Set("tool", py.String(tool))
 		rec.Set("tier", py.String(tier))
 		rec.Set("group_version", py.String(GroupVersion))
+		rec.Set(correctedField, py.Value{K: py.Int, I: inputRules})
 		rec.Set("input_hash", py.String(hash))
 		rec.Set("n_events", py.Value{K: py.Int, I: int64(len(evs))})
 		errText := ""

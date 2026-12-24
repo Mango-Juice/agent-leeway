@@ -80,29 +80,108 @@ func Checked(tierOrModel string) bool {
 }
 
 // AgyValidated says whether a judge tier passed the validation for Antigravity CLI sessions: agy itself with Gemini
-// 4 Neon Medium (the default), or a checked Claude Opus version (agy=claude). Codex models were not validated for
-// them.
+// 4 Neon Medium (the default), or Claude Opus 5.5 (agy=claude:claude-opus-5-5). Later Opus versions
+// passed the fixed test set but were not run on these sessions, and Codex models were not validated for them.
 func AgyValidated(tier string) bool {
 	tool, m := splitTier(tier)
 	switch tool {
 	case "agy":
 		return m == "gemini-4-neon-medium"
 	case "claude":
-		return Checked(tier)
+		return m == "claude-opus-5-5"
 	}
 	return false
 }
 
-// splitTier -> tool, exact model id ("claude:opus" is the checked Opus version the price table names).
+// splitTier -> tool, exact model id ("claude:opus" is Opus 5.5, see config.StoredJudgeModels).
 func splitTier(s string) (string, string) {
-	tool, m, ok := strings.Cut(s, ":")
+	tool, _, ok := strings.Cut(s, ":")
 	if !ok {
 		return "", s
 	}
-	if m == "opus" || m == "sonnet" || m == "haiku" {
-		m = config.Prices().JudgeModel(s)
+	return tool, config.JudgeModel(s)
+}
+
+// JudgedModel is the exact model that judged a stored result: the model id recorded with it, without a date or a
+// bracketed suffix, else the model its tier stands for (a result without a recorded id was judged when "claude:opus"
+// was Opus 5.5); "" when neither names one (the CLI's unnamed default). It is the one answer for every reader of
+// stored results (label, done check, cost, comparison), which use it directly or through RecordTier and ResultModel.
+func JudgedModel(tier, recorded string) string {
+	tool, m := splitTier(tier)
+	_, asked, _ := strings.Cut(tier, ":")
+	if first, _, _ := strings.Cut(recorded, ","); first != "" && first != asked { // parseClaude joins the names one model was reported under
+		m = first
 	}
-	return tool, m
+	switch {
+	case m == "default" || strings.HasSuffix(m, "@latest"):
+		return ""
+	case tool == "claude" && claudeID.MatchString(m):
+		return config.BaseModel(m)
+	}
+	return m
+}
+
+var claudeID = regexp.MustCompile(`^claude-[a-z]+-\d`)
+
+// recordedModel is the model name written in a result ("" when none).
+func recordedModel(r py.Value) string {
+	return r.Get("usage").Get("model").Or(r.Get("model")).StrOr("")
+}
+
+// ResultModel is JudgedModel of a stored result.
+func ResultModel(r py.Value) string { return JudgedModel(r.Get("tier").S, recordedModel(r)) }
+
+// ResultJudge is what a stored result's judge is listed as: its exact model, or its tier when that is not known.
+func ResultJudge(r py.Value) string {
+	if m := ResultModel(r); m != "" {
+		return m
+	}
+	return r.Get("tier").S
+}
+
+// RecordTier is the tier key of a stored result, by the model that judged it (JudgedModel): a result stored under
+// "claude:opus" whose recorded model is Opus 5.6 is "claude:claude-opus-5-6", never mixed with the 5.5 ones. With no
+// recorded model it is the key the results of a chosen tier are read under. Only Claude has short keys, so other tiers
+// stay as they are.
+func RecordTier(tier, recorded string) string {
+	tool, _, _ := strings.Cut(tier, ":")
+	if m := JudgedModel(tier, recorded); tool == "claude" && claudeID.MatchString(m) {
+		return exactTier(tool, m)
+	}
+	return tier
+}
+
+// ResolveTier is the tier key for a judge a person or a default names: an alias ("claude:opus") means the model
+// judge_models gives it today. The CLI is given the exact id that was named, so a dated or bracketed id stays in the
+// tier (its results are read under RecordTier of it).
+func ResolveTier(tier string) string {
+	tool, m, _ := strings.Cut(tier, ":")
+	if x, ok := config.Prices().JudgeModels[tier]; ok {
+		m = x
+	}
+	if m == "" {
+		return tier
+	}
+	return exactTier(tool, m)
+}
+
+// exactTier is the one key a model's results are stored under: its short key when it has one
+// (config.StoredJudgeModels), else "<tool>:<model>".
+func exactTier(tool, model string) string {
+	for key, m := range config.StoredJudgeModels {
+		if m == model && strings.HasPrefix(key, tool+":") {
+			return key
+		}
+	}
+	return tool + ":" + model
+}
+
+// LowerTier says whether a judge is a lower-tier model, which invents citations more often (a warning is
+// shown): gpt-6-luna and every Claude Sonnet and Haiku version, by id or by alias ("sonnet@latest").
+func LowerTier(tier string) bool {
+	_, m := splitTier(tier)
+	family := strings.TrimPrefix(m, "claude-")
+	return tier == "codex:gpt-6-luna" || strings.HasPrefix(family, "sonnet") || strings.HasPrefix(family, "haiku")
 }
 
 var digits = regexp.MustCompile(`\d+`)
@@ -136,16 +215,23 @@ type Candidate struct {
 	Default bool // the CLI's own default model
 }
 
-// TierOf is the tier key of an exact model: the checked Opus version keeps "claude:opus", so results stored
-// before this choice existed stay valid (run ids include the tier).
+// Arg is what --model is given to choose this candidate: a checked version by its exact id (the alias would mean
+// today's model, which may be the one just refused), another one as its tier names it.
+func (c Candidate) Arg() string {
+	if c.Checked {
+		return c.Model
+	}
+	_, m, _ := strings.Cut(c.Tier, ":")
+	return m
+}
+
+// TierOf is the tier key of a candidate model ("" = the CLI's default). Opus 5.5 keeps "claude:opus", so results
+// stored under it stay valid (run ids include the tier).
 func TierOf(tool, model string) string {
 	if model == "" {
 		return tool + ":default"
 	}
-	if tool == "claude" && model == config.Prices().JudgeModel("claude:opus") {
-		return "claude:opus"
-	}
-	return tool + ":" + model
+	return exactTier(tool, model)
 }
 
 // CLIModel is the model argument for a tier ("" = leave the CLI's default): the exact checked id for
@@ -158,11 +244,9 @@ func CLIModel(tier string) string {
 	case strings.HasSuffix(m, "@latest"):
 		return strings.TrimSuffix(m, "@latest")
 	case tool == "claude":
-		// a priced alias tier ("claude:opus", "claude:sonnet") is passed as its exact id: the alias alone would
-		// follow a newer version the user did not choose
-		if x := config.Prices().JudgeModel(tier); strings.Contains(x, "-") {
-			return x
-		}
+		// a short key ("claude:opus", "claude:sonnet") is passed as its exact id: the alias alone would follow a
+		// newer version the user did not choose
+		return config.JudgeModel(tier)
 	}
 	return m
 }
@@ -185,13 +269,17 @@ func Candidates(tool string, catalog []string, catalogDefault string, unavailabl
 			ch = append(ch, c.Model)
 		}
 		sort.SliceStable(ch, func(a, b int) bool { return newer(ch[a], ch[b]) })
-		for _, m := range ch { // 1. checked versions, newest first; a catalog without them is only a hint, so they
-			// are tried anyway (the first call tells), and the user is asked before any other model judges
-			add(Candidate{Tier: TierOf(tool, m), Model: m, Name: ModelName(m), Checked: true})
-		}
 		newest := ""
 		if len(ch) > 0 {
 			newest = ch[0]
+		}
+		// a checked version without a price row comes after those with one: with a prices.json of the user's own from
+		// before it, the estimate and --budget would stop working
+		unpriced := func(m string) bool { _, ok := config.JudgeUSD(TierOf(tool, m), config.Usage{}); return !ok }
+		sort.SliceStable(ch, func(a, b int) bool { return !unpriced(ch[a]) && unpriced(ch[b]) })
+		for _, m := range ch { // 1. checked versions, newest first; a catalog without them is only a hint, so they
+			// are tried anyway (the first call tells), and the user is asked before any other model judges
+			add(Candidate{Tier: TierOf(tool, m), Model: m, Name: ModelName(m), Checked: true})
 		}
 		// 2. a newer unchecked version of the family: from the catalog, or through the family alias
 		var newerOnes []string
@@ -269,7 +357,7 @@ func ModelName(tierOrModel string) string {
 		for _, p := range parts {
 			if _, err := strconv.Atoi(p); err == nil {
 				nums = append(nums, p)
-			} else {
+			} else if p != "" {
 				words = append(words, strings.ToUpper(p[:1])+p[1:])
 			}
 		}

@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
@@ -103,7 +105,7 @@ func CleanTurn(text string) (string, []string, string) {
 			atts = append(atts, py.Strip(fm[1]))
 		}
 	}
-	if strings.Contains(t, "## My request") {
+	if strings.Contains(t, "## My request") { // the judge's input is fixed; who wrote a turn is told by logs.Request
 		if all := reMyRequest.FindAllStringIndex(t, -1); len(all) > 0 {
 			t = t[all[len(all)-1][1]:]
 		}
@@ -154,15 +156,22 @@ func answers(js string) ([]string, bool) {
 // ---------------------------------------------------------------- agent replies and instructions from raw logs
 
 type reply struct {
-	ts   int64
+	at   spot
 	text string
 }
 
 // agentMessages lists the agent's visible replies in a root thread file. Unlike the reference, a broken line
 // is skipped instead of ending the scan.
-func agentMessages(tool, path string) []reply {
+func agentMessages(tool string, x logs.Thread) []reply {
 	var out []reply
-	_ = logs.ReadRawLines(path, func(line string) {
+	n := 0
+	said := func(ts py.Value, text string) {
+		if at := tsOfV(ts); at != logs.NaT {
+			out = append(out, reply{spot{at, x.ThreadID, n}, text})
+		}
+	}
+	_ = logs.ReadRawLines(x.File, func(line string) {
+		n++
 		var o py.Value
 		var err error
 		if tool == "agy" { // a planner step's visible text (content); its thinking is never read
@@ -173,7 +182,7 @@ func agentMessages(tool, path string) []reply {
 				return
 			}
 			if txt := py.PyStr(o.Get("content").Or(py.String(""))); py.Strip(txt) != "" {
-				out = append(out, reply{tsOfV(o.Get("created_at")), txt})
+				said(o.Get("created_at"), txt)
 			}
 			return
 		}
@@ -196,7 +205,7 @@ func agentMessages(tool, path string) []reply {
 					}
 				}
 				if txt := strings.Join(parts, "\n"); py.Strip(txt) != "" {
-					out = append(out, reply{tsOfV(o.Get("timestamp")), txt})
+					said(o.Get("timestamp"), txt)
 				}
 			}
 			return
@@ -214,16 +223,10 @@ func agentMessages(tool, path string) []reply {
 			}
 		}
 		if txt := strings.Join(parts, "\n"); py.Strip(txt) != "" {
-			out = append(out, reply{tsOfV(o.Get("timestamp")), txt})
+			said(o.Get("timestamp"), txt)
 		}
 	})
-	var keep []reply
-	for _, r := range out {
-		if r.ts != logs.NaT {
-			keep = append(keep, r)
-		}
-	}
-	return keep
+	return out
 }
 
 func textField(c py.Value) string {
@@ -365,48 +368,50 @@ var AgyCurrentFiles = []string{"AGENTS.md", "GEMINI.md"}
 
 const currentWarning = "read from the current file; may differ from what applied when the session ran"
 
+// ReadInstructions reads an instruction file, a regular one. It follows a symbolic link only when it points inside
+// within, which the caller picks (the link's project folder, or home for the global file): a CLAUDE.md that links to
+// ~/.aws/credentials is not sent to the judge.
+func ReadInstructions(p, within string) (string, bool) {
+	li, err := os.Lstat(p)
+	if err != nil {
+		return "", false
+	}
+	if li.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(p)
+		base, err2 := filepath.EvalSymlinks(within)
+		if err != nil || err2 != nil {
+			return "", false
+		}
+		if r, err := filepath.Rel(base, target); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			return "", false
+		}
+	}
+	fi, err := os.Stat(p)
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", false
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return "", false
+	}
+	return py.DecodeBytes(b), true
+}
+
 // CurrentInstructionFiles reads instruction files as they exist now for a working folder: the user's global
 // CLAUDE.md, then each folder from the outermost below home down to cwd.
 func CurrentInstructionFiles(tool, cwd string) []Instruction {
 	var out []Instruction
 	home := config.Home()
-	// read follows a symbolic link only when it points inside within (the link's project folder, or home for
-	// the global file): a CLAUDE.md that links to ~/.aws/credentials is not sent to the judge.
-	read := func(p, within string) (string, bool) {
-		li, err := os.Lstat(p)
-		if err != nil {
-			return "", false
-		}
-		if li.Mode()&os.ModeSymlink != 0 {
-			target, err := filepath.EvalSymlinks(p)
-			base, err2 := filepath.EvalSymlinks(within)
-			if err != nil || err2 != nil {
-				return "", false
-			}
-			if r, err := filepath.Rel(base, target); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-				return "", false
-			}
-		}
-		fi, err := os.Stat(p)
-		if err != nil || !fi.Mode().IsRegular() {
-			return "", false
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return "", false
-		}
-		return py.DecodeBytes(b), true
-	}
 	names := CurrentFiles
 	switch tool {
 	case "claude":
-		if t, ok := read(filepath.Join(config.ClaudeConfigDir(), "CLAUDE.md"), home); ok {
+		if t, ok := ReadInstructions(filepath.Join(config.ClaudeConfigDir(), "CLAUDE.md"), home); ok {
 			out = append(out, Instruction{"CLAUDE.md (user global, " + currentWarning + ")", t})
 		}
 	case "agy": // the Antigravity CLI's rule files (antigravity.google/docs/rules): global, then the workspace's
 		names = AgyCurrentFiles
 		for _, n := range AgyCurrentFiles {
-			if t, ok := read(filepath.Join(home, ".gemini", n), home); ok {
+			if t, ok := ReadInstructions(filepath.Join(home, ".gemini", n), home); ok {
 				out = append(out, Instruction{n + " (user global, " + currentWarning + ")", t})
 			}
 		}
@@ -433,7 +438,7 @@ func CurrentInstructionFiles(tool, cwd string) []Instruction {
 	}
 	for i := len(chain) - 1; i >= 0; i-- { // outermost first, closest last
 		for _, name := range names {
-			if t, ok := read(filepath.Join(chain[i], name), chain[i]); ok {
+			if t, ok := ReadInstructions(filepath.Join(chain[i], name), chain[i]); ok {
 				out = append(out, Instruction{filepath.ToSlash(name) + " (project, " + currentWarning + ")", t})
 			}
 		}
@@ -446,7 +451,8 @@ func CurrentInstructionFiles(tool, cwd string) []Instruction {
 // Renderer builds the judging input of sessions from the pipeline tables and the raw logs.
 type Renderer struct {
 	t       *pipeline.Tables
-	turns   []pipeline.TurnRow // human turns sorted by time (stable)
+	turns   map[string][]pipeline.TurnRow
+	notes   map[string][]pipeline.NoteRow
 	threads map[string][]logs.Thread
 	calls   map[string][]pipeline.CallRow
 	steps   map[string][]pipeline.StepRow
@@ -455,8 +461,8 @@ type Renderer struct {
 // NewRenderer indexes the tables by session.
 func NewRenderer(t *pipeline.Tables) *Renderer {
 	R := &Renderer{t: t, threads: map[string][]logs.Thread{}, calls: map[string][]pipeline.CallRow{}, steps: map[string][]pipeline.StepRow{}}
-	R.turns = append([]pipeline.TurnRow(nil), t.TurnsHuman...)
-	sort.SliceStable(R.turns, func(a, b int) bool { return lessTS(R.turns[a].TS, R.turns[b].TS) })
+	R.turns = sessionTurns(t)
+	R.notes = sessionNotes(t, R.turns)
 	for _, x := range t.Threads {
 		if x.SessionID.OK {
 			k := x.Tool + ":" + x.SessionID.S
@@ -486,6 +492,33 @@ func lessTS(a, b int64) bool {
 	return a < b
 }
 
+// spot is a place in a session's logs: a time and, for what one file has at one time, the line. What two files have at
+// one time has no order.
+type spot struct {
+	ts     int64
+	thread string
+	line   int
+}
+
+var endless = spot{ts: math.MaxInt64}
+
+func (a spot) before(b spot) bool {
+	if a.ts != b.ts {
+		return lessTS(a.ts, b.ts)
+	}
+	return !config.Legacy && a.thread == b.thread && a.line < b.line // the reference has no order there
+}
+
+// in says whether a is in [lo, hi). Nothing is where a time is missing.
+func (a spot) in(lo, hi spot) bool {
+	return a.ts != logs.NaT && lo.ts != logs.NaT && hi.ts != logs.NaT && !a.before(lo) && a.before(hi)
+}
+
+func turnSpot(u pipeline.TurnRow) spot { return spot{u.TS, u.ThreadID, u.Line} }
+func noteSpot(n pipeline.NoteRow) spot { return spot{n.TS, n.ThreadID, n.Line} }
+func stepSpot(s pipeline.StepRow) spot { return spot{s.TS, s.ThreadID, s.Line} }
+func callSpot(c pipeline.CallRow) spot { return spot{c.TS, c.ThreadID, c.Line} }
+
 // Session is one rendered session.
 type Session struct {
 	Text         string
@@ -496,9 +529,10 @@ type Session struct {
 	InstrCurrent bool
 }
 
-// summarize describes what the agent did between two user requests.
-func summarize(calls []pipeline.CallRow, nSteps, spawned int) string {
-	if nSteps == 0 && len(calls) == 0 {
+// summarize describes what the agent did between two user requests. toolFree: the logs are certain to hold no tool
+// use there (never under config.Legacy); replied: they hold a reply.
+func summarize(calls []pipeline.CallRow, nSteps, spawned int, toolFree, replied bool) string {
+	if nSteps == 0 && len(calls) == 0 && (config.Legacy || toolFree && !replied) {
 		return "no agent activity recorded"
 	}
 	parts := []string{fmt.Sprintf("%d responses", nSteps)}
@@ -546,27 +580,10 @@ func summarize(calls []pipeline.CallRow, nSteps, spawned int) string {
 			parts = append(parts, fmt.Sprintf("%d consecutive failures", run))
 		}
 	}
-	var names []string
-	have := map[string]bool{}
-	nEdits := 0
-	for _, c := range calls {
-		if (c.Kind == "edit" || c.Kind == "edit_record") && c.Path.OK {
-			nEdits++
-			b := baseName(c.Path.S)
-			if !have[b] {
-				have[b] = true
-				names = append(names, b)
-			}
-		}
-	}
-	if nEdits > 0 {
-		s := "edited " + strings.Join(names[:min(4, len(names))], ", ")
-		if len(names) > 4 {
-			s += fmt.Sprintf(" and %d more", len(names)-4)
-		}
-		parts = append(parts, s)
+	if toolFree && replied { // without a reply the turn may have been cut off: not said
+		parts = append(parts, "no tool calls recorded")
 	} else {
-		parts = append(parts, "no files edited")
+		parts = append(parts, editText(calls))
 	}
 	if spawned > 0 {
 		parts = append(parts, fmt.Sprintf("%d sub-agents", spawned))
@@ -581,6 +598,111 @@ func summarize(calls []pipeline.CallRow, nSteps, spawned int) string {
 		parts = append(parts, fmt.Sprintf("%d commit commands", nc))
 	}
 	return strings.Join(parts, " · ")
+}
+
+// noEditsLegacy is the edit part of an activity line up to TaskRevision t2 (and still under config.Legacy) when no
+// edit tool was used. It says more than the log shows: files changed through commands were "no files edited" too.
+const noEditsLegacy = "no files edited"
+
+// editsNote is said once, under the transcript's heading: the edit part of an activity line is only what an edit
+// tool recorded. Files changed through commands are not guessed at. Said on every line it would push turns out of
+// sessions at MaxBody. It stands outside every location, so it cannot be cited.
+const editsNote = "File edits are listed only as an edit tool recorded them; files may also have changed in other ways, such as through commands."
+
+// editText is the edit part of an activity line, worded so that neither a list nor its absence can be quoted as
+// everything that changed (editsNote).
+func editText(calls []pipeline.CallRow) string {
+	if config.Legacy {
+		return editTextLegacy(calls)
+	}
+	names, unnamed, failed := editedNames(calls)
+	switch {
+	case len(names) > 0:
+		return "edit tool: " + firstNames(names)
+	case unnamed:
+		return "edit tool: file not named"
+	case failed:
+		return "edit tool: only failed calls recorded"
+	}
+	return "no edit-tool record"
+}
+
+// patchNameEnd is where a file name ends in a patch written as a string in code (Codex's code-mode exec): at its
+// line break, which is the two characters \n there, or at the end of the string. The log reader takes the rest of the
+// line as part of the name.
+var patchNameEnd = regexp.MustCompile("(?:\\\\r)?\\\\n|[\"`]")
+
+// editedFile is the name of the file an edit call names ("" when it names none for certain).
+func editedFile(c pipeline.CallRow) string {
+	p := c.Path.S
+	if c.Tool == "codex" && c.Kind == "edit" && c.Name.S == "exec" {
+		if i := patchNameEnd.FindStringIndex(p); i != nil {
+			p = p[:i[0]]
+		}
+		if strings.Contains(p, "${") || strings.Contains(p, `\`) { // put in by the code, or a Windows path cut at a folder's n
+			return ""
+		}
+	}
+	return baseName(p)
+}
+
+// editedNames are the names of the files an edit tool changed, in first-seen order, without edits known to have
+// failed; unnamed says there was an edit whose file the log does not name, failed that there was a failed one. Codex
+// logs an edit twice, as the call and as one record per file (edit_record): a record says for its file whether it
+// worked, and the call is not read. That call is known by its id, or, for an exec, whose id the records do not have, by
+// its file; beside records, an exec that names no file is taken for one of theirs.
+func editedNames(calls []pipeline.CallRow) (names []string, unnamed, failed bool) {
+	ids, files := map[string]bool{}, map[string]bool{} // of the records
+	for _, c := range calls {
+		if c.Kind == "edit_record" {
+			ids[c.CallID.S], files[editedFile(c)], files[""] = true, true, true
+		}
+	}
+	have := map[string]bool{}
+	for _, c := range calls {
+		b := editedFile(c)
+		if c.Kind != "edit_record" && (c.Kind != "edit" || c.Name.S == "exec" && files[b] || c.CallID.S != "" && ids[c.CallID.S]) {
+			continue
+		}
+		switch {
+		case c.Failed == logs.TriTrue:
+			failed = true
+		case b == "":
+			unnamed = true
+		case !have[b]:
+			have[b] = true
+			names = append(names, b)
+		}
+	}
+	return names, unnamed, failed
+}
+
+// editTextLegacy is the reference implementation's wording, which counts failed edits too (parity tests).
+func editTextLegacy(calls []pipeline.CallRow) string {
+	var names []string
+	have := map[string]bool{}
+	for _, c := range calls {
+		if (c.Kind == "edit" || c.Kind == "edit_record") && c.Path.OK {
+			b := baseName(c.Path.S)
+			if !have[b] {
+				have[b] = true
+				names = append(names, b)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return noEditsLegacy
+	}
+	return "edited " + firstNames(names)
+}
+
+// firstNames lists up to four names and how many more there are.
+func firstNames(names []string) string {
+	s := strings.Join(names[:min(4, len(names))], ", ")
+	if len(names) > 4 {
+		s += fmt.Sprintf(" and %d more", len(names)-4)
+	}
+	return s
 }
 
 // baseName is os.path.basename for a path recorded in a log (POSIX on POSIX systems; both separators on Windows).
@@ -614,12 +736,12 @@ func (R *Renderer) Session(key string, currentInstr bool) Session {
 	var replies []reply
 	var files []string
 	for _, x := range roots {
-		replies = append(replies, agentMessages(tool, x.File)...)
+		replies = append(replies, agentMessages(tool, x)...)
 		files = append(files, x.File)
 	}
 	sort.SliceStable(replies, func(a, b int) bool {
-		if replies[a].ts != replies[b].ts {
-			return replies[a].ts < replies[b].ts
+		if x, y := replies[a].at, replies[b].at; x.before(y) || y.before(x) {
+			return x.before(y)
 		}
 		return replies[a].text < replies[b].text
 	})
@@ -651,96 +773,110 @@ func (R *Renderer) Session(key string, currentInstr bool) Session {
 	} else {
 		parts = append(parts, "## Instructions that applied to this session\n(none found in the log)")
 	}
-	parts = append(parts, "\n## Session transcript (U = user request, A = what the agent did after that request)")
-	var T []pipeline.TurnRow
-	for _, u := range R.turns {
-		if u.Key.OK && u.Key.S == key && (u.Kind == "human" || u.Kind == "slash" || u.Kind == "interrupt") {
-			T = append(T, u)
-		}
+	heading := "\n## Session transcript (U = user request, A = what the agent did after that request)"
+	if !config.Legacy {
+		heading += "\n" + editsNote
 	}
+	T, notes := R.turns[key], R.notes[key]
+	heading += notesNote(notes)
+	parts = append(parts, heading)
 	C, St := R.calls[key], R.steps[key]
-	n := 0
-	for i, t := range T {
-		lo := t.TS
-		hi := int64(math.MaxInt64)
-		if i+1 < len(T) {
-			hi = T[i+1].TS
+	toolLogOf := sync.OnceValue(func() toolLog { return readToolLog(tool, files) }) // read only when a turn has no counted call
+	// work is what the agent did in [lo, hi), and its last reply there
+	work := func(lo, hi spot) string {
+		var segC []pipeline.CallRow
+		for _, c := range C {
+			if callSpot(c).in(lo, hi) {
+				segC = append(segC, c)
+			}
 		}
-		if t.Kind == "interrupt" {
+		nS := 0
+		for _, s := range St {
+			if stepSpot(s).in(lo, hi) {
+				nS++
+			}
+		}
+		spawned, others := 0, false // others: another thread of the session was at work meanwhile
+		for _, x := range TH {
+			if (spot{ts: x.Start}).in(lo, hi) && !(x.Source.OK && x.Source.S == "user") {
+				spawned++
+			}
+			others = others || !slices.Contains(files, x.File) && (x.Start == logs.NaT || x.End == logs.NaT || x.Start < hi.ts && x.End >= lo.ts)
+		}
+		last := "(none recorded)"
+		have := false
+		for _, r := range replies {
+			if r.at.in(lo, hi) {
+				last, have = r.text, true
+			}
+		}
+		if have {
+			last = Clip(last, MaxA)
+		}
+		toolFree := len(segC) == 0 && !others && lo.ts != logs.NaT && hi.ts != logs.NaT && !config.Legacy && toolLogOf().toolFree(lo.ts, hi.ts)
+		return "activity: " + summarize(segC, nS, spawned, toolFree, have) + "\nlast reply: " + last
+	}
+	n := 0
+	later := func(got turnNotes, hi spot) { // what followed in turns programs started, up to the user's next turn
+		if len(got.later) == 0 {
+			return
+		}
+		a := work(got.end, hi)
+		if n > 0 {
+			S.Locs[fmt.Sprintf("A%d", n)] += "\n" + a
+		}
+		parts = append(parts, got.laterPart(n, a))
+	}
+	for i, t := range T {
+		lo, hi := turnSpot(t), endless
+		if i+1 < len(T) {
+			hi = turnSpot(T[i+1])
+		}
+		got := notesIn(notes, lo, hi)
+		if !numberedTurn(t) {
 			parts = append(parts, "(the user interrupted the agent)")
+			later(got, hi)
 			continue
 		}
 		n++
 		text, atts, src := CleanTurn(t.Text)
 		marks := ""
 		if tool == "agy" { // marker lines after the request: the header tag is followed by the user's own words
-			text, marks = agyMarks(text)
+			text, marks = logs.SplitAgyTurn(text)
 		}
-		u := Clip(text, MaxU)
+		words := Clip(text, MaxU)
+		u := words
 		if marks != "" { // right under the request, never after a blank line (that would look like a new block)
 			u = strings.TrimRight(u, " \t\r\n") + "\n" + marks
 		}
 		if len(atts) > 0 {
 			u += "\n(attachments: " + strings.Join(atts[:min(6, len(atts))], ", ") + ")"
 		}
-		setLoc(fmt.Sprintf("U%d", n), u)
+		if config.Legacy {
+			words = u
+		}
+		// what a quote of the user is checked against: not the lines added here
+		setLoc(fmt.Sprintf("U%d", n), words)
 		if tool == "agy" && t.Kind == "slash" { // the Antigravity CLI writes a slash command as typed
 			src = "slash"
 		}
 		tag := map[string]string{"slash": " [slash command]", "answer": " [answer to the agent's question]"}[src]
+		if t.Typed {
+			tag += " [sent while the agent was working]"
+		}
+		if got.plan {
+			tag += " [plan mode]"
+		}
 		parts = append(parts, fmt.Sprintf("[U%d]%s %s", n, tag, u))
-		inSeg := func(ts int64) bool { return lo != logs.NaT && ts != logs.NaT && ts >= lo && ts < hi }
-		var segC []pipeline.CallRow
-		for _, c := range C {
-			if inSeg(c.TS) {
-				segC = append(segC, c)
-			}
-		}
-		nS := 0
-		for _, s := range St {
-			if inSeg(s.TS) {
-				nS++
-			}
-		}
-		spawned := 0
-		for _, x := range TH {
-			if inSeg(x.Start) && !(x.Source.OK && x.Source.S == "user") {
-				spawned++
-			}
-		}
-		var last string
-		have := false
-		for _, r := range replies {
-			if inSeg(r.ts) {
-				last, have = r.text, true
-			}
-		}
-		a := "activity: " + summarize(segC, nS, spawned)
-		if have {
-			a += "\nlast reply: " + Clip(last, MaxA)
-		} else {
-			a += "\nlast reply: (none recorded)"
-		}
+		a := work(lo, got.end)
 		setLoc(fmt.Sprintf("A%d", n), a)
 		parts = append(parts, fmt.Sprintf("[A%d] %s", n, a))
+		if len(got.during) > 0 {
+			parts = append(parts, "(While it worked on this, the agent received "+programMessages(got.during)+")")
+		}
+		later(got, hi)
 	}
 	S.Text = strings.Join(parts, "\n\n")
 	S.NUser, S.NInstr, S.InstrCurrent = n, len(instr), instrCurrent
 	return S
-}
-
-// agyMarks splits an Antigravity CLI turn (logs.AgyTurn) into the request and its marker lines ([setting change],
-// [skill]). In the excerpt the markers follow the request inside the same location: the location's first line,
-// right after the "[U#]" header and its tag, is always what the user typed, and a marker line stands alone (it
-// can be quoted on its own, never run together with the header tag).
-func agyMarks(text string) (string, string) {
-	lines := strings.Split(text, "\n")
-	i := 0
-	for i < len(lines) && (strings.HasPrefix(lines[i], "[setting change] ") || strings.HasPrefix(lines[i], "[skill] ")) {
-		i++
-	}
-	if i == 0 || i == len(lines) {
-		return text, ""
-	}
-	return strings.Join(lines[i:], "\n"), strings.Join(lines[:i], "\n")
 }

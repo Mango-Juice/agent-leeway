@@ -155,13 +155,10 @@ func verdictCounts(D py.Value) string {
 func judgeModels(recs []py.Value, D py.Value) string {
 	best := map[string]int{}
 	for _, r := range recs {
-		m := r.Get("model").Or(r.Get("tier"))
-		if m.K != py.Str {
-			continue
-		}
+		m := drift.ResultJudge(r)
 		x := config.ToolRank(r.Get("tool").S)
-		if b, seen := best[m.S]; !seen || x < b {
-			best[m.S] = x
+		if b, seen := best[m]; !seen || x < b {
+			best[m] = x
 		}
 	}
 	r := func(m string) int {
@@ -208,6 +205,7 @@ type driftRun struct {
 	now, since time.Time
 	lo         logOpts // the log options the logs were read with
 	tb         *pipeline.Tables
+	copies     *drift.Copies
 	tools      []string // the tools whose sessions are judged
 
 	tiers              map[string]string // tool -> judging tier (agy left out when its judging is off)
@@ -221,14 +219,17 @@ type driftRun struct {
 
 	all, callers, sel []drift.Selected // the window's sessions, the calling conversation, the ones to judge
 	selectedTotal     int              // the window's sessions, the calling conversation included
+	nCopies           int              // sessions left out as copies of another (not in selectedTotal)
 
 	versions                         map[string]string // judge CLI -> version
 	items, todo                      []drift.Item      // the judge inputs, and the ones this run judges
 	done                             map[string]bool   // judged already
 	lines                            []string          // the estimate's lines
 	pendingTotal, agyCap, agyPending int
+	nAgain                           int // of pendingTotal, those checked before whose log reads differently now (drift.Outdated)
 
 	stored    []py.Value        // results.jsonl as last read before judging (see results)
+	everRead  []py.Value        // stored with the results that read nothing of the window
 	leftOut   map[string]int    // other tools' sessions read but not judged (tool -> count)
 	gTiers    map[string]string // the judged tools whose grouping is on
 	needGroup bool              // nothing left to judge, but grouping is to run
@@ -290,7 +291,7 @@ func agyUnlock(o *driftOpts, errw io.Writer) int {
 	return 0
 }
 
-// readLogs reads the window's logs, and names the tools to judge.
+// readLogs reads the logs of the window and of the one before it, and names the tools to judge.
 func (r *driftRun) readLogs() (int, bool) {
 	o, T, errw := r.o, r.T, r.errw
 	if o.timeout <= 0 {
@@ -304,20 +305,21 @@ func (r *driftRun) readLogs() (int, bool) {
 		return 2, true
 	}
 	lo := o.logOpts
-	lo.agyDir = o.agy() // --tool agy turns the Antigravity CLI logs on
 	if o.tool != "agy" {
 		lo.tool = "" // both tools' logs are read, so the sessions left out by --tool can be counted
 	}
+	lo.readFrom = prevWindow(since, now)
 	tb, err := loadTables(&lo, since, errw)
 	if err != nil {
 		say(errw, err.Error())
 		return 1, true
 	}
-	tools := config.ReadTools(lo.agyDir != "")
+	tools := config.ReadTools(len(o.agy()) > 0)
 	if o.tool != "" {
 		tools = []string{o.tool}
 	}
 	r.now, r.since, r.lo, r.tb, r.tools = now, since, lo, tb, tools
+	r.copies = drift.NewCopies(tb)
 	return 0, false
 }
 
@@ -369,7 +371,7 @@ func (r *driftRun) checkTiers() int {
 			say(errw, T["fable_refused"])
 			return 2
 		}
-		if config.JudgeLower[tier] {
+		if drift.LowerTier(tier) {
 			say(errw, fmtT(T["lower_tier"], "tier", tier, "msg", messages.LowerTierWarning))
 		}
 	}
@@ -421,18 +423,35 @@ func (r *driftRun) agyRefusal() (int, bool) {
 	return 0, false
 }
 
+// window is the window's sessions of the tools ("" = all), without the conversation running this command, which is
+// given apart, and without the sessions that are only a copy of another (copies says how many).
+func (r *driftRun) window(tools []string) (all, callers []drift.Selected, copies int) {
+	all = drift.Select(r.tb, r.since, windowEnd(r.now), tools, r.o.project, r.o.includeAuto, 0)
+	all, callers = drift.WithoutCaller(all, drift.CallerKeys(r.tb, drift.CallerIDs(os.Getenv)))
+	done, read := drift.DoneIDs(r.results()), drift.Read(r.results())
+	counts := func(key string) int { // a result that will be replaced or is not taken holds nothing
+		if r.o.recheck || !drift.IsDoneAnyModel(done, key, r.rb.Version, r.rb.Settings) {
+			return 0
+		}
+		return read(key)
+	}
+	// a caller is not judged now, so its result stays, also with --recheck, and the report shows it for its copies
+	own := r.copies.WithoutCopiesOf(r.copies.Sessions(all, counts), callers, read)
+	return own, callers, len(all) - len(own)
+}
+
 // splitSessions selects the window's sessions and sorts them into those to judge and those left out (no judge
 // CLI, agy judging off or refused), with what is said about the ones left out.
 func (r *driftRun) splitSessions() (int, bool) {
 	o, T, errw, tiers, rb := r.o, r.T, r.errw, r.tiers, r.rb
-	tb, since, now, tools, agyOff, agyNoModel, agyBlocked := r.tb, r.since, r.now, r.tools, r.agyOff, r.agyNoModel, r.agyBlocked
+	agyOff, agyNoModel, agyBlocked := r.agyOff, r.agyNoModel, r.agyBlocked
 	// --max-sessions counts sessions not judged yet (most recent first), so a second run continues with older
 	// sessions instead of finding the most recent ones already judged; the cut is made after the estimate below
-	all := drift.Select(tb, since, now.Add(time.Minute), tools, o.project, o.includeAuto, 0)
-	selectedTotal := len(all)
 	// the conversation running this command is still going: it stays "not checked yet" for a later check, and the
 	// next session takes its place under --max-sessions (its cost is counted as before)
-	all, callers := drift.WithoutCaller(all, drift.CallerKeys(tb, drift.CallerIDs(os.Getenv)))
+	all, callers, copies := r.window(r.tools)
+	r.nCopies = copies
+	selectedTotal := len(all) + len(callers)
 	var sel []drift.Selected
 	missing := map[string]int{}
 	noAgyJudge, nAgyBlocked, agyOffDone := 0, 0, 0
@@ -482,6 +501,8 @@ func (r *driftRun) splitSessions() (int, bool) {
 		if noAgyJudge == 0 {
 			say(errw, T["nothing"])
 		}
+		sayCallerLeftOut(errw, callers, tiers, drift.DoneIDs(r.results()), rb)
+		r.storedSummary()
 		return 0, true
 	}
 	if nAgyBlocked > 0 {
@@ -492,7 +513,12 @@ func (r *driftRun) splitSessions() (int, bool) {
 	}
 	if len(all) == 0 {
 		sayCallerLeftOut(errw, callers, tiers, drift.DoneIDs(r.results()), rb)
-		say(errw, T["none"])
+		if len(callers) > 0 {
+			say(errw, T["nothing"])
+		} else {
+			say(errw, T["none"])
+		}
+		r.storedSummary()
 		return 0, true
 	}
 	if len(sel) == 0 {
@@ -557,7 +583,7 @@ func (r *driftRun) preflightJudges() (int, bool) {
 			} else if cands := expectedCandidates(t, v, older, cache); len(cands) > 0 && drift.JudgeCmd() == "" {
 				tiers["agy"] = cands[0].Tier
 			} else {
-				tiers["agy"] = config.JudgeDefault[t]
+				tiers["agy"] = drift.ResolveTier(config.JudgeDefault[t])
 			}
 		}
 	}
@@ -593,7 +619,7 @@ func (r *driftRun) limitSessions() (int, bool) {
 		done = drift.DoneIDsExact(r.results())
 	}
 	lines, todo, _ := drift.EstimateLines(items, done, rb.Version, rb.Settings, o.budget)
-	pendingTotal := len(todo)
+	pendingTotal, nAgain := len(todo), drift.Outdated(r.everRead, sel) // before the limit
 	// Antigravity CLI sessions have a smaller default (drift.AgyDefaultMaxSessions) unless --max-sessions is given;
 	// with --tool agy it is the run's limit, in a run of several tools it caps the agy sessions among the others
 	agyCap, agyPending := 0, countTool(todo, "agy")
@@ -638,17 +664,18 @@ func (r *driftRun) limitSessions() (int, bool) {
 			say(errw, T["group_only_conflict"])
 			return 2, true
 		}
-		lines, todo = nil, nil
+		lines, todo, nAgain = nil, nil, 0
 	}
 	r.items, r.sel, r.done, r.lines, r.todo = items, sel, done, lines, todo
+	r.nAgain = nAgain
 	r.pendingTotal, r.agyCap, r.agyPending = pendingTotal, agyCap, agyPending
 	return 0, false
 }
 
 // printPlan says what the run would judge, with which models, where the sessions go and what it costs.
 func (r *driftRun) printPlan() (int, bool) {
-	o, T, errw, tiers, sel, rb, tb, items, todo, done := r.o, r.T, r.errw, r.tiers, r.sel, r.rb, r.tb, r.items, r.todo, r.done
-	lo, since, now, lines := r.lo, r.since, r.now, r.lines
+	o, T, errw, tiers, sel, rb, items, todo, done := r.o, r.T, r.errw, r.tiers, r.sel, r.rb, r.items, r.todo, r.done
+	lo, now, lines := r.lo, r.now, r.lines
 	selectedTotal, pendingTotal, agyCap, agyPending, callers := r.selectedTotal, r.pendingTotal, r.agyCap, r.agyPending, r.callers
 	scope, limit := T["scope_all"], ""
 	if !o.includeAuto {
@@ -662,15 +689,11 @@ func (r *driftRun) printPlan() (int, bool) {
 		nHead = len(todo) // the sessions this run would judge (judged ones are skipped, said below)
 	}
 	say(errw, fmtT(T["head"], "n", nHead, "scope", scope, "limit", limit, "ver", rb.Version))
-	both := drift.Select(tb, since, now.Add(time.Minute), nil, o.project, o.includeAuto, 0)
-	perTool := map[string]int{}
-	for _, s := range both {
-		perTool[s.Tool]++
-	}
+	perTool := r.countTools()
 	switch {
 	case o.tool == "agy":
 		say(errw, fmtT(T["by_tool_agy_only"], "agy", perTool["agy"]))
-	case lo.agyDir != "": // the Antigravity CLI logs were read: the third tool is counted too
+	case len(lo.agy()) > 0: // the Antigravity CLI logs were read: the third tool is counted too
 		say(errw, fmtT(T["by_tool_agy"], "claude", perTool["claude"], "codex", perTool["codex"], "agy", perTool["agy"]))
 	default:
 		say(errw, fmtT(T["by_tool"], "claude", perTool["claude"], "codex", perTool["codex"]))
@@ -699,11 +722,9 @@ func (r *driftRun) printPlan() (int, bool) {
 			say(errw, fmtT(T["agy_consent_ext"], "n", n, "provider", config.ToolCompany(p), "cli", messages.Tool[p]))
 		}
 	}
-	leftOut := map[string]int{}
-	for _, ot := range config.ToolNames() { // the other tools' sessions read but not judged in this run
-		if o.tool != "" && ot != o.tool && perTool[ot] > 0 {
-			leftOut[ot] = perTool[ot]
-			say(errw, fmtT(T["left_out"], "n", perTool[ot], "tool", messages.Tool[ot]))
+	for _, ot := range config.ToolNames() {
+		if n := r.leftOut[ot]; n > 0 {
+			say(errw, fmtT(T["left_out"], "n", n, "tool", messages.Tool[ot]))
 		}
 	}
 	for _, l := range drift.PlanLines(selectedTotal, pendingTotal, o.maxSessions, todo, o.budget) {
@@ -712,11 +733,22 @@ func (r *driftRun) printPlan() (int, bool) {
 	if agyCap > 0 {
 		say(errw, fmtT(T["cut_agy"], "k", agyCap, "total", agyPending))
 	}
+	if n := r.nAgain; n > 0 {
+		key := "plan_again"
+		if n == 1 {
+			key += ".one"
+		}
+		say(errw, fmtT(T[key], "n", n))
+	}
 	sayCallerLeftOut(errw, callers, tiers, done, rb)
+	if r.nCopies > 0 {
+		say(errw, fmtT(T["copies_left_out"], "n", r.nCopies))
+	}
 	listSessions(errw, sel, items, todo)
 	if o.tool != "agy" {
 		say(errw, T["includes_instructions"])
 	}
+	say(errw, T["includes_notes"])
 	if countTool(todo, "agy") > 0 && !o.noCurrent {
 		say(errw, T["includes_instructions_agy"])
 	}
@@ -726,14 +758,27 @@ func (r *driftRun) printPlan() (int, bool) {
 	if len(todo) > 0 {
 		say(errw, T["est_upper"])
 	}
-	if len(todo) > 20 {
+	if len(todo) > 20 && !slices.ContainsFunc(r.everRead, drift.Succeeded) { // nothing checked before
 		say(errw, T["start_smaller"])
 	}
 	if note := stalePricesNote(now); note != "" {
 		say(errw, note)
 	}
-	r.leftOut = leftOut
 	return 0, false
+}
+
+// countTools counts the window's sessions per tool, and sets leftOut: those of the tools --tool leaves out.
+func (r *driftRun) countTools() map[string]int {
+	perTool := map[string]int{}
+	r.leftOut = map[string]int{}
+	others, running, _ := r.window(nil)
+	for _, s := range append(others, running...) {
+		perTool[s.Tool]++
+		if r.o.tool != "" && s.Tool != r.o.tool {
+			r.leftOut[s.Tool]++
+		}
+	}
+	return perTool
 }
 
 // results is results.jsonl as last read before judging (read on first use). This run writes it only when it
@@ -749,14 +794,19 @@ func (r *driftRun) results() []py.Value {
 
 // reread reads results.jsonl now, for results and the steps after.
 func (r *driftRun) reread() {
-	r.stored = drift.LoadResults(r.cache)
+	r.everRead = r.copies.LoadResults(r.cache)
+	r.stored = r.copies.ReadSince(r.everRead, r.since, windowEnd(r.now))
 	if r.stored == nil {
 		r.stored = []py.Value{}
 	}
 }
 
-// windowRecs are the results of the selected sessions among results.
-func (r *driftRun) windowRecs(results []py.Value) []py.Value { return drift.ResultsOf(results, r.sel) }
+// groupRecs are the results to group, those of the selected sessions among results, each finding counted once, as in the
+// report: what a copy shares with the conversation running this command counts there, though that one is not grouped.
+func (r *driftRun) groupRecs(results []py.Value) []py.Value {
+	recs, _ := r.copies.Results(results, slices.Concat(r.sel, r.callers))
+	return drift.ResultsOf(recs, r.sel)
+}
 
 // groupingPlan is the grouping step's plan: which tools are grouped after judging, and whether grouping alone
 // is needed when nothing is left to judge.
@@ -790,19 +840,22 @@ func (r *driftRun) groupingPlan() (int, bool) {
 		for _, s := range sel {
 			perTool[s.Tool]++
 		}
-		est, names := 0.0, []string{}
+		est, names, key := 0.0, []string{}, "grouping_plan"
 		for _, t := range config.GroupedTools() {
 			if perTool[t] > 0 && groupOn[t] {
-				est += drift.GroupEstimateUSD(tiers[t], perTool[t])
+				usd, ok := drift.GroupEstimateUSD(tiers[t], perTool[t])
+				if est += usd; !ok {
+					key = "grouping_plan_unpriced"
+				}
 				names = append(names, messages.Tool[t])
 			}
 		}
 		if len(names) > 0 {
-			say(errw, fmtT(T["grouping_plan"], "n", len(names), "tools", strings.Join(names, ", "), "usd", est))
+			say(errw, fmtT(T[key], "n", len(names), "tools", strings.Join(names, ", "), "usd", est))
 		}
 		if len(todo) == 0 {
 			stored := drift.LoadGroups(cache)
-			recs := r.windowRecs(r.results())
+			recs := r.groupRecs(r.results())
 			for _, t := range config.GroupedTools() {
 				evs := drift.GroupInput(recs, t)
 				if perTool[t] == 0 || !groupOn[t] || !drift.Groupable(evs) {
@@ -881,7 +934,7 @@ func (r *driftRun) judge() (int, bool) {
 						judgedTiers[it.Tool] = t
 					}
 				}
-				saveCheckRecords(o, tb, since, now, judgedTiers, rb, runStart)
+				saveCheckRecords(o, tb, r.copies, since, now, judgedTiers, rb, runStart)
 			}
 			if res.Unsaved { // the same command would stop at the same place, after another paid call
 				say(errw, T["resume_hint_unsaved"])
@@ -909,8 +962,7 @@ func (r *driftRun) judge() (int, bool) {
 					say(errw, fmtT(T["no_model_left"], "tool", messages.Tool[t]))
 					return 4, true
 				}
-				_, nm, _ := strings.Cut(cands[0].Tier, ":")
-				model := joinModels(o.model, t+"="+nm)
+				model := nextModel(o.model, res.Refused, cands[0])
 				say(errw, fmtT(T["model_next"], "name", modelLabel(t, cands[0].Tier), "done", res.Done, "cmd", followUp(o, model)))
 				if !o.yes && isTerminal(os.Stdin) { // the dry run of the next model, then the usual approval question
 					o2 := *o
@@ -931,7 +983,9 @@ func (r *driftRun) judge() (int, bool) {
 		}
 		// grouping runs unless it is switched off or judging stopped for a limit, a setup problem or a cancel
 		if len(gTiers) > 0 && !res.Failed && ctx.Err() == nil {
-			g := drift.GroupAll(ctx, cache, r.windowRecs(drift.LoadResults(cache)), gTiers, drift.Options{Timeout: o.timeout, Budget: o.budget, CLIVersions: versions}, res.Spent)
+			r.reread()
+			recs := r.groupRecs(r.results())
+			g := drift.GroupAll(ctx, cache, recs, gTiers, drift.Options{Timeout: o.timeout, Budget: o.budget, CLIVersions: versions}, res.Spent)
 			for _, l := range g.Lines {
 				say(errw, l)
 			}
@@ -944,16 +998,33 @@ func (r *driftRun) judge() (int, bool) {
 	return 0, false
 }
 
+// storedSummary is printSummary for a run that ends early with nothing to judge, when there are results to show.
+func (r *driftRun) storedSummary() {
+	sel := shownSessions(r.o, r.tb, r.copies, r.results(), r.tools, r.since, r.now)
+	if len(drift.ResultsOf(r.results(), sel)) > 0 && !r.o.dryRun && !r.quietSummary {
+		r.countTools()
+		r.printSummary()
+	}
+}
+
 // printSummary is the result of the run: its verdicts and the terminal summary of the report.
 func (r *driftRun) printSummary() {
-	o, T, out, errw, sel, cache, now, since, groupOn, leftOut := r.o, r.T, r.out, r.errw, r.sel, r.cache, r.now, r.since, r.groupOn, r.leftOut
-	recs := drift.ResultsInOrder(drift.LoadResults(cache), sel)
+	o, T, out, errw, cache, now, since, groupOn, leftOut := r.o, r.T, r.out, r.errw, r.cache, r.now, r.since, r.groupOn, r.leftOut
+	all := r.copies.LoadResults(cache)
+	read := r.copies.ReadSince(all, since, windowEnd(now))
+	sel := shownSessions(o, r.tb, r.copies, read, r.tools, since, now)
+	once, unplaced := r.copies.Results(read, sel)
+	recs := drift.ResultsInOrder(once, sel)
+	if unplaced > 0 {
+		say(errw, fmtT(T["copies_unplaced"], "n", unplaced))
+	}
 	D := drift.Summarize(recs, 60)
 	if D.Get("n_sessions").Truthy() {
 		say(out, fmtT(T["result"], "n", D.Get("n_sessions"), "verdicts", verdictCounts(D), "defects", D.Get("n_defects"),
 			"models", judgeModels(recs, D), "extra", summaryExtra(D)))
 		if !config.Legacy {
-			m := newModel(nil, recs, config.Language(o.lang), now, since, 0, shownGroups(drift.LoadGroups(cache), groupOn), leftOut, errw)
+			m := newModel(nil, recs, config.Language(o.lang), now, since, 0, shownGroups(drift.MarkFileRules(drift.LoadGroups(cache), all), recs, groupOn), leftOut, errw)
+			m.InWindow = len(sel)
 			say(out, "")
 			fmt.Fprint(out, py.ReplaceSurrogates(report.Terminal(m, "", ""), "�"))
 		} else {
@@ -1066,30 +1137,31 @@ func cmdReport(args []string, out, errw io.Writer) int {
 	if o.tool != "" {
 		tools = []string{o.tool}
 	}
-	sel := drift.Select(tb, since, now.Add(time.Minute), tools, o.project, o.includeAuto, 0)
-	keys := map[string]bool{} // the window's sessions, for the comparison
-	for _, s := range sel {
-		keys[s.Key] = true
-	}
-	all := drift.LoadResults(o.cacheDir()) // read once: the window, the per-tool counts and the comparison use it
-	recs := drift.ResultsInOrder(all, sel)
+	copies := drift.NewCopies(tb)
+	all := copies.LoadResults(o.cacheDir()) // read once: the comparison uses all of it, the window what was read of it
+	read := copies.ReadSince(all, since, windowEnd(now))
+	sel := shownSessions(&o, tb, copies, read, tools, since, now)
+	once, unplaced := copies.Results(read, sel)
+	recs := drift.ResultsInOrder(once, sel)
 	// Per tool: sessions in the window, and how many have a judged result. A report asked for one tool shows
 	// only that tool's drift results and says how many of the other tool's are kept out; the summary ends with
 	// the asked-for tools' sessions that were never judged (an agent offers the drift check from it).
-	inWin, judged := map[string]int{}, map[string]int{}
+	inWin, judged, outdated, checkedBefore := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	for _, t := range reportTools(&lo) {
-		selT := drift.Select(tb, since, now.Add(time.Minute), []string{t}, o.project, o.includeAuto, 0)
+		selT := shownSessions(&o, tb, copies, read, []string{t}, since, now)
 		ks := map[string]bool{}
 		for _, s := range selT {
 			ks[s.Key] = true
 		}
 		inWin[t] = len(ks)
-		recsT, _ := report.Records(drift.ResultsOf(all, selT), 0)
-		judged[t] = len(recsT)
+		judged[t] = len(drift.Latest(drift.ResultsOf(read, selT)))
+		outdated[t] = drift.Outdated(all, selT) // all: also one given up whose later messages no check has read
+		checkedBefore[t] = len(drift.Latest(drift.ResultsOf(all, selT))) - judged[t]
 	}
-	unjudged, otherJudged := map[string]int{}, map[string]int{}
+	unjudged, otherJudged, inWindow := map[string]int{}, map[string]int{}, 0
 	for _, t := range reportTools(&lo) {
 		if o.tool == "" || t == o.tool {
+			inWindow += inWin[t]
 			if n := inWin[t] - judged[t]; n > 0 {
 				unjudged[t] = n
 			}
@@ -1102,8 +1174,17 @@ func cmdReport(args []string, out, errw io.Writer) int {
 		say(errw, err.Error())
 		return 2
 	}
-	m := newModel(x.R, recs, config.Language(o.lang), now, since, *quoteChars, shownGroups(drift.LoadGroups(o.cacheDir()), groupOn), nil, errw)
-	m.Tool, m.Unjudged, m.OtherJudged = o.tool, unjudged, otherJudged
+	m := newModel(x.R, recs, config.Language(o.lang), now, since, *quoteChars, shownGroups(drift.MarkFileRules(drift.LoadGroups(o.cacheDir()), all), recs, groupOn), nil, errw)
+	m.Tool, m.Unjudged, m.OtherJudged, m.Unplaced = o.tool, unjudged, otherJudged, unplaced
+	m.Outdated, m.CheckedBefore, m.InWindow = outdated, checkedBefore, inWindow
+	ended, _ := drift.WithoutCaller(sel, drift.CallerKeys(tb, drift.CallerIDs(os.Getenv)))
+	m.WentOn = copies.WentOn(read, ended)
+	if o.tool == "" && o.project == "" && !o.includeAuto { // the check is then for every session with a request of the person
+		m.NotForCheck = m.NSessions
+		for _, n := range inWin {
+			m.NotForCheck -= n
+		}
+	}
 	agyJudge := ""
 	for _, t := range reportTools(&lo) {
 		if t == "agy" && (o.tool == "" || o.tool == "agy") {
@@ -1111,8 +1192,8 @@ func cmdReport(args []string, out, errw io.Writer) int {
 		}
 	}
 	m.AgyOff = agyJudge == "off"
-	m.Setup = setupItems(&o, tb, since, now)
-	m.Compare = compareWithPrevious(&o, tb, x, m, since, now, tools, inWin, keys, all)
+	m.Setup = setupItems(&o, tb, sel, since, now)
+	m.Compare = compareWithPrevious(&o, tb, copies, x, report.RecordsByJudge(recs), since, now, inWin, all)
 	st := report.NewStory(m) // one story for the files, the summary and --json
 	md, html := report.Build(st)
 	pm, ph, err := report.Write(md, html, *dir, now)
@@ -1125,6 +1206,13 @@ func cmdReport(args []string, out, errw io.Writer) int {
 	}
 	fmt.Fprint(out, py.ReplaceSurrogates(st.Terminal(pm, ph), "�"))
 	return 0
+}
+
+// shownSessions are the window's sessions of the tools (nil = all) that the report and drift's summary show, given all
+// stored results. The conversation running the command is one of them, since a result it has is a result, though drift
+// does not judge it now.
+func shownSessions(o *driftOpts, tb *pipeline.Tables, copies *drift.Copies, all []py.Value, tools []string, since, now time.Time) []drift.Selected {
+	return copies.Sessions(drift.Select(tb, since, windowEnd(now), tools, o.project, o.includeAuto, 0), drift.Read(all))
 }
 
 // reportFiles is what report --json says besides the story's own lines.
@@ -1144,11 +1232,12 @@ func reportJSON(out io.Writer, st *report.Story, f reportFiles) int {
 		Sessions int `json:"sessions"`
 		Judged   int `json:"judged"`
 		Unjudged int `json:"unjudged"`
+		Outdated int `json:"outdated"` // of unjudged, those with a judgment of an input that was not right
 	}
 	tools := map[string]counts{}
 	for _, t := range read {
 		if tool == "" || t == tool {
-			tools[t] = counts{inWin[t], judged[t], inWin[t] - judged[t]}
+			tools[t] = counts{inWin[t], judged[t], inWin[t] - judged[t], st.M.Outdated[t]}
 		}
 	}
 	// the check-up's two parts: "cost" (money lost to habits) is always done; "asked" (did the agent do what you
@@ -1278,12 +1367,13 @@ func groupingState(o *driftOpts) (map[string]bool, error) {
 }
 
 // shownGroups keeps the stored groupings of the tools whose grouping is on: themes from a tool whose grouping is
-// off are never shown, even if they were stored earlier.
-func shownGroups(recs []py.Value, on map[string]bool) []py.Value {
+// off are never shown, even if they were stored earlier, nor is a theme's member whose record
+// is no longer the one shown (CurrentGroups).
+func shownGroups(groups, records []py.Value, on map[string]bool) []py.Value {
 	var out []py.Value
-	for _, r := range recs {
-		if on[r.Get("tool").S] {
-			out = append(out, r)
+	for _, g := range drift.CurrentGroups(groups, records) {
+		if on[g.Get("tool").S] {
+			out = append(out, g)
 		}
 	}
 	return out
@@ -1336,6 +1426,21 @@ func modelLabel(tool, tier string) string {
 	return drift.ModelName(tier)
 }
 
+// nextModel is --model with c in place of the refused judge: for the provider's own sessions unless another model was
+// chosen for them, and for Antigravity CLI sessions when their judge was chosen as that same model ("agy=claude:opus";
+// a bare "agy=claude" takes the next model by itself).
+func nextModel(cur, refused string, c drift.Candidate) string {
+	t, ov, next := judgeProvider(refused), parseModels(cur), cur
+	chosen := ov[t] != "" || config.UserSettings().Judge[t] != ""
+	if !chosen || drift.JudgeTier(t, ov) == refused {
+		next = joinModels(next, t+"="+c.Arg())
+	}
+	if tier, _ := agyJudge(ov); tier == refused {
+		next = joinModels(next, "agy="+t+":"+c.Arg())
+	}
+	return next
+}
+
 // joinModels adds or replaces one tool=model entry of --model.
 func joinModels(cur, add string) string {
 	t, _, _ := strings.Cut(add, "=")
@@ -1381,7 +1486,10 @@ func followUp(o *driftOpts, model string) string {
 			a = append(a, argQuote(f[1], runtime.GOOS))
 		}
 	}
-	return strings.Join(append(a, "--model", argQuote(model, runtime.GOOS)), " ")
+	if model != "" {
+		a = append(a, "--model", argQuote(model, runtime.GOOS))
+	}
+	return strings.Join(a, " ")
 }
 
 // shellSafe are the arguments a POSIX shell passes on as they are; psSafe the same for PowerShell (Windows), which
@@ -1494,7 +1602,7 @@ func reportTools(o *logOpts) []string {
 	if o.tool == "agy" {
 		return []string{"agy"}
 	}
-	return config.ReadTools(o.agy() != "")
+	return config.ReadTools(len(o.agy()) > 0)
 }
 
 // sayCallerLeftOut says the conversation running this command was left out, only when it is not checked yet:

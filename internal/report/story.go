@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -24,15 +25,15 @@ import (
 // show, in that order. It follows the final design's mock-ups (not in this repository).
 
 // Status cut-offs: serious-miss sessions at most 10% good, at most 25% fair; money lost to
-// habits at most 5% good, at most 15% fair (all inclusive: exactly 5% is good). Fewer than MinJudged judged sessions
-// gives no drift rating.
+// habits at most 5% good, at most 15% fair (all inclusive: exactly 5% is good). Fewer than MinJudged sessions that
+// could be judged (Model.Base) give no drift rating.
 var (
 	DriftCuts = [2]float64{0.10, 0.25}
 	CostCuts  = [2]float64{0.05, 0.15}
 )
 
-// MinJudged is the fewest judged sessions that get a drift rating.
-const MinJudged = 5
+// MinJudged is the fewest sessions that could be judged (Model.Base) that get a drift rating.
+const MinJudged = 10
 
 // StoryKinds are the drift kinds of the story, in order; "went against what you said" is split by where the
 // instruction lived (BROKE_FILE: an instruction file; BROKE_CHAT: the conversation).
@@ -43,9 +44,10 @@ var levelOrder = map[string]int{"good": 0, "watch": 1, "attention": 2}
 // Status is the rating of each axis.
 type Status struct {
 	Drift, Cost, Overall string  // good | watch | attention | na
-	Serious              int     // judged sessions with a serious miss (agent drift or prompt gap)
+	Serious              int     // sessions of the base with a serious miss (agent drift or prompt gap)
 	Share                float64 // money lost to habits / spend
-	DDrift, DCost        string  // distance to the next better level ("" when not rated); with CostFew, the rule
+	DDrift, DCost        string  // distance to the next better level and to Good; with too little to rate, the rule
+	Near                 bool    // about 1 in 10 of the serious misses judged otherwise would change the drift rating
 	CostFew              bool    // too little spend or too few sessions to rate cost (Cost stays "na", the amount is shown)
 }
 
@@ -57,27 +59,21 @@ func costFew(m *Model) bool {
 
 // Thing is the specific thing a fix names.
 type Thing struct {
-	Mode       string // theme (grouped by meaning) | repeat (same words in 2+ sessions) | example
-	E          *Event
-	Quote      string // theme mode: the label
-	GS, GE, NG int    // sessions and events of the group; number of different things
-	Theme      *Theme
-	Quotes     []string   // theme mode: up to 3 distinct user quotes from the member events
-	Others     []ThemeRef // theme mode: the finding's other themes (2+ of its sessions), in the same order
-}
-
-// ThemeRef is a theme as counted inside one finding: its label and the finding's sessions and events it covers.
-type ThemeRef struct {
+	Mode   string // theme (grouped by meaning) | repeat (same words in 2+ sessions) | example
+	E      *Event
+	Quote  string  // theme mode: the label
+	By     Speaker // whose words Quote is (example and repeat modes)
+	GS, GE int     // sessions and events of the group
 	Theme  *Theme
-	S, E   int
-	Events []*Event
+	Quotes []string // theme mode: up to 3 distinct quotes of the person that say the request (themeQuotes; may be none)
 }
 
 // Plain is a finding's plain copy.
 type Plain struct {
-	Action, Short, Hook, Why string
-	SrcName, SrcURL, File    string
-	Both                     [][2]string // a finding of both tools: each tool's source (name, link) for text output
+	Action, Hook, Why     string
+	Eg                    string // an example of the action in words, for a card whose steps are only a sentence
+	SrcName, SrcURL, File string
+	Both                  [][2]string // a finding of both tools: each tool's source (name, link) for text output
 }
 
 // NoSrc says the card names no source: its one tool has no text in the advice catalogue, so neither a reason nor a
@@ -119,7 +115,6 @@ func (x Plain) SrcText() string {
 type GoodStat struct {
 	Key, Value, Text, Caption string
 	On, All                   int
-	Waffle                    bool // a 100-square spend waffle instead of dots
 }
 
 // Story is the report content in section order.
@@ -168,7 +163,7 @@ func wrongURL() string {
 
 func storyKind(e *Event) string {
 	if e.Kind == "BROKE_SAID" {
-		if strings.HasPrefix(e.InstrLoc, "I") {
+		if e.InstrInFile() {
 			return "BROKE_FILE"
 		}
 		return "BROKE_CHAT"
@@ -195,7 +190,7 @@ func NewStory(m *Model) *Story {
 		if len(evs) == 0 {
 			continue
 		}
-		f := newDrift(k, evs, m.J)
+		f := newDrift(k, evs, m.Base)
 		f.ID = "f-drift-" + strings.ToLower(strings.ReplaceAll(k, "_", "-"))
 		switch {
 		case (f.Sessions >= 2 && (f.Maj > 0 || f.NEvents >= 3)) || k == "RESERVED" || k == "FALSE_DONE":
@@ -204,8 +199,10 @@ func NewStory(m *Model) *Story {
 			f.Tier = "B"
 		}
 		f.Level, f.Notes = Confidence(f)
+		if th := s.Thing(f); k == "BROKE_CHAT" && th != nil && th.Mode == "theme" {
+			f.InFile = th.Theme.InFile
+		}
 		Advise(f, m.Advice)
-		CopyBlocks(f, m.Lang)
 		if f.Tier != "" {
 			s.Findings = append(s.Findings, f)
 		} else {
@@ -243,38 +240,42 @@ func level(x float64, cuts [2]float64) string {
 	return "attention"
 }
 
+// nearCut says that the drift rating is another one when about 1 in 10 of the serious misses (at least 1) are judged
+// otherwise, in either direction.
+func nearCut(serious, base int) bool {
+	k := max(int(math.Round(float64(serious)/10)), 1)
+	at := func(n int) string { return level(float64(n)/float64(base), DriftCuts) }
+	return at(max(serious-k, 0)) != at(serious) || at(min(serious+k, base)) != at(serious)
+}
+
 func (s *Story) status() Status {
 	m := s.M
 	st := Status{Drift: "na", Cost: "na", Overall: "na"}
-	for _, v := range m.Verdicts {
-		st.Serious += v.Counts["agent_drift"] + v.Counts["prompt_gap"]
-	}
+	st.Serious = m.Serious
 	if m.TotalUSD > 0 {
 		st.Share = m.LeakUSD / m.TotalUSD
 	}
-	if m.J >= MinJudged {
-		st.Drift = level(float64(st.Serious)/float64(m.J), DriftCuts)
-		if st.Drift == "good" {
-			st.DDrift = s.T("d_best")
-		} else {
-			st.DDrift = s.T("d_good_drift", "k", st.Serious-int(math.Floor(DriftCuts[0]*float64(m.J))))
-		}
+	if m.Base < MinJudged {
+		st.DDrift = s.T("drift_few_rule", "k", MinJudged)
+	} else {
+		st.Drift = level(float64(st.Serious)/float64(m.Base), DriftCuts)
+		st.Near = nearCut(st.Serious, m.Base)
+		fewer := func(cut float64) int { return st.Serious - int(math.Floor(cut*float64(m.Base))) }
+		st.DDrift = s.T(distKey(st.Drift, "drift"), "f", fewer(DriftCuts[1]), "k", fewer(DriftCuts[0]))
 	}
 	if m.HasLeak && m.TotalUSD > 0 && costFew(m) {
 		st.CostFew = true
 		st.DCost = s.T("cost_few_rule", "usd", fmt.Sprintf("$%g", CmpMinSpend), "k", CmpMinSessions, "n", max(m.NSessions, 0))
 	} else if m.HasLeak && m.TotalUSD > 0 {
 		st.Cost = level(st.Share, CostCuts)
-		if st.Cost == "good" {
-			st.DCost = s.T("d_best")
-		} else {
-			gap := m.LeakUSD - CostCuts[0]*m.TotalUSD
-			usd := fmt.Sprintf("$%d", int(math.Ceil(gap)))
-			if gap < 10 {
-				usd = fmt.Sprintf("$%.2f", gap) // "$3 less" read wrong when only $2.58 was lost
+		less := func(cut float64) string { // dollars not lost are not spent either: (leak - x) / (total - x) = cut
+			gap := (m.LeakUSD - cut*m.TotalUSD) / (1 - cut)
+			if gap < 10 { // "$3 less" read wrong when only $2.58 was lost; up to the cent, so that it is enough
+				return Money(math.Max(math.Ceil(gap*100-1e-6), 1) / 100)
 			}
-			st.DCost = s.T("d_good_cost", "usd", usd)
+			return "$" + Thousands(int(math.Ceil(gap)))
 		}
+		st.DCost = s.T(distKey(st.Cost, "cost"), "fair", less(CostCuts[1]), "usd", less(CostCuts[0]))
 	}
 	for _, l := range []string{st.Drift, st.Cost} {
 		if l != "na" && (st.Overall == "na" || levelOrder[l] > levelOrder[st.Overall]) {
@@ -282,6 +283,17 @@ func (s *Story) status() Status {
 		}
 	}
 	return st
+}
+
+// distKey is the message for the distance to a better rating of an axis ("drift" or "cost").
+func distKey(lv, axis string) string {
+	switch lv {
+	case "good":
+		return "d_best"
+	case "watch":
+		return "d_good_" + axis
+	}
+	return "d_fair_" + axis
 }
 
 var confRank = map[string]int{"firm": 3, "measured": 3, "likely": 2, "check": 1}
@@ -329,24 +341,27 @@ func (s *Story) firstThree() []*Finding {
 	return out[:min(3, len(out))]
 }
 
-// Others are the ranked findings that are not fixes, then the leftovers.
+// Others are the findings that are not fixes: the drift findings by sessions, the leak habits by dollars, then setup.
 func (s *Story) Others() []*Finding {
 	in := map[*Finding]bool{}
 	for _, f := range s.Top {
 		in[f] = true
 	}
-	var out []*Finding
-	for _, f := range s.Findings {
+	var out, lk []*Finding
+	for _, f := range append(append([]*Finding{}, s.Findings...), s.Leftovers...) {
 		if !in[f] {
 			out = append(out, f)
 		}
 	}
+	sortBy(out, func(f *Finding) float64 { return float64(f.Sessions) })
+	sortBy(out, func(f *Finding) float64 { return float64(f.InBase) }) // stable: ties by all their sessions
 	for _, f := range s.Leak {
 		if f.Tier != "" && !in[f] {
-			out = append(out, f)
+			lk = append(lk, f)
 		}
 	}
-	return append(withSetupOthers(append(out, s.Leftovers...), s.Setup, s.Top), s.Idle...)
+	sortBy(lk, func(f *Finding) float64 { return f.USD })
+	return append(withSetupOthers(append(out, lk...), s.Setup, s.Top), s.Idle...)
 }
 
 // Key is the copy key of a finding: its kind or habit.
@@ -385,10 +400,10 @@ func (s *Story) Plain(f *Finding) Plain {
 	th := s.Thing(f)
 	if k == "BROKE_CHAT" {
 		switch {
-		case th != nil && th.Mode == "theme" && th.Theme.InFile:
+		case f.InFile:
 			k = "BROKE_FILE" // the themed thing already lived in an instruction file: make it checkable
-		case th != nil && th.Mode == "theme":
-			k = "BROKE_CHAT_TH"
+		case th != nil && th.Mode == "theme" && s.Draft(f, th) != nil:
+			k = "BROKE_CHAT_TH" // "this rule": the card shows it
 		case th == nil || th.Mode == "example":
 			k = "BROKE_CHAT_EX" // nothing repeats across sessions: the data does not support "write it down"
 		}
@@ -406,7 +421,7 @@ func (s *Story) Plain(f *Finding) Plain {
 	}
 	n := ""
 	if f.Count > 0 {
-		n = itoa(f.Count)
+		n = Thousands(f.Count)
 	}
 	sv, t1 := f.Sessions, "claude"
 	if len(f.Tools) > 0 {
@@ -415,11 +430,16 @@ func (s *Story) Plain(f *Finding) Plain {
 	if th != nil && th.Mode == "theme" {
 		t1 = th.Theme.Tool // sv stays the finding's sessions: the size sentence is about the finding
 	}
-	kv := []any{"s", sv, "e", f.NEvents, "j", s.M.J, "usd", Money(f.USD), "n", n, "file", fn, "tools", s.join(tools, " and ", "와 "),
-		"file1", fileOf[t1], "tool1", s.X.Tool(t1)}
+	kv := []any{"s", sv, "e", f.NEvents, "usd", Money(f.USD), "n", n, "file", fn, "tools", s.join(tools, " and ", "와 "),
+		"file1", fileOf[t1], "tool1", s.X.Tool(t1), "limits", s.cacheLimits(f.Tools)}
 	src := s.S["pl."+k+".src"]
-	x := Plain{Action: s.T("pl."+k+".action", kv...), Short: s.T("pl."+k+".short", kv...), Hook: s.T("pl."+k+".hook", kv...),
-		Why: s.T("pl."+k+".why", kv...), File: fn}
+	x := Plain{Action: s.T("pl."+k+".action", kv...), Why: s.T("pl."+k+".why", kv...), File: fn}
+	x.Eg = s.S["pl."+k+".eg"]
+	if f.Side == "drift" {
+		x.Hook = s.SizeLine(f)
+	} else {
+		x.Hook = s.T("pl."+k+".hook", kv...)
+	}
 	if v, ok := srcs[src]; ok {
 		x.SrcName, x.SrcURL = s.docsName(v[0]), v[1]
 	} else {
@@ -428,13 +448,13 @@ func (s *Story) Plain(f *Finding) Plain {
 	switch {
 	case len(f.Tools) == 1 && (f.Tools[0] == "codex" || f.Tools[0] == "agy"):
 		// a Codex or Antigravity CLI finding: the why line comes from that tool's sources in the advice catalogue
-		// (the ones the detail panel lists), never from the Claude Code docs; so do the action and the short label
-		// where the shared ones name a step the tool does not have
+		// (the ones the detail panel lists), never from the Claude Code docs; so does the action
+		// where the shared one names a step the tool does not have
 		t := f.Tools[0]
 		for _, p := range []struct {
 			part string
 			dst  *string
-		}{{"why", &x.Why}, {"action", &x.Action}, {"short", &x.Short}} {
+		}{{"why", &x.Why}, {"action", &x.Action}} {
 			if _, ok := s.S["pl."+k+"."+p.part+"."+t]; ok {
 				*p.dst = s.T("pl."+k+"."+p.part+"."+t, kv...)
 			}
@@ -458,30 +478,69 @@ func (s *Story) Plain(f *Finding) Plain {
 			case "claude":
 				x.Both = append(x.Both, [2]string{s.docsName(srcs[src][0]), srcs[src][1]})
 			case "codex", "agy":
-				if n, u := s.toolSource(f, k, t, toolSrcs[t]); n != "" { // a tool without catalogue text names no source
+				// a tool without catalogue text names no source, nor does one whose only ground is our rule of thumb: the
+				// why line above is from the other tool's docs
+				if n, u := s.toolSource(f, k, t, toolSrcs[t]); n != "" && toolSrcs[t][k] != "ours" {
 					x.Both = append(x.Both, [2]string{n, u})
 				}
 			}
+		}
+		if len(x.Both) == 1 {
+			x.SrcName = x.Both[0][0]
 		}
 		if len(x.Both) > 0 {
 			x.SrcURL = x.Both[0][1] // the one link of the HTML card: the first tool's own page, not Claude Code's for a card without it
 		}
 	}
-	if f.Side == "leak" {
-		if top := s.leakTop(f); f.USD > 0 && top/f.USD >= 0.999 {
-			x.Hook += " " + s.T("one_sess_all") // the whole amount in one session: not said twice
-		} else if f.USD > 0 && top/f.USD >= 0.3 {
-			x.Hook += " " + s.T("one_sess", "top", s.money(top, estimated(f)))
+	if f.ruleMostlyKept() { // writing it down again is not the step
+		var ts []string
+		for _, t := range f.RuleKept {
+			ts = append(ts, s.X.Tool(t))
 		}
+		x.Action, x.Why = s.T("pl.let_repeat.action.kept"), s.T("pl.let_repeat.why.kept", "tools", s.join(ts, " and ", "와 "), "n", len(ts))
+	}
+	if f.Side == "leak" {
+		auto := ""          // after the sentence on one session: that one says "of it"
+		if s.automated(f) { // the step is the person's: automated runs do not take it
+			key := "auto_part"
+			if s.allAutomated(f) { // nothing of it is the person's: the step is the automation's
+				key = "auto_all"
+				x.Action = s.T("pl.automation.action")
+			}
+			auto = " " + s.T(key, "usd", s.money(f.AutoUSD, estimated(f)))
+		}
+		if top, where := s.leakTop(f); f.USD > 0 && (top/f.USD >= 0.999 || top/f.USD >= 0.9 && Money(top) == Money(f.USD)) {
+			x.Hook += " " + s.T("one_sess_all", "where", where) // the whole amount in one session: not said twice
+		} else if f.USD > 0 && top/f.USD > 0.5 {
+			x.Hook += " " + s.T("one_sess_most", "where", where, "top", s.money(top, estimated(f)))
+		} else if f.USD > 0 && top/f.USD >= 0.3 {
+			x.Hook += " " + s.T("one_sess", "where", where, "top", s.money(top, estimated(f)))
+		}
+		x.Hook += auto
 	}
 	return x
+}
+
+// newSession are the habits whose step is to start a new session or compact yourself.
+var newSession = map[string]bool{"long_break": true, "screenshots": true}
+
+// cacheLimits is how long each tool keeps the prompt cache, as the advice catalogue's sources give it (nothing for a
+// tool whose docs give no time).
+func (s *Story) cacheLimits(tools []string) string {
+	var xs []string
+	for _, t := range tools {
+		if _, ok := s.S["brk."+t]; ok {
+			xs = append(xs, s.T("brk."+t))
+		}
+	}
+	return s.join(xs, ", ", ", ")
 }
 
 // codexSrc names, per plain key, the Codex source the Codex why line rests on (a part of its title in the advice
 // catalogue); "ours" is our own measurement or rule of thumb.
 var codexSrc = map[string]string{
 	"ASKED_ONLY": "Prompting", "BROKE_CHAT": "AGENTS.md", "BROKE_CHAT_TH": "AGENTS.md",
-	"BROKE_FILE": "AGENTS.md", "PROMPT": "AGENTS.md", "BROKE_CHAT_EX": "ours", "FALSE_DONE": "Prompting",
+	"BROKE_FILE": "Hooks", "PROMPT": "Best practices", "BROKE_CHAT_EX": "ours", "FALSE_DONE": "Prompting",
 	"MISTAKE": "Prompting", "RESERVED": "Rules", "automation": "Prompt caching", "long_break": "Prompt caching",
 	"mid_switch": "ours", "big_output": "Context Rot", "let_repeat": "ours", "no_map": "Pricing", "screenshots": "Conversation state",
 }
@@ -490,7 +549,7 @@ var codexSrc = map[string]string{
 // the Antigravity docs say nothing about a model switch and the cache, and the catalogue has no agy text for it.
 var agySrc = map[string]string{
 	"ASKED_ONLY": "execution mode", "BROKE_CHAT": "Prompting", "BROKE_CHAT_TH": "Prompting",
-	"BROKE_FILE": "Rules", "PROMPT": "Prompting", "BROKE_CHAT_EX": "ours", "FALSE_DONE": "Prompting",
+	"BROKE_FILE": "Verification", "PROMPT": "Prompting", "BROKE_CHAT_EX": "ours", "FALSE_DONE": "Prompting",
 	"MISTAKE": "Prompting", "RESERVED": "Agent permissions", "automation": "Headless", "long_break": "Context windows",
 	"big_output": "Context windows", "let_repeat": "ours", "no_map": "Context windows", "screenshots": "Compact command",
 }
@@ -553,10 +612,11 @@ func (s *Story) docsName(name string) string {
 	return name
 }
 
-// leakTop is the habit's dollars in its single most expensive session.
-func (s *Story) leakTop(f *Finding) float64 {
+// leakTop is the habit's dollars in its single most expensive session, and which one: the day it was first used in the
+// period and its folder, which a person can look up (an id is not).
+func (s *Story) leakTop(f *Finding) (float64, string) {
 	if s.M.LeakR == nil {
-		return 0
+		return 0, ""
 	}
 	var causes []string
 	for _, h := range leak.Habits {
@@ -564,29 +624,86 @@ func (s *Story) leakTop(f *Finding) float64 {
 			causes = h.Causes
 		}
 	}
-	top := 0.0
+	top, where := 0.0, ""
 	for _, ss := range s.M.LeakR.Sessions {
 		v := 0.0
 		for _, c := range causes {
 			v += ss.ByCause[c]
 		}
-		top = math.Max(top, v)
-	}
-	return top
-}
-
-// disp is the words that name the thing for one event: the instruction (a rule or an earlier request), the
-// missing line, or the user's words.
-func disp(f *Finding, e *Event) string {
-	switch Key(f) {
-	case "BROKE_FILE", "BROKE_CHAT":
-		return e.InstrQuote
-	case "PROMPT":
-		if e.Fix != "" {
-			return e.Fix
+		if v > top {
+			var at []string
+			if ss.First > 0 {
+				at = append(at, s.cmpDate(time.Unix(0, ss.First)))
+			}
+			if ss.Project != "" {
+				at = append(at, s.shownName(s.folder(ss.Project)))
+			}
+			if len(at) == 0 { // no time and no folder in the log
+				at = append(at, py.Tail(ss.Key, 12))
+			}
+			top, where = v, strings.Join(at, ", ")
 		}
 	}
-	return e.Quote
+	return top, where
+}
+
+// folder is a session's project name as shown; a folder made for one task or chat is not named.
+func (s *Story) folder(name string) string {
+	if isTempFolder(name) {
+		return s.T("temp_folder")
+	}
+	return name
+}
+
+// disp is the words that name the thing for one event, and whose they are: the instruction (a rule or an earlier
+// request), the missing line, or the quote.
+func disp(f *Finding, e *Event) (string, Speaker) {
+	switch Key(f) {
+	case "BROKE_FILE", "BROKE_CHAT":
+		return e.InstrQuote, e.InstrBy()
+	case "PROMPT":
+		if e.Fix != "" {
+			return e.Fix, ByJudge
+		}
+	}
+	return e.Quote, e.QuoteBy
+}
+
+// saidBy is the label over a quote from a session of tool: yours, which may say the person said it, unless it is the
+// agent's, a rule of the tool's instruction file, or cannot be told.
+func (s *Story) saidBy(by Speaker, tool, yours string) string {
+	switch by {
+	case ByFile:
+		return s.T("rule_in", "file", fileOf[tool])
+	case ByAgent:
+		return s.T("agent_reply")
+	case ByUnknown:
+		return s.T("quote_unsure")
+	}
+	return yours
+}
+
+// egLead introduces a fix's one quote on a line of text: "For example:" or "In at least 2 sessions:", with whose it is when it
+// is not the person's.
+func (s *Story) egLead(f *Finding, th *Thing) string {
+	lead := s.T("eg")
+	if th.Mode == "repeat" {
+		lead = s.T("rep_short", "gs", th.GS)
+	}
+	by := s.saidBy(th.By, th.E.Rec.Tool, "")
+	switch {
+	case th.By == ByJudge: // the judge's words for what the request left out: the label says already that it is an example
+		by = s.T("th_lab.PROMPT")
+		if th.Mode != "repeat" {
+			return by + ":"
+		}
+	case th.By == ByFile && Key(f) == "BROKE_FILE": // the card is about a rule already
+		by = ""
+	}
+	if by == "" {
+		return lead
+	}
+	return lead + " " + by + ":"
 }
 
 // GroupKey normalises words for the deterministic grouping: NFKC, lower case, letters and digits only.
@@ -618,14 +735,22 @@ func thingScore(e *Event) int {
 	return 2*b2i(e.Size == "major") + b2i(e.InstrQuote != "") + b2i(e.Resolution == "unresolved") + b2i(e.Fix != "") + b2i(Wordy(e.Quote))
 }
 
+// best is the example of a finding: the highest score, one that is not the person's only when nothing else can be quoted.
 func best(evs []*Event, f *Finding) *Event {
 	var b *Event
+	var bBy Speaker
+	last := func(by Speaker) bool { return by.notYours() || (by == ByFile && !quoteKinds[Key(f)]) }
 	for _, e := range evs {
-		if !quotable(disp(f, e)) {
+		q, by := disp(f, e)
+		if !quotable(q) || by == ByJudge && aboutSecrets(q) {
 			continue
 		}
-		if b == nil || thingScore(e) > thingScore(b) {
-			b = e
+		better := b == nil || thingScore(e) > thingScore(b)
+		if b != nil && last(by) != last(bBy) {
+			better = last(bBy)
+		}
+		if better {
+			b, bBy = e, by
 		}
 	}
 	return b
@@ -645,9 +770,14 @@ func (s *Story) Thing(f *Finding) *Thing {
 		in[e] = true
 	}
 	// 1. themes whose kept events overlap the finding's events in 2+ sessions. The fix shows the one covering
-	// the most of the finding's sessions (ties: more events, then label order); the others are listed under it.
-	// GS and GE count inside the finding, so "of those" never exceeds the finding's own sessions.
-	var refs []ThemeRef
+	// the most of the finding's sessions (ties: more events, then label order).
+	// GS and GE count inside the finding, rated sessions or not.
+	type ref struct {
+		th   *Theme
+		s, e int
+		evs  []*Event
+	}
+	var refs []ref
 	for _, th := range s.M.Themes {
 		var evs []*Event
 		ss := map[string]bool{}
@@ -657,54 +787,38 @@ func (s *Story) Thing(f *Finding) *Thing {
 				ss[e.Rec.Key] = true
 			}
 		}
-		if len(ss) >= 2 {
-			refs = append(refs, ThemeRef{Theme: th, S: len(ss), E: len(evs), Events: evs})
+		if len(ss) >= 2 && (th.InFile || !aboutSecrets(th.Label+"\n"+th.DraftRule)) { // "write it down" is no advice for a secret
+			refs = append(refs, ref{th, len(ss), len(evs), evs})
 		}
 	}
 	sort.SliceStable(refs, func(a, b int) bool {
-		if refs[a].S != refs[b].S {
-			return refs[a].S > refs[b].S
+		if refs[a].s != refs[b].s {
+			return refs[a].s > refs[b].s
 		}
-		if refs[a].E != refs[b].E {
-			return refs[a].E > refs[b].E
+		if refs[a].e != refs[b].e {
+			return refs[a].e > refs[b].e
 		}
-		return refs[a].Theme.Label < refs[b].Theme.Label
+		return refs[a].th.Label < refs[b].th.Label
 	})
 	k := Key(f)
 	if len(refs) > 0 {
-		bt, bevs := refs[0].Theme, refs[0].Events
-		seen := map[string]bool{}
-		var quotes []string
-		for _, e := range bevs {
-			q := disp(f, e)
-			if q == "" {
-				q = e.Quote
-			}
-			if g := GroupKey(q); q != "" && !seen[g] {
-				seen[g] = true
-				quotes = append(quotes, q)
-			}
-		}
-		if len(quotes) > 3 {
-			quotes = quotes[:3]
-		}
-		return &Thing{Mode: "theme", E: bevs[0], Quote: bt.Label, GS: refs[0].S, GE: refs[0].E, NG: 1, Theme: bt, Quotes: quotes, Others: refs[1:]}
+		b := refs[0]
+		return &Thing{Mode: "theme", E: b.evs[0], Quote: b.th.Label, GS: b.s, GE: b.e, Theme: b.th, Quotes: themeQuotes(b.th.Label, b.evs, 3)}
 	}
 	groups := map[string][]*Event{}
 	var order []string
 	if quoteKinds[k] {
 		for _, e := range f.Events {
-			if g := GroupKey(disp(f, e)); g != "" {
-				if _, ok := groups[g]; !ok {
-					order = append(order, g)
-				}
-				groups[g] = append(groups[g], e)
+			q, by := disp(f, e)
+			g := GroupKey(q)
+			if g == "" || by.notYours() || by != ByFile && aboutSecrets(q) { // "you had to say this again" is about the person's words, and is no advice for a secret
+				continue
 			}
+			if _, ok := groups[g]; !ok {
+				order = append(order, g)
+			}
+			groups[g] = append(groups[g], e)
 		}
-	}
-	ng := len(groups)
-	if ng == 0 {
-		ng = len(f.Events)
 	}
 	var rep []*Event
 	rs := 0
@@ -724,13 +838,15 @@ func (s *Story) Thing(f *Finding) *Thing {
 				e = x
 			}
 		}
-		return &Thing{Mode: "repeat", E: e, Quote: disp(f, e), GS: rs, GE: len(rep), NG: ng}
+		q, by := disp(f, e)
+		return &Thing{Mode: "repeat", E: e, Quote: q, By: by, GS: rs, GE: len(rep)}
 	}
 	e := best(f.Events, f)
 	if e == nil {
 		return nil
 	}
-	return &Thing{Mode: "example", E: e, Quote: disp(f, e), NG: ng, GS: 1, GE: 1}
+	q, by := disp(f, e)
+	return &Thing{Mode: "example", E: e, Quote: q, By: by, GS: 1, GE: 1}
 }
 
 // ThingText is the label above the quote and the context sentence of a fix section.
@@ -741,14 +857,21 @@ func (s *Story) ThingText(f *Finding, th *Thing) (string, string) {
 		kk = "other"
 	}
 	fn := fileOf[th.E.Rec.Tool]
-	lab := s.T("th_lab."+kk, "file", fn)
+	yours := ""
+	if kk != "other" {
+		yours = s.T("th_lab."+kk, "file", fn)
+	}
+	if kk == "other" || k == "PROMPT" && th.By == ByUser { // the event's quote, not a rule or the judge's words
+		yours = s.saidWhen(th.E)
+	}
+	lab := s.saidBy(th.By, th.E.Rec.Tool, yours)
 	switch th.Mode {
 	case "theme":
 		return th.Theme.Label, s.SizeLine(f)
 	case "repeat":
-		return lab, s.T("th_rep."+kk, "gs", th.GS, "ge", th.GE)
+		return lab, s.SizeLine(f) + " " + s.T("th_rep."+kk, "gs", th.GS, "ge", th.GE)
 	}
-	return lab, s.T("th_ex."+kk, "ng", th.NG, "s", f.Sessions, "hook", s.Plain(f).Hook)
+	return lab, s.SizeLine(f)
 }
 
 // SizeLine is the size of a drift finding in plain words: "In 12 of 50 sessions it went against something you
@@ -758,63 +881,128 @@ func (s *Story) SizeLine(f *Finding) string {
 	if _, ok := s.S[k]; !ok {
 		k = "sz.other"
 	}
-	return s.T(k, "s", f.Sessions, "j", s.M.J)
+	if f.InBase == 0 {
+		return s.T("sz_unrated", "n", f.Unrated())
+	}
+	small := ""
+	big := map[string]bool{}
+	for _, e := range f.Events {
+		if e.Size == "major" && e.Rec.InBase() {
+			big[e.Rec.Key] = true
+		}
+	}
+	switch k := len(big); { // the rating counts the serious ones only: not the same sessions
+	case k == 0:
+		small = s.T("sz_small_all")
+	case k < f.InBase:
+		small = s.T("sz_small", "k", k)
+	}
+	return s.T(k, "s", f.InBase, "j", s.M.Base, "small", small)
 }
 
-// WithinLine introduces the theme inside its finding: "Of those, the same request came up in 2 sessions:".
-func (s *Story) WithinLine(th *Thing) string {
-	if th.Theme.InFile {
-		return s.T("th_within_rule", "gs", th.GS)
+// share is the size of a drift finding in a few words, by the message key ("5 of 27"). The sessions outside the base
+// are named in the details only (sizeLine), unless there are no others.
+func (s *Story) share(f *Finding, key string) string {
+	if f.InBase == 0 {
+		return s.T("unit_unrated", "n", f.Unrated())
 	}
-	return s.T("th_within", "gs", th.GS)
+	return s.T(key, "n", f.InBase, "j", s.M.Base)
 }
 
-// MoreLine lists the finding's other themes briefly ("" when there are none).
-func (s *Story) MoreLine(th *Thing) string {
-	if th == nil || len(th.Others) == 0 {
-		return ""
+// ratePct is a rated share as a percent, with more decimals where it would read as a cut-off it is not at.
+func ratePct(x float64, cuts [2]float64) string {
+	if x == 0 {
+		return "0%"
 	}
-	var xs []string
-	for _, o := range th.Others {
-		xs = append(xs, s.T("th_more_one", "label", o.Theme.Label, "gs", o.S))
+	for _, c := range cuts {
+		if x == c || Pct(x) != Pct(c) {
+			continue
+		}
+		if fmt1(x*100) != fmt1(c*100) {
+			return fmt1(x*100) + "%"
+		}
+		return fmt.Sprintf("%.2f%%", x*100)
 	}
-	return s.T("th_more", "list", s.join(xs, " · ", " · "))
+	return Pct(x)
 }
 
-// Draft is a ready line from the theme's rule, the judge's suggested sentence or the user's repeated words. A rule
-// that is already in an instruction file never gets one.
+// driftFact is the "did what you asked" fact: the serious misses out of the sessions that could be judged.
+func (s *Story) driftFact() string {
+	m := s.M
+	if m.Base == 0 {
+		return s.T("f_drift_none")
+	}
+	pct := ""
+	if s.St.Drift != "na" {
+		pct = map[bool]string{true: "(", false: " ("}[s.Lang == "ko"] + ratePct(float64(s.St.Serious)/float64(m.Base), DriftCuts) + ")"
+	}
+	return s.T("f_drift", "n", s.St.Serious, "j", m.Base, "pct", pct)
+}
+
+// driftBasis says which sessions the drift rating rests on.
+func (s *Story) driftBasis() string {
+	switch m := s.M; {
+	case m.InWindow > m.J:
+		return s.T("f_drift_basis_of", "all", m.InWindow, "n", m.J, "j", m.Base)
+	case m.Base > 0:
+		return s.T("f_drift_basis", "n", m.J, "j", m.Base)
+	}
+	return ""
+}
+
+// driftLines are what the drift rating rests on: which sessions, how far a better rating is, and whether it is close to
+// the line.
+func (s *Story) driftLines() []string {
+	var out []string
+	if b := s.driftBasis(); b != "" {
+		out = append(out, b)
+	}
+	out = append(out, s.St.DDrift)
+	if s.St.Near {
+		out = append(out, s.T("d_near"))
+	}
+	return out
+}
+
+// WithinLine introduces the theme inside its finding: "The same request, in 2 sessions:".
+func (s *Story) WithinLine(f *Finding, th *Thing) string {
+	key, x := "th_within", ""
+	if Key(f) == "BROKE_FILE" { // every session of it broke a rule
+		key = "th_within_rule"
+	}
+	if f.InBase > 0 && th.GS > f.InBase { // more than the finding's own number, which leaves these out
+		x = s.T("th_unrated")
+	}
+	return s.T(key, "gs", th.GS, "x", x)
+}
+
+// Draft is a ready line from the theme's rule, the judge's suggested sentence or the user's repeated words, for
+// something that came up in two or more sessions. A rule that is already in an instruction file never gets one.
 type Draft struct {
 	Line, Label string
 	Code        bool // lines of a file, shown in a fixed-width font (the rule file's top lines)
 }
 
-// Draft is the copyable line of a fix, or nil.
+// Draft is the copyable line of a fix, or nil: what came up in one session only is an example, not a standing rule,
+// and a line about secret files, or with a masked value in it, is never offered.
 func (s *Story) Draft(f *Finding, th *Thing) *Draft {
 	k := Key(f)
-	if th != nil && th.Mode == "theme" {
-		if th.Theme.InFile || th.Theme.DraftRule == "" {
-			return nil // never ask to write down a rule that is already in a file
-		}
-		return &Draft{Line: th.Theme.DraftRule, Label: s.T("draft_theme", "file", fileOf[th.Theme.Tool])}
-	}
-	if th == nil || (k != "BROKE_CHAT" && k != "PROMPT") || (k == "BROKE_CHAT" && th.Mode == "example") {
+	if th == nil {
 		return nil
 	}
-	line := ""
+	var d *Draft
 	switch {
-	case th.E.Fix != "":
-		line = th.E.Fix
-	case k == "BROKE_CHAT":
-		line = th.Quote
+	case th.Mode == "theme" && !th.Theme.InFile: // never ask to write down a rule that is already in a file
+		d = &Draft{Line: th.Theme.DraftRule, Label: s.T("draft_theme", "file", fileOf[th.Theme.Tool])}
+	case th.Mode == "repeat" && (k == "PROMPT" || k == "BROKE_CHAT" && th.E.Fix != "" && !aboutSecrets(th.E.Fix)):
+		d = &Draft{Line: th.E.Fix, Label: s.T("draft_prompt", "file", s.Plain(f).File)}
+	case th.Mode == "repeat" && k == "BROKE_CHAT":
+		d = &Draft{Line: strings.TrimPrefix(th.Quote, "…"), Label: s.T("draft_chat", "file", s.Plain(f).File)}
 	}
-	if line == "" {
+	if d == nil || d.Line == "" || aboutSecrets(d.Line) || strings.Contains(d.Line, "[masked ") {
 		return nil
 	}
-	lab := "draft_chat"
-	if k == "PROMPT" {
-		lab = "draft_prompt"
-	}
-	return &Draft{Line: line, Label: s.T(lab, "file", s.Plain(f).File)}
+	return d
 }
 
 // BigNum is the fix section's number: sessions hit, or dollars.
@@ -825,39 +1013,41 @@ func (s *Story) BigNum(f *Finding) string {
 	if f.Side == "leak" {
 		return s.money(f.USD, estimated(f))
 	}
-	return fmt.Sprintf("%d / %d", f.Sessions, s.M.J) // theme mode too: the finding's size comes first
+	if f.InBase == 0 {
+		return itoa(f.Sessions)
+	}
+	return fmt.Sprintf("%d / %d", f.InBase, s.M.Base) // theme mode too: the finding's size comes first
 }
 
 // goingWell is only measured, true statements; empty means the section is left out.
 func (s *Story) goingWell() []GoodStat {
 	m := s.M
 	var out []GoodStat
-	ok, und := 0, 0
-	for _, v := range m.Verdicts {
-		ok += v.Counts["as_intended"] + v.Counts["minor_drift"]
-		und += v.Counts["undeterminable"]
+	asked, minor := countVerdict(m, "as_intended"), countVerdict(m, "minor_drift")
+	if ok := asked + minor; m.Base >= MinJudged && float64(ok)/float64(m.Base) >= 0.6 {
+		out = append(out, GoodStat{Key: "ok", Value: fmt.Sprintf("%d / %d", ok, m.Base), Text: s.T("g_ok"), Caption: s.T("g_ok_cap", "a", asked, "b", minor), On: ok, All: m.Base})
 	}
-	if m.J >= MinJudged && float64(ok)/float64(m.J) >= 0.6 {
-		out = append(out, GoodStat{Key: "ok", Value: fmt.Sprintf("%d / %d", ok, m.J), Text: s.T("g_ok"), Caption: s.T("g_ok_cap", "j", m.J, "u", und), On: ok, All: m.J})
-	}
-	if m.HasLeak && m.TotalUSD > 0 && !s.St.CostFew && s.St.Share <= CostCuts[1] {
-		k := 100 - int(math.Round(s.St.Share*100))
-		out = append(out, GoodStat{Key: "spend", Value: Pct(1 - s.St.Share), Text: s.T("g_spend"), Caption: s.T("g_spend_cap"), On: k, All: 100, Waffle: true})
-	}
-	known, fixed := 0, 0
+	known, fixed, you := 0, 0, 0
 	for _, r := range m.Records {
 		for _, e := range r.Events {
 			switch e.Resolution {
 			case "resolved", "user_took_over":
 				fixed++
 				known++
+				if e.Resolution == "user_took_over" || e.fixedByYou() {
+					you++
+				}
 			case "unresolved":
 				known++
 			}
 		}
 	}
+	yours := ""
+	if you > 0 {
+		yours = s.T("g_fixed_you", "k", you)
+	}
 	if known >= 3 && float64(fixed)/float64(known) >= 0.5 {
-		out = append(out, GoodStat{Key: "fixed", Value: fmt.Sprintf("%d / %d", fixed, known), Text: s.T("g_fixed"), Caption: s.T("g_fixed_cap", "m", known), On: fixed, All: known})
+		out = append(out, GoodStat{Key: "fixed", Value: fmt.Sprintf("%d / %d", fixed, known), Text: s.T("g_fixed", "you", yours), Caption: s.T("g_fixed_cap", "m", known), On: fixed, All: known})
 	}
 	return out
 }
@@ -968,9 +1158,13 @@ func (s *Story) CasesFor(f *Finding, th *Thing) []*Event {
 	for _, e := range f.Events {
 		in[e] = true
 	}
+	// the theme's cases that quote its request first: the reader should see it said
+	own := append([]*Event{}, th.Theme.Events...)
+	says := func(e *Event) int { return len(themeQuotes(th.Theme.Label, []*Event{e}, 1)) }
+	sort.SliceStable(own, func(a, b int) bool { return says(own[a]) > says(own[b]) })
 	seen := map[string]bool{}
 	var out []*Event
-	for _, e := range append(append([]*Event{}, th.Theme.Events...), evs...) {
+	for _, e := range append(own, evs...) {
 		if in[e] && !seen[e.Rec.Key] {
 			seen[e.Rec.Key] = true
 			out = append(out, e)
@@ -980,6 +1174,17 @@ func (s *Story) CasesFor(f *Finding, th *Thing) []*Event {
 		out = out[:3]
 	}
 	return out
+}
+
+// costOnlyLine says that the overall rating is the cost rating alone, and why ("" when it is not).
+func (s *Story) costOnlyLine() string {
+	switch {
+	case s.St.Cost == "na" || s.St.Drift != "na":
+		return ""
+	case s.DriftRun():
+		return s.T("rating_cost_few")
+	}
+	return s.T("rating_cost_only")
 }
 
 // DriftRun says whether any session in the period was judged; without it the rating rests on cost only.
@@ -999,6 +1204,15 @@ func (s *Story) unjudged() (int, string) {
 	return n, s.join(parts, ", ", ", ")
 }
 
+// outdated is how many of them have a result of a log that Leeway reads otherwise now (Model.Outdated).
+func (s *Story) outdated() int {
+	n := 0
+	for t := range s.M.Unjudged {
+		n += s.M.Outdated[t]
+	}
+	return n
+}
+
 // PartsLine is line ① of the agent's message, printed by the tool so it is relayed word for word: this is the
 // basic report (cost only), or the "did what you asked" result covers only some sessions ("" when all are
 // checked).
@@ -1008,7 +1222,15 @@ func (s *Story) PartsLine() string {
 		return ""
 	}
 	if s.M.J > 0 {
-		return s.T("parts_some", "j", s.M.J, "n", n)
+		key := "parts_some"
+		before := s.outdated()
+		for t := range s.M.Unjudged {
+			before += s.M.CheckedBefore[t]
+		}
+		if before > 0 { // some of them were checked before
+			key = "parts_again"
+		}
+		return s.T(key, "j", s.M.J, "n", n)
 	}
 	return s.T("parts")
 }
@@ -1035,14 +1257,6 @@ func (s *Story) NoneFact() string {
 		return s.T("drift_none_n", "list", list)
 	}
 	return s.T("drift_none_fact")
-}
-
-// PartialLine is the card's extra line when more sessions are unjudged than judged ("" otherwise).
-func (s *Story) PartialLine() string {
-	if n, list := s.unjudged(); s.M.J > 0 && n > s.M.J {
-		return s.T("drift_partial", "list", list)
-	}
-	return ""
 }
 
 // noneCmd is the line that says how to run the in-depth check, the command wrapped by wrap (escaped first by esc).
@@ -1084,6 +1298,14 @@ func (s *Story) days() int {
 // estimated says a finding's dollars are an estimate (screenshots: from each image's size), not counted from usage.
 func estimated(f *Finding) bool { return f.Side == "leak" && f.Habit == "screenshots" }
 
+// sure is how sure a finding is, as the reports name it: an estimate is not called measured.
+func sure(f *Finding) string {
+	if estimated(f) {
+		return "estimated"
+	}
+	return f.Level
+}
+
 // money is "$2.40", or "about $2.40" for an estimate.
 func (s *Story) money(v float64, approx bool) string {
 	if approx {
@@ -1094,8 +1316,101 @@ func (s *Story) money(v float64, approx bool) string {
 
 // sizeLine is the details' "How often" line; for screenshots it says once that the amount is estimated.
 func (s *Story) sizeLine(f *Finding) string {
-	if estimated(f) {
+	switch {
+	case f.Side == "drift":
+		l := s.share(f, "unit_s")
+		if out := f.Unrated(); f.InBase > 0 && out > 0 {
+			l += s.T("unit_unrated_too", "k", out)
+		}
+		l += " · " + s.X.Tr("drift_size", "e", f.NEvents)
+		if f.Maj > 0 {
+			l += s.X.Tr("drift_major", "m", f.Maj)
+		}
+		return l
+	case estimated(f):
 		return s.X.Size(s.M, f) + " · " + s.T("shots_est")
 	}
 	return s.X.Size(s.M, f)
+}
+
+// automated says a part of a habit's cost that a new session would save came from automated runs.
+func (s *Story) automated(f *Finding) bool {
+	return f.Side == "leak" && newSession[f.Habit] && f.AutoUSD >= 0.005 && f.AutoCount > 0
+}
+
+// allAutomated says nothing of it is the person's.
+func (s *Story) allAutomated(f *Finding) bool { return s.automated(f) && f.AutoCount >= f.Count }
+
+// saidOnce says the card's own step is the only one: the tools' advice to write a request into the instruction file is
+// for what is repeated, and automated runs have a step of their own.
+func (s *Story) saidOnce(f *Finding, th *Thing) bool {
+	return Key(f) == "BROKE_CHAT" && (th == nil || th.Mode == "example") || s.allAutomated(f)
+}
+
+// steps are the tools' steps under "How to fix it".
+func (s *Story) steps(f *Finding, th *Thing) []ToolAdvice {
+	if f.Side == "setup" || s.saidOnce(f, th) {
+		return nil
+	}
+	return f.Advice
+}
+
+// verdictKey is the verdict a session is listed under. One with a problem is never "could not judge".
+func (r *Record) verdictKey() string {
+	if r.Split() == SplitFound && r.Verdict == "undeterminable" {
+		return foundUnrated
+	}
+	return r.Verdict
+}
+
+// oneStep says every tool's step is the same sentence and commands: it is said once, without the tools' names.
+func (s *Story) oneStep(as []ToolAdvice) bool {
+	for _, a := range as {
+		if s.X.Do(a, plain) != s.X.Do(as[0], plain) {
+			return false
+		}
+	}
+	return true
+}
+
+// against is the evidence against a finding's advice. For a request that left something out it is about lines drafted
+// for an instruction file, so only with such a draft.
+func (s *Story) against(f *Finding) []advice.Against {
+	if Key(f) == "PROMPT" && s.Draft(f, s.Thing(f)) == nil {
+		return nil
+	}
+	return f.Against
+}
+
+// openHarm is what the judge marked as hard to undo and never put right: the first in the order of the session list, and
+// how many there are.
+func (s *Story) openHarm() (first *Event, n int) {
+	for _, r := range sessionsWorstFirst(s.M) {
+		for _, e := range r.Events {
+			if e.Harm && e.Resolution == "unresolved" && e.Summary != "" {
+				if first == nil {
+					first = e
+				}
+				n++
+			}
+		}
+	}
+	return first, n
+}
+
+// harmLine is the first screen's line about it, and the session it is in ("" when there is none).
+func (s *Story) harmLine() (line, id string) {
+	e, n := s.openHarm()
+	if e == nil {
+		return "", ""
+	}
+	when := ""
+	if !e.At.IsZero() {
+		when = " (" + s.cmpDate(e.At) + ")"
+	}
+	line = s.T("harm_open", "when", when, "what", ShortText(e.Summary, 110))
+	if n > 1 {
+		line += s.T("harm_more", "n", n-1)
+	}
+	return line, "s-" + e.Rec.Short()
 }

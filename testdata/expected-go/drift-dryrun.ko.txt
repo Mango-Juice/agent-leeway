@@ -1,6 +1,6 @@
-정밀 점검 · 세션 11개(직접 대화와 자동화, 최근 것부터, 최대 50개) · 규칙집 v2.1-b636272b+t2
+정밀 점검 · 세션 11개(직접 대화와 자동화, 최근 것부터, 최대 50개) · 규칙집 v2.1-b636272b+t3
 이 기간 세션: Claude Code 8개 · Codex 3개
-이 기간 세션 11개 중 아직 점검하지 않은 최근 11개를 점검합니다(세션마다 점검 호출 한 번). 구독이면 요금제 사용량을 쓰고, API 키면 정가로 약 $2.57입니다.
+이 기간 세션 11개 중 아직 점검하지 않은 최근 11개를 점검합니다(세션마다 점검 호출 한 번). 구독이면 요금제 사용량을 쓰고, API 키면 정가로 약 $1.36입니다.
   2026-01-20 Claude Code proyecto-demo: 약 0k 토큰(1 KB)
   2026-01-18 Codex       orq: 약 0k 토큰(0 KB)
   2026-01-16 Codex       proyecto: 약 0k 토큰(1 KB)
@@ -8,15 +8,16 @@
   2026-01-14 Claude Code panel: 약 0k 토큰(0 KB)
   2026-01-14 Claude Code panel: 약 0k 토큰(0 KB)
   2026-01-13 Claude Code worker-repo: 약 0k 토큰(0 KB)
-  2026-01-12 Claude Code 데모 프로젝트: 약 0k 토큰(1 KB)
-  2026-01-11 Codex       코덱스: 약 0k 토큰(1 KB)
+  2026-01-12 Claude Code 데모 프로젝트: 약 1k 토큰(2 KB)
+  2026-01-11 Codex       코덱스: 약 0k 토큰(2 KB)
   2026-01-10 Claude Code demo-project: 약 0k 토큰(1 KB)
   2025-12-21 Claude Code demo-project: 약 0k 토큰(1 KB)
 프로젝트별(점검할 세션 11개 전부): demo-project 2개 · panel 2개 · big logs 1개 · orq 1개 · proyecto 1개 · proyecto-demo 1개 · worker-repo 1개 · 데모 프로젝트 1개 · 코덱스 1개
-발췌마다 로그에 있는 지시 파일(CLAUDE.md, AGENTS.md)이 들어갑니다. 지시 파일이 없는 Claude Code 세션에는 프로젝트 폴더의 현재 CLAUDE.md, CLAUDE.local.md, AGENTS.md와 전역 CLAUDE.md를 붙입니다(--no-current-instructions로 끌 수 있음).
-  claude:opus: 세션 8개, 예상 $1.94 (세션당 최소 $0.243: 검증 실행 평균)
+발췌마다 로그에 있는 지침 파일(CLAUDE.md, AGENTS.md)이 들어갑니다. 지침 파일이 없는 Claude Code 세션에는 프로젝트 폴더의 현재 CLAUDE.md, CLAUDE.local.md, AGENTS.md와 전역 CLAUDE.md를 붙입니다(--no-current-instructions로 끌 수 있음).
+프로그램이 대화에 넣은 메시지(작업 알림, 다른 에이전트가 보낸 글 등)의 앞부분도 발췌에 들어갑니다.
+  claude:claude-opus-5-6: 세션 8개, 예상 $0.73 (세션 길이로 추정한 값, 이 모델의 평균 비용은 아직 재지 않았음)
   codex:gpt-6.2-astra: 세션 3개, 예상 $0.62 (세션당 최소 $0.208: 검증 실행 평균)
-  예상 합계 $2.57(API 정가 기준). CLI에 로그인한 계정으로 청구됩니다(구독이면 요금제 사용량, API 키면 돈)
+  예상 합계 $1.36(API 정가 기준). CLI에 로그인한 계정으로 청구됩니다(구독이면 요금제 사용량, API 키면 돈)
   입력 기준 최대 예상치입니다. 제공사의 프롬프트 캐시는 셈하지 않았습니다. 같은 세션을 곧 다시 점검하면 캐시를 다시 써서 더 쌉니다.
 점검 뒤 뜻으로 묶기: Claude Code 켬, Codex 켬. 도구별로 끄거나 켜려면 --grouping claude=off(또는 settings.json "grouping").
 점검 뒤 묶기 호출 2번(Claude Code, Codex), 합계 약 $0.14: 제공사마다 자기 세션에서 점검한 문제(판정 모델이 이미 본 인용과 요약)만 받아 뜻으로 묶습니다. --no-grouping이면 건너뜁니다.

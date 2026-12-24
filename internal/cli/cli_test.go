@@ -45,6 +45,8 @@ func TestMain(m *testing.M) {
 	if err == nil {
 		os.Setenv("HOME", home)
 		os.Setenv("USERPROFILE", home)
+		os.Setenv("AppData", filepath.Join(home, "AppData", "Roaming"))
+		os.Unsetenv("XDG_CONFIG_HOME")
 	}
 	rc := m.Run()
 	if err == nil {
@@ -81,6 +83,8 @@ func fixtureEnv(t *testing.T) string {
 	_ = os.MkdirAll(home, 0o755)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("AppData", filepath.Join(home, "AppData", "Roaming")) // and so for the agy homes of the Orca app
+	t.Setenv("XDG_CONFIG_HOME", "")
 	for _, v := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"} {
 		t.Setenv(v, "") // as from a terminal: no calling conversation, whatever runs the tests
 	}
@@ -106,6 +110,9 @@ func expectedFile(t *testing.T, name string) string {
 	return testfake.FromReference(text, config.Prices().Read)
 }
 
+// referenceJudge is the Claude judge of the Python reference, the only one its frozen prices know.
+const referenceJudge = "claude=claude-opus-5-5"
+
 func TestLeakCommandMatchesReference(t *testing.T) {
 	legacy(t) // the Python reference's prices
 	fixtureEnv(t)
@@ -126,15 +133,15 @@ func TestLeakCommandMatchesReference(t *testing.T) {
 func TestDriftAndReportCommands(t *testing.T) {
 	legacy(t) // the Python reference's prices
 	tmp := fixtureEnv(t)
-	_, errs, rc := run(t, "drift", "--include-auto", "--no-current-instructions", "--dry-run")
+	_, errs, rc := run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--dry-run")
 	if rc != 0 || !strings.Contains(errs, expectedFile(t, "drift_estimate.txt")[:40]) || !strings.Contains(errs, "--dry-run") {
 		t.Fatalf("dry run: rc %d\n%s", rc, errs)
 	}
-	out, errs, rc := run(t, "drift", "--include-auto", "--no-current-instructions", "--yes", "--concurrency", "1")
+	out, errs, rc := run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--yes", "--concurrency", "1")
 	if rc != 0 || !strings.Contains(errs, "9 checked") || !strings.Contains(out, "In-depth check: 9 sessions") {
 		t.Fatalf("drift: rc %d\n%s\n%s", rc, errs, out)
 	}
-	_, errs, _ = run(t, "drift", "--include-auto", "--no-current-instructions", "--dry-run")
+	_, errs, _ = run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--dry-run")
 	if !strings.Contains(errs, "9 sessions already checked are skipped") {
 		t.Errorf("resume: %s", errs)
 	}
@@ -144,7 +151,7 @@ func TestDriftAndReportCommands(t *testing.T) {
 	config.Legacy = false
 	for _, lang := range []string{"en", "ko"} {
 		// (rc is 1: the two sessions whose judgment did not parse are judged again and fail again)
-		out, _, _ := run(t, "drift", "--include-auto", "--no-current-instructions", "--yes", "--refresh", "--lang", lang)
+		out, _, _ := run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--yes", "--refresh", "--lang", lang)
 		if i := strings.Index(out, "\n\n"); i < 0 {
 			t.Fatalf("drift summary: %s", out)
 		} else {
@@ -454,7 +461,7 @@ func TestDryRunShowsWhatWouldBeSent(t *testing.T) {
 func TestDriftDefaultsAndPlanMessage(t *testing.T) {
 	legacy(t)
 	fixtureEnv(t)
-	_, errs, rc := run(t, "drift", "--include-auto", "--no-current-instructions", "--dry-run")
+	_, errs, rc := run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--dry-run")
 	if rc != 0 || !strings.Contains(errs, "11 sessions in the window; the 11 most recent not checked yet will be checked (one judge call per session)") ||
 		strings.Contains(errs, "--budget $") || strings.Contains(errs, "Only the") {
 		t.Fatalf("default run: rc %d\n%s", rc, errs)
@@ -462,17 +469,17 @@ func TestDriftDefaultsAndPlanMessage(t *testing.T) {
 	if !strings.Contains(errs, "upper estimates for the input") {
 		t.Errorf("the estimate is not labelled as an upper estimate:\n%s", errs)
 	}
-	_, errs, _ = run(t, "drift", "--include-auto", "--no-current-instructions", "--dry-run", "--max-sessions", "3")
+	_, errs, _ = run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--dry-run", "--max-sessions", "3")
 	if !strings.Contains(errs, "the 3 most recent not checked yet will be checked") || !strings.Contains(errs, "Only the 3 most recent of the 11 sessions not checked yet are taken") || !strings.Contains(errs, "--max-sessions 0 for all 11") {
 		t.Errorf("--max-sessions line missing:\n%s", errs)
 	}
 	for _, n := range []string{"100", "0"} {
-		_, errs, _ = run(t, "drift", "--include-auto", "--no-current-instructions", "--dry-run", "--max-sessions", n)
+		_, errs, _ = run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--dry-run", "--max-sessions", n)
 		if !strings.Contains(errs, "the 11 most recent not checked yet will be checked") || strings.Contains(errs, "Only the") {
 			t.Errorf("--max-sessions %s must take all 11:\n%s", n, errs)
 		}
 	}
-	_, errs, _ = run(t, "drift", "--include-auto", "--no-current-instructions", "--dry-run", "--budget", "0.5")
+	_, errs, _ = run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--dry-run", "--budget", "0.5")
 	if !strings.Contains(errs, "--budget $0.50 (API list-price equivalent) stops the run after about ") {
 		t.Errorf("budget line missing:\n%s", errs)
 	}
@@ -600,8 +607,8 @@ func TestReportSaysWhatIsNotJudged(t *testing.T) {
 	run(t, "drift", "--include-auto", "--no-current-instructions", "--yes", "--tool", "claude", "--max-sessions", "3")
 	for _, lang := range []string{"en", "ko"} {
 		want := map[string][2]string{
-			"en": {"Not checked in depth yet: ", " Claude Code sessions in this period. To see what would be checked (nothing is sent): agent-leeway drift --dry-run --tool claude --since 30d"},
-			"ko": {"아직 정밀 점검하지 않음: 이 기간의 Claude Code 세션 ", "개. 무엇을 점검할지 보려면(아무것도 보내지 않음): agent-leeway drift --dry-run --tool claude --since 30d"},
+			"en": {"No in-depth result yet: ", " Claude Code sessions in this period. To see what would be checked (nothing is sent): agent-leeway drift --dry-run --tool claude --since 30d"},
+			"ko": {"아직 정밀 점검 결과가 없음: 이 기간의 Claude Code 세션 ", "개. 무엇을 점검할지 보려면(아무것도 보내지 않음): agent-leeway drift --dry-run --tool claude --since 30d"},
 		}[lang]
 		out, errs, rc := run(t, "report", "--include-auto", "--tool", "claude", "--lang", lang, "--out", filepath.Join(t.TempDir(), "r"))
 		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
@@ -613,7 +620,7 @@ func TestReportSaysWhatIsNotJudged(t *testing.T) {
 		}
 		// codex asked for: nothing of it was judged; the Claude Code results are kept out, with one line
 		out, _, _ = run(t, "report", "--include-auto", "--tool", "codex", "--lang", lang, "--out", filepath.Join(t.TempDir(), "r"))
-		other := map[string]string{"en": "This report covers Codex only. 2 Claude Code sessions checked in depth are left out; to see them: agent-leeway report --tool claude",
+		other := map[string]string{"en": "This report covers Codex only. Left out: 2 Claude Code sessions checked in depth. To see them: agent-leeway report --tool claude",
 			"ko": "이 리포트는 Codex만 다룹니다. 정밀 점검한 Claude Code 세션 2개는 뺐습니다. 보려면: agent-leeway report --tool claude"}[lang]
 		if !strings.Contains(strings.ReplaceAll(out, "\n", " "), other) || strings.Contains(out, "CLAUDE.md") {
 			t.Errorf("%s: --tool codex report:\n%s", lang, out)

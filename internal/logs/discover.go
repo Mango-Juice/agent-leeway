@@ -5,8 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/Mango-Juice/agent-leeway/internal/config"
 )
 
 // Source is one log file to read.
@@ -19,8 +22,10 @@ type Source struct {
 type Discovery struct {
 	CodexDirs  []string // sessions first; later folders (archived_sessions) only add files not already seen
 	ClaudeDir  string
-	AgyDir     string  // Antigravity CLI brain folder ("" = not read); experimental
-	SinceEpoch float64 // only files modified at or after this time (seconds); 0 = all
+	AgyDirs    []string // Antigravity CLI brain folders (none = not read); experimental
+	SinceEpoch float64  // only files modified at or after this time (seconds); 0 = all
+	// ReadSinceEpoch, when set and earlier, is where files are read from instead; InWindow still counts from SinceEpoch
+	ReadSinceEpoch float64
 	// AgySinceEpoch, when set and earlier, is where the Antigravity CLI files are read from instead (a report reads
 	// them back to the oldest window a cost comparison may use); InWindow still counts from SinceEpoch
 	AgySinceEpoch float64
@@ -35,6 +40,17 @@ type Folder struct {
 	Files          int   // session files found
 	InWindow       int   // of those, modified in the window
 	Newest, Oldest int64 // modification times (Unix ns) of the newest and oldest file; 0 when none
+}
+
+// Add counts another folder's files into f.
+func (f *Folder) Add(g Folder) {
+	f.Unreadable += g.Unreadable
+	f.Files += g.Files
+	f.InWindow += g.InWindow
+	f.Newest = max(f.Newest, g.Newest)
+	if f.Oldest == 0 || g.Oldest != 0 && g.Oldest < f.Oldest {
+		f.Oldest = g.Oldest
+	}
 }
 
 // Discover lists log files the way the reference does: recursive, hidden names skipped (as Python's glob
@@ -88,13 +104,14 @@ func DiscoverReport(d Discovery) ([]Source, []Folder) {
 		}
 	}
 	sort.Strings(cl)
-	keep := func(p string, f *Folder) bool {
+	// touched is a later change known from another copy of the file (0 = none)
+	keep := func(p string, f *Folder, touched int64) bool {
 		fi, err := os.Stat(p)
 		if err != nil {
 			return false
 		}
 		f.Files++
-		mt := fi.ModTime().UnixNano()
+		mt := max(fi.ModTime().UnixNano(), touched)
 		if f.Newest == 0 || mt > f.Newest {
 			f.Newest = mt
 		}
@@ -102,6 +119,9 @@ func DiscoverReport(d Discovery) ([]Source, []Folder) {
 			f.Oldest = mt
 		}
 		since := d.SinceEpoch
+		if d.ReadSinceEpoch != 0 && d.ReadSinceEpoch < since {
+			since = d.ReadSinceEpoch
+		}
 		if f.Tool == "agy" && d.AgySinceEpoch != 0 && d.AgySinceEpoch < since {
 			since = d.AgySinceEpoch
 		}
@@ -110,22 +130,27 @@ func DiscoverReport(d Discovery) ([]Source, []Folder) {
 		}
 		return since == 0 || float64(mt)/1e9 >= since
 	}
+	kept, whole := map[string]bool{}, map[string]bool{} // by path, and by the id of a thread that goes on in several files
 	for _, p := range codex {
-		if keep(p, &folders[codexFolder[p]]) {
+		if keep(p, &folders[codexFolder[p]], 0) {
+			kept[p], whole[codexThreadID(p)] = true, !config.Legacy
+		}
+	}
+	whole[""] = false         // names without an id say nothing of each other
+	for _, p := range codex { // a thread is read whole: a part of it would be numbered, judged and dated as if it were all
+		if kept[p] || whole[codexThreadID(p)] {
 			out = append(out, Source{"codex", p})
 		}
 	}
 	for _, p := range cl {
-		if keep(p, &folders[ci]) {
+		if keep(p, &folders[ci], 0) {
 			out = append(out, Source{"claude", p})
 		}
 	}
-	if d.AgyDir != "" {
-		files, unread, err := agyTranscripts(d.AgyDir)
-		folders = append(folders, Folder{Tool: "agy", Dir: d.AgyDir, Err: err, Unreadable: unread})
-		ai := len(folders) - 1
-		for _, p := range files {
-			if keep(p, &folders[ai]) {
+	for _, a := range agyFolders(d.AgyDirs) {
+		folders = append(folders, a.Folder)
+		for _, p := range a.files {
+			if keep(p, &folders[len(folders)-1], a.touched[p]) {
 				out = append(out, Source{"agy", p})
 			}
 		}
@@ -133,8 +158,65 @@ func DiscoverReport(d Discovery) ([]Source, []Folder) {
 	return out, folders
 }
 
+// agyFolder is one Antigravity CLI brain folder and the transcripts read from it.
+type agyFolder struct {
+	Folder
+	files   []string
+	touched map[string]int64 // of a conversation saved in several folders: when its newest copy last changed
+}
+
+// agyFolders lists the transcripts of several brain folders. A folder given twice (also through a symbolic link) is
+// read once. A conversation saved in two folders is read from the one with the larger transcript, the more complete
+// copy as a transcript only grows; between equal ones, from the folder named first. A copy that cannot be opened is
+// read only when there is no other. The conversation counts as changed when its newest copy was.
+func agyFolders(dirs []string) []agyFolder {
+	var out []agyFolder
+	seen := map[string]bool{}
+	type choice struct {
+		path          string
+		size, touched int64
+	}
+	best := map[string]choice{}
+	for _, dir := range dirs {
+		// a linked home of the Orca app is not read (agyTranscripts), so it does not stand for the real one
+		if real, err := filepath.EvalSymlinks(dir); err == nil && !(config.IsAgyOrcaDir(dir) && linked(dir, 2)) {
+			if seen[fold(real)] {
+				continue
+			}
+			seen[fold(real)] = true
+		}
+		files, unread, err := agyTranscripts(dir)
+		out = append(out, agyFolder{Folder{Tool: "agy", Dir: dir, Err: err, Unreadable: unread}, files, map[string]int64{}})
+		for _, p := range files {
+			c := choice{path: p, size: -1}
+			if f, err := os.Open(p); err == nil {
+				if fi, err := f.Stat(); err == nil {
+					c.size, c.touched = fi.Size(), fi.ModTime().UnixNano()
+				}
+				f.Close()
+			}
+			if b, ok := best[AgyConversation(p)]; ok {
+				if c.size <= b.size {
+					c.path, c.size = b.path, b.size
+				}
+				c.touched = max(c.touched, b.touched)
+			}
+			best[AgyConversation(p)] = c
+		}
+	}
+	for i := range out {
+		a := &out[i]
+		a.files = slices.DeleteFunc(a.files, func(p string) bool { return best[AgyConversation(p)].path != p })
+		for _, p := range a.files {
+			a.touched[p] = best[AgyConversation(p)].touched
+		}
+	}
+	return out
+}
+
 // agyTranscripts lists <brain>/<conversation>/.system_generated/logs/transcript_full.jsonl, sorted (the
-// shortened transcript.jsonl beside it cuts long fields and is not read).
+// shortened transcript.jsonl beside it cuts long fields and is not read). In a folder of the Orca app, which Leeway
+// found by itself, a transcript that is or lies behind a symbolic link is not read: it may lead to any file.
 func agyTranscripts(dir string) ([]string, int, error) {
 	fi, err := os.Stat(dir)
 	if err != nil {
@@ -148,7 +230,7 @@ func agyTranscripts(dir string) ([]string, int, error) {
 		return nil, 0, err
 	}
 	var out []string
-	unreadable := 0
+	unreadable, found := 0, config.IsAgyOrcaDir(dir)
 	for _, e := range ents {
 		if strings.HasPrefix(e.Name(), ".") || AgyJudge.IDs[e.Name()] { // a judge run Leeway recorded: never read
 			continue
@@ -156,6 +238,8 @@ func agyTranscripts(dir string) ([]string, int, error) {
 		p := join(join(join(join(dir, e.Name()), ".system_generated"), "logs"), "transcript_full.jsonl")
 		st, err := os.Stat(p)
 		switch {
+		case found && linked(p, 6): // up to the chat's home
+			unreadable++
 		case err == nil && st.Mode().IsRegular():
 			out = append(out, p)
 		case err != nil && !os.IsNotExist(err):
@@ -164,6 +248,17 @@ func agyTranscripts(dir string) ([]string, int, error) {
 	}
 	sort.Strings(out)
 	return out, unreadable, nil
+}
+
+// linked says whether one of the last n parts of a path is a symbolic link.
+func linked(p string, n int) bool {
+	for ; n > 0; n-- {
+		if st, err := os.Lstat(p); err == nil && st.Mode()&fs.ModeSymlink != 0 {
+			return true
+		}
+		p = filepath.Dir(p)
+	}
+	return false
 }
 
 func fold(p string) string {
