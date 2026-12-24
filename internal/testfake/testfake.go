@@ -271,7 +271,11 @@ func agyCLI(in string) int {
 		return 1
 	}
 	conv := "7a9e0000-0000-4000-8000-00000000f001"
-	if c := os.Getenv("LEEWAY_FAKE_AGY_CONV"); c != "" {
+	switch c := os.Getenv("LEEWAY_FAKE_AGY_CONV"); c {
+	case "":
+	case "own": // an id for each run, as agy gives: runs at the same time must not write one file
+		conv = fmt.Sprintf("7a9e0000-0000-4000-8000-%012x", os.Getpid())
+	default:
 		conv = c
 	}
 	behave := os.Getenv("LEEWAY_FAKE_AGY")

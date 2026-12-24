@@ -364,6 +364,9 @@ func TestLargeFirstRun(t *testing.T) {
 	w := newWorld(t)
 	w.sessions(day0, 30, 30, "app")
 	t.Setenv("LEEWAY_NOW", day0.Format(time.RFC3339))
+	exe, _ := os.Executable() // a computer without the claude CLI has no plan to show
+	t.Setenv("LEEWAY_JUDGE_CMD", exe)
+	t.Setenv("LEEWAY_FAKE_MODE", "ok")
 	plan := func() bool {
 		_, errs, rc := run(t, "drift", "--tool", "claude", "--dry-run", "--lang", "en")
 		if rc != 0 || !strings.Contains(errs, "claude") && !strings.Contains(errs, "Claude Code") {

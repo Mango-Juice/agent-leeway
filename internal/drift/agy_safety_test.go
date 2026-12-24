@@ -109,6 +109,7 @@ func TestAgyJudgeFolderWrites(t *testing.T) {
 // runs. Run with -race.
 func TestAgyConcurrentCalls(t *testing.T) {
 	fakeAgy(t)
+	t.Setenv("LEEWAY_FAKE_AGY_CONV", "own")
 	var wg sync.WaitGroup
 	errs := make([]error, 3)
 	for i := range errs {
