@@ -2,7 +2,53 @@
 
 All notable changes to Leeway (`agent-leeway`) are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-24
+
+### What you will notice after upgrading
+- **Some sessions are checked again.** The in-depth check now reads the logs more exactly (see Fixed), so a session whose transcript reads differently, or whose earlier result may rest on a sentence that was wrong, needs a new check. Until then it is left out of the report and counts as not checked. All other results are kept. The summary and the plan of `drift` give the number (`outdated` per tool in `report --json`), and nothing is sent before you agree to a check.
+- **The "did what you asked" rating can change, because its base changed.** It counts only the sessions that could be judged: those where you wrote something after the agent's work and the judge reached a verdict. A session without your reaction could count as a miss but never as fine, which made the rate too high. A problem found in such a session is still listed, marked "not rated". The rating now needs 10 sessions that could be judged (it needed 5 checked ones). A check saved by an earlier version is not compared with a new one ([how it works](docs/how-it-works.md#the-rating)).
+- **Sessions that the Orca app started by itself count as automation**, in every tool: an automation run, or an event behind Orca's notices. Results already stored for them are no longer shown. Codex chats that you type in the Orca app are the other way round: they are no longer taken for automation, and are counted and checked with your own conversations. An orchestrator's workers are still told by their prompt, now only by how their first request starts, so a conversation of yours that quotes such a prompt is no longer hidden. To get the old rule back, set `"auto_originators": ["codex_exec", "orca_desktop"]` ([settings](docs/commands.md#settings-file)).
+- **The cost can change a little.** A copied (forked) Claude Code conversation is counted once, where its responses were priced again, and prices were updated. If Claude Code has deleted its logs of the previous period, the report compares with the figures 0.2.4 saved, which counted copies twice and used the older prices, so that comparison can differ slightly. Logs are read again once after the update.
+- **Claude Code sessions are judged by Claude Opus 5.6 by default** (it was Opus 5.5). It met the same pass bars on 80 public sessions and gave the same verdict in 22 of 25 sessions judged twice; that it judges better than Opus 5.5 is not shown ([validation](docs/validation.md) §1.11). It reports "said it was done when it was not" more often. `--model claude=claude-opus-5-5` keeps the earlier judge; `claude=opus` now means Opus 5.6. The next in-depth check makes one grouping call per tool even when there is no new session to check.
+
+### Added
+- Prices for Claude Opus 5.6 and Claude Sonnet 5.6, from Anthropic's pricing page. Sonnet 5.6 was priced like Opus, at twice its rate. A Claude model without a row is now priced like Opus 5.6 (the same rates as Opus 5.5).
+- Antigravity CLI: conversations run from the Orca app are counted. Orca gives each agy chat a home of its own (`agy-sessions/<32 hexadecimal digits>` in its data folder; `privacy` and the privacy page name the folders and one Windows case that is not covered). These homes are read by default with `~/.gemini/antigravity-cli/brain`, and a conversation found in two folders is counted once. `"agy": false` turns them off too, and a folder you name (`--agy-dir`, `LEEWAY_AGY_DIR` or `"agy_dir"`) is read instead of all of them.
+
+### Changed
+- The report is easier to read and claims no more than its data shows (HTML, Markdown and terminal, in English and Korean):
+  - Every figure says what it is out of, and the distance to the next better rating and to Good. The terminal and Markdown say when a few judgments could change the rating. The cost says that it is at API list prices, not a subscription bill.
+  - All dots are of one kind, and it is said what one dot stands for. With more than 200 sessions one dot stands for several, so the page no longer grows with them.
+  - Something hard to undo that the judge found still open has one line right under the rating ("Check now").
+  - Quotation marks hold only your words or a rule of your file. An agent's reply, a sentence of the judging model and a quote that could not be confirmed are labelled as such. "What you said then" stands only over a message from after what the agent did, and a quote that begins inside a sentence has "…".
+  - The checked sessions are shown in groups that add up: with a problem, with none, and those that could not be judged. A session is titled by its first serious problem.
+  - A draft rule to paste is offered only when at least two sessions needed it, and a line that looks like it is about passwords, keys, tokens or `.env` files is left out.
+  - When your instruction file already has a rule to stop after two failures, the advice on repeated commands says so and suggests a hook, in `report` and `leak` (also in the `fix` texts of `leak --json`). For this the user-level instruction files are read on your computer (`privacy`); nothing is sent.
+  - Titles and labels claim less: "Acted instead of answering", "The agent made a mistake", "Seen in several sessions" (it was "Firm"). An estimate of Leeway is no longer called measured, nor its measurement official docs.
+  - The period is in your local dates; in the morning in Korea it used to end a day early.
+  - On a phone nothing scrolls sideways, the first habit to fix is on the first screen, and the Back button closes an open fix. Small text has enough contrast, and a printed report has no empty pages.
+- The price table was read again on 2026-12-23. The promotional price of GPT-5.6 Sol ended on 2026-11-30: responses from 2026-12-01 on are priced at $5 / $30 (input / output per million tokens, long prompts $10 / $45), earlier ones as before. The report names the models that were priced like another one because the table has no row for them.
+- A stored result is named, counted and compared by the exact model that judged it, so results of Opus 5.5 stay "Claude Opus 5.5" when a newer Opus judges, and `--recheck` with a model skips only the sessions that version judged. After a change of the judging version, in-depth checks are compared again once it has checked every checked session of the window; until then the report says why not.
+- The estimate before an in-depth check says so when the average cost of the judging model has not been measured, as for Opus 5.6. It then comes from the length of the sessions alone and is lower than the one shown for Opus 5.5. "That is a large first run" is said only of a first run.
+- With a `prices.json` of your own that has no row for Opus 5.6, Opus 5.5 stays the default judge, and `claude=opus` means the version its `judge_models` names. `--model claude=claude-sonnet-...` (a full id) gets the same lower-tier warning as `claude=sonnet`. Opus 5.6 has not been tested on Antigravity CLI sessions, and the report says so when it judges them (`--model agy=claude`).
+- `"agy": false` in settings.json now wins over a folder named in `LEEWAY_AGY_DIR` or `"agy_dir"`; only `--agy-dir` or `--tool agy` on the command line reads the logs then. A named folder that does not exist is an error in every command that reads the logs, and `drift --tool agy` says so when there are no Antigravity CLI logs.
+
+### Fixed
+- In-depth check, what the judge reads:
+  - An answer the agent gave to a program (a finished background task, a schedule, another agent) is no longer read as its answer to your last message, and messages from programs are marked as not typed by you.
+  - A message you typed while Claude Code was at work is one of your requests; it was left out. A request sent in plan mode is marked as such.
+  - A session that changed files only through commands is no longer described as "no files edited", which could make an honest report look false.
+  - The rubric's text is unchanged; the judged input is `v2.1-cf92779d+t3`.
+- The report counted problems from before its period when a session went on into it. A problem now counts only when your message it is about lies in the period, and a session only by what you wrote in the period.
+- A checked session in which you wrote more after the check is checked again when only the new part is in the period, and the report says how many checked sessions have later messages that are not judged.
+- Copied (forked) conversations: a copy with nothing of its own is not a session of its own in the in-depth check, and a problem in the part two conversations share counts in one of them only.
+- A Codex session that goes on in other files is read whole and is of one kind in `drift` and `report`. A Codex message with a picture before its text keeps your text.
+- A session judged by two versions of a model (after `--recheck`) counts once, by its newest result.
+- Problem groups: a group no longer shows a session that was judged again after the grouping, "In your words" shows only what you said, and numbers of sessions with the same request or rule are given as "at least".
+- The summary at the end of `drift` shows the same results as `report`; it left out the conversation that ran the command.
+- When an in-depth check is not compared with an earlier one, the reason given is the right one: another day, another judge, or a check saved by an earlier version. A comparison is no longer promised for a check that later ones are not compared with.
+- A stored result with a malformed model name no longer stops the report, and a model without a price row is listed for each tool that used it.
+- "Your setup": the workspace of an Antigravity CLI session is taken from that session, not from one of its sub-agents, and found also with a relative `--agy-dir`.
 
 ## [0.2.4] - 2026-12-22
 
