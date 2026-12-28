@@ -149,16 +149,19 @@ func (x Text) Do(a ToolAdvice, quote func(string) string) string {
 // Basis is "Official docs" and the like.
 func (x Text) Basis(b string) string { return x.T["basis_"+b] }
 
-// judge is the name of a judging model, with a note when it is not tested.
+// judge is the name of a judging model, with a note when it is not tested, or not with the rules it judged by.
 func (x Text) judge(v JudgeVerdicts) string {
 	j := drift.ModelName(v.Tier)
 	switch {
 	case v.Tool == "agy": // the model, not the agy CLI version: that one has its own warning in the plan
 		if !drift.AgyValidated(v.Tier) {
-			j += x.T["not_validated_agy"]
+			return j + x.T["not_validated_agy"]
 		}
 	case !drift.Checked(v.Tier):
-		j += x.T["not_validated"]
+		return j + x.T["not_validated"]
+	}
+	if len(v.NotWith) > 0 {
+		j += x.Tr("not_validated_by", "v", strings.Join(v.NotWith, ", "))
 	}
 	return j
 }
@@ -195,11 +198,14 @@ func (x Text) Stale(m *Model) []string {
 	return w
 }
 
-// Warnings go under the header facts and in the terminal summary: old data and an edited rubric.
+// Warnings go under the header facts and in the terminal summary: old data and a rubric that is not the bundled one.
 func (x Text) Warnings(m *Model) []string {
 	w := x.Stale(m)
 	if len(m.Custom) > 0 {
-		w = append(w, x.Tr("w_custom", "v", strings.Join(m.Custom, ", "), "b", m.Bundled))
+		w = append(w, x.Tr("w_custom", "v", strings.Join(m.Custom, ", "), "b", m.Validated))
+	}
+	if m.Rules.Copy != "" {
+		w = append(w, x.Tr("w_old_rubric", "v", m.Rules.Copy))
 	}
 	if m.LeakR != nil && m.LeakR.Agy {
 		w = append(w, x.T["w_agy"])

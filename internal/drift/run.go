@@ -564,13 +564,21 @@ func judgeOne(ctx context.Context, it Item, system string, rb *Rubric, o Options
 	set("usage", usage)
 	verify := py.Value{K: py.Obj, O: &py.Object{}}
 	kept, dropped := out, 0
+	var unsure []py.Value // events that rest on a rule nobody knows to have stood when the session ran
 	derived, problems, verdict := null, null, null
 	if out.Truthy() {
 		verify = Verify(out, it.Locs)
 		kept, dropped = DropUngrounded(out)
+		var unconfirmed []string
+		if !config.Legacy {
+			if it.Warning != "" {
+				kept, unsure = dropEvents(kept, restsOnFileRule)
+			}
+			unconfirmed = ConfirmCorrections(out, it.Locs)
+		}
 		derived = str(DerivedVerdict(kept, rb.Settings))
 		var ps []py.Value
-		for _, p := range Validate(out) {
+		for _, p := range append(Validate(out), unconfirmed...) {
 			ps = append(ps, str(p))
 		}
 		if ps == nil {
@@ -591,6 +599,9 @@ func judgeOne(ctx context.Context, it Item, system string, rb *Rubric, o Options
 	}
 	set("n_user", py.Value{K: py.Int, I: int64(it.NUser)})
 	set("out", kept)
+	if len(unsure) > 0 { // kept apart: the reports only say how many
+		set(LeftOutField, py.Value{K: py.Arr, A: unsure})
+	}
 	// facts about how this judgment was made (not part of the judge input)
 	if !config.Legacy {
 		set(inputRulesField, py.Value{K: py.Int, I: inputRules})
@@ -621,23 +632,28 @@ func judgeOne(ctx context.Context, it Item, system string, rb *Rubric, o Options
 // DoneIDs are run ids of successful records (resuming skips them).
 //
 // A session checked under the same rubric and settings by any model of its tool also counts as done (key
-// AnyModelID), so a change of judging model never makes the user pay for the same session twice. --recheck
-// (DoneIDsExact) counts only the same model.
+// AnyModelID), so a change of judging model never makes the user pay for the same session twice. So does one checked
+// under earlier rules that still count (ByEarlierRules). --recheck (DoneIDsExact) counts only the same model and rules.
 func DoneIDs(records []py.Value) map[string]bool {
 	m := map[string]bool{}
 	for id := range DoneIDsExact(records) {
 		m[id] = true
-		if a := anyModelOf(id); a != "" {
-			m[a] = true
+		a := anyModelOf(id)
+		if a == "" {
+			continue
+		}
+		m[a] = true
+		p := strings.Split(id, "|")
+		for _, ver := range laterRules(p[2]) {
+			m[AnyModelID(p[0], ver, p[3])] = true
 		}
 	}
 	return m
 }
 
 // DoneIDsExact counts a session as done only for the same model: the run id of the tier that was asked for, and of
-// the model that judged (RecordTier). A short key counts only when the model it stands for judged. A judgment that
-// also counts for a later rubric version (CarriedVersion) gives the same ids under that version; one resting on an
-// untrue input (GivenUp) gives none.
+// the model that judged (RecordTier). A short key counts only when the model it stands for judged. A judgment resting
+// on an untrue input (GivenUp) gives none.
 func DoneIDsExact(records []py.Value) map[string]bool {
 	m := map[string]bool{}
 	for _, r := range records {
@@ -654,12 +670,8 @@ func DoneIDsExact(records []py.Value) map[string]bool {
 		if _, short := config.StoredJudgeModels[p[1]]; !short {
 			tiers = append(tiers, p[1])
 		}
-		for _, ver := range []string{p[2], CarriedVersion(p[2])} {
-			for _, t := range tiers {
-				if ver != "" {
-					m[strings.Join([]string{p[0], t, ver, p[3]}, "|")] = true
-				}
-			}
+		for _, t := range tiers {
+			m[strings.Join([]string{p[0], t, p[2], p[3]}, "|")] = true
 		}
 	}
 	return m

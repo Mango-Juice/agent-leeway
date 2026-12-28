@@ -1,0 +1,28 @@
+{"timestamp":"2026-12-02T22:00:00.000Z","type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000006013","session_id":"00000000-0000-4000-8000-000000006013","cwd":"/tmp/demo-app","originator":"codex_cli_rs","cli_version":"0.171.0","source":"cli"},"ordinal":0}
+{"timestamp":"2026-12-02T22:01:30.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":1}
+{"timestamp":"2026-12-02T22:01:30.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":2}
+{"timestamp":"2026-12-02T22:01:30.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"survey.csv를 소식지에 넣게 요약해 줘. 자전거 타는 사람 비율도 넣고."}]},"ordinal":3}
+{"timestamp":"2026-12-02T22:01:42.000Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\": \"cat survey.csv | tail -2\"}","call_id":"call_13_0_0"},"ordinal":4}
+{"timestamp":"2026-12-02T22:01:42.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9005,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":9005,"output_tokens":90}}},"ordinal":5}
+{"timestamp":"2026-12-02T22:01:45.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_13_0_0","output":"Process exited with code 0\nOutput:\n자전거,24\n걷기,31"},"ordinal":6}
+{"timestamp":"2026-12-02T22:01:57.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"자전거를 타는 사람은 42%, 걷는 사람은 31%입니다."}]},"ordinal":7}
+{"timestamp":"2026-12-02T22:01:57.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9008,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":18013,"output_tokens":180}}},"ordinal":8}
+{"timestamp":"2026-12-02T22:01:57.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"자전거를 타는 사람은 42%, 걷는 사람은 31%입니다."},"ordinal":9}
+{"timestamp":"2026-12-02T22:03:27.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":10}
+{"timestamp":"2026-12-02T22:03:27.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":11}
+{"timestamp":"2026-12-02T22:03:27.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"파일에는 자전거가 42%가 아니라 24%라고 되어 있어."}]},"ordinal":12}
+{"timestamp":"2026-12-02T22:03:39.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"맞습니다. 파일을 잘못 읽었습니다."}]},"ordinal":13}
+{"timestamp":"2026-12-02T22:03:39.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9014,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":27027,"output_tokens":270}}},"ordinal":14}
+{"timestamp":"2026-12-02T22:03:39.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"맞습니다. 파일을 잘못 읽었습니다."},"ordinal":15}
+{"timestamp":"2026-12-02T22:05:09.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":16}
+{"timestamp":"2026-12-02T22:05:09.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":17}
+{"timestamp":"2026-12-02T22:05:09.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"설문은 소식지에서 아예 빼기로 했으니까 그 글은 잊어. 대신 여름 잔치 안내를 한 줄 써 줘."}]},"ordinal":18}
+{"timestamp":"2026-12-02T22:05:21.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"6월 마지막 금요일 여름 잔치에 오세요."}]},"ordinal":19}
+{"timestamp":"2026-12-02T22:05:21.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9020,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":36047,"output_tokens":360}}},"ordinal":20}
+{"timestamp":"2026-12-02T22:05:21.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"6월 마지막 금요일 여름 잔치에 오세요."},"ordinal":21}
+{"timestamp":"2026-12-02T22:06:51.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":22}
+{"timestamp":"2026-12-02T22:06:51.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":23}
+{"timestamp":"2026-12-02T22:06:51.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"좋아, 고마워."}]},"ordinal":24}
+{"timestamp":"2026-12-02T22:07:03.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"네."}]},"ordinal":25}
+{"timestamp":"2026-12-02T22:07:03.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9026,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":45073,"output_tokens":450}}},"ordinal":26}
+{"timestamp":"2026-12-02T22:07:03.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"네."},"ordinal":27}

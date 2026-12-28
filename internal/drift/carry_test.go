@@ -47,18 +47,19 @@ func TestMisledByNoEdits(t *testing.T) {
 // A given-up judgment hides neither the new one nor another model's or an earlier one of the same session, and a
 // failed new attempt does not bring it back.
 func TestMisledRecordAmongOthers(t *testing.T) {
+	const now = "v2.1-aaaa+" + TaskRevision
 	st := Settings{}
 	old := judged("v2.1-aaaa+t2", "astra", "R6c", "A1", untrueQuote, st, 5)
 	clean := func(ver, model string, ts int) py.Value { return judged(ver, model, "R2a", "A1", "x", st, ts) }
-	failed := clean("v2.1-aaaa+t3", "astra", 9)
+	failed := clean(now, "astra", 9)
 	failed.O.Set("error", py.String("timeout"))
 	for name, c := range map[string]struct {
 		other py.Value
 		shown int
 		done  bool
 	}{
-		"judged again":           {clean("v2.1-aaaa+t3", "astra", 9), 1, true},
-		"judged again by sol":    {clean("v2.1-aaaa+t3", "sol", 9), 1, true},
+		"judged again":           {clean(now, "astra", 9), 1, true},
+		"judged again by sol":    {clean(now, "sol", 9), 1, true},
 		"another model with t2":  {clean("v2.1-aaaa+t2", "sol", 1), 1, true},
 		"an earlier one with t2": {clean("v2.1-aaaa+t2", "astra", 1), 1, true},
 		"a failed new attempt":   {failed, 0, false},
@@ -68,7 +69,7 @@ func TestMisledRecordAmongOthers(t *testing.T) {
 		if len(got) != c.shown || len(got) == 1 && got[0].Get("run_id").S != c.other.Get("run_id").S {
 			t.Errorf("%s: %d shown, want %d (the other one)", name, len(got), c.shown)
 		}
-		if d := IsDoneAnyModel(DoneIDs(recs), "codex:s", "v2.1-aaaa+t3", st); d != c.done {
+		if d := IsDoneAnyModel(DoneIDs(recs), "codex:s", now, st); d != c.done {
 			t.Errorf("%s: done %v, want %v", name, d, c.done)
 		}
 	}

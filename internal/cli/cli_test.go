@@ -450,8 +450,11 @@ func TestDryRunShowsWhatWouldBeSent(t *testing.T) {
 		t.Fatalf("%d input files", len(files))
 	}
 	sys, _ := os.ReadFile(filepath.Join(dir, "system-prompt.md"))
-	// the reference's prompt (validated text) with the t2 summary-language change
-	if string(sys) != drift.SummaryLanguageT2(expectedFile(t, "system_prompt.txt")) {
+	rb, err := drift.LoadRubric(os.Getenv("LEEWAY_RUBRIC"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sys) != drift.BuildSystem(rb.Body, rb.Settings) {
 		t.Error("system prompt written differs from the judge's")
 	}
 }

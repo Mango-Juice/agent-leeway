@@ -169,7 +169,7 @@ func Summarize(records []py.Value, quoteChars int) py.Value {
 				omitted += int(n)
 			}
 		}
-		if isStrV(r.Get("rubric_source"), "custom") {
+		if Edited(r.Get("rubric_source").S, r.Get("rubric_version").S) {
 			nCustom++
 		}
 		if isStrV(r.Get("origin"), "uncertain") {

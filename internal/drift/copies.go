@@ -196,6 +196,8 @@ func Read(records []py.Value) func(key string) int {
 //     beside the copy's (standsBeside; then its judgment holds, whatever it found), or it names the same place.
 //   - Only what the window's messages gave rise to counts (inWindow).
 //
+// The events a record keeps apart (LeftOutField) are counted by the same rules.
+//
 // unplaced counts the findings shown (of the latest results, in the window) of copies whose place is not in the logs any
 // more: they stay.
 func (c *Copies) Results(records []py.Value, sel []Selected) (out []py.Value, unplaced int) {
@@ -237,10 +239,15 @@ func (c *Copies) Results(records []py.Value, sel []Selected) (out []py.Value, un
 	}
 	for _, r := range records {
 		if !GivenUp(r) { // it is shown nowhere, and without some finding it might not look given up any more
-			v, stored := c.by[r.Get("key").S], r.O
+			v, stored, w := c.by[r.Get("key").S], r.O, window[r.Get("key").S]
 			var noPlace map[int]bool
+			apart := r.Get(LeftOutField)
 			r, _, noPlace = without(v, r)
-			r = c.forReport(c.inWindow(r, window[r.Get("key").S]))
+			r = c.forReport(c.inWindow(r, w))
+			if apart.K == py.Arr {
+				a, _, _ := without(v, withField(r, "out", withField(py.Value{K: py.Obj, O: &py.Object{}}, "events", apart)))
+				r = withField(r, LeftOutField, c.inWindow(a, w).Get("out").Get("events"))
+			}
 			if v != nil && in[v] != nil && in[v].result.O == stored {
 				for i, e := range eventsOf(r.Get("out")) {
 					if noPlace[EventIdx(e, i)] {

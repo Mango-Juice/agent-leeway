@@ -2,7 +2,7 @@ The report's "did the agent do what you asked" result covers only 9 sessions. 2 
 
 Your AI coding agents, overall: POOR   (2025-12-21 – 2026-01-20)
 
-  Did what you asked    Too early  Serious misses in 6 of 7 sessions · Of 11 sessions, 9
+  Did what you asked    Too early  Serious misses in 5 of 7 sessions · Of 11 sessions, 9
   checked, 7 rated by AI · Rated from 10 such sessions.
   Money lost to habits  good fair [POOR]  $2.55 of $5.36 (at API list prices) · $2.06 less for
   Fair, $2.41 for Good
@@ -18,8 +18,8 @@ First habit to fix:
 
 Fixed in-session: 9 / 9 misses
 
-! Checked with your edited rubric v2.1-b636272b+t3; the validation figures in this report were
-measured with the bundled rubric v2.1-cf92779d
+! Checked with your edited rubric v2.1-b636272b+t4; the validation figures in this report were
+measured with rubric v2.1-cf92779d
 
 → <reports>/report-2026-01-20T0900.html
 

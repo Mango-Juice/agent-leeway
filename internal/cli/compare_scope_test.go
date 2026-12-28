@@ -255,7 +255,7 @@ func TestDeriveNotFromAGivenUpRun(t *testing.T) {
 	}
 	lines, rule := strings.Split(string(b), "\n"), regexp.MustCompile(`"rule": ?"R\w+"`)
 	i := slices.IndexFunc(lines, rule.MatchString)
-	lines[i] = strings.ReplaceAll(rule.ReplaceAllString(lines[i], `"rule": "R6c"`), "+t3", "+t2")
+	lines[i] = strings.ReplaceAll(rule.ReplaceAllString(lines[i], `"rule": "R6c"`), drift.CurrentRules, "v2.1-cf92779d+t2")
 	if r, err := py.Loads(lines[i]); err != nil || !drift.MisledByNoEdits(r) {
 		t.Fatalf("not a given-up judgment: %v %s", err, lines[i])
 	}
@@ -394,6 +394,22 @@ func TestTwoToolsCombination(t *testing.T) {
 	}
 	if s := run(day0.AddDate(0, 0, 5)); s == nil || s.Tool != "claude" || s.Pill || s.Other != "codex" || s.OtherWhy != "cmp_why_other_day" {
 		t.Errorf("different checks: %+v", s)
+	}
+	// Codex judged with other rules, the same ones in both periods: the two tools are not added up
+	other := t.TempDir()
+	then, now := rec("codex", day0, keys("codex", "then", 12), 6), rec("codex", d1, keys("codex", "now", 12), 2)
+	then.Rubric, now.Rubric = "r2", "r2"
+	appendChecks(other, d1, rec("claude", day0, keys("claude", "then", 12), 6), then, rec("claude", d1, keys("claude", "now", 12), 2), now)
+	curOther := slices.Clone(cur)
+	for i, r := range curOther {
+		if r.Tool == "codex" {
+			c := *r
+			c.RubricVersion = "r2"
+			curOther[i] = &c
+		}
+	}
+	if s, why := driftCompare(other, nil, src, &pipeline.Tables{}, drift.NewCopies(&pipeline.Tables{}), curOther, nil, d1, 720, map[string]int{}, "all", map[string]any{}); s != nil || why != "cmp_why_rules" {
+		t.Errorf("two tools, two versions of the rules: %+v %q", s, why)
 	}
 	// Codex alone is too small to compare and its judging model is a newer version: the sum has no card line either
 	c := t.TempDir()

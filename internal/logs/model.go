@@ -137,6 +137,9 @@ type Turn struct {
 	Noted bool
 	// Typed says that the user typed it while the agent worked (NoteTyped)
 	Typed bool
+	// Midway says that a Codex message came in the middle of a task, after an earlier one and after the agent had acted on
+	// that. Unlike a Typed one it was always a turn, so older judgments read it, only without the mark
+	Midway bool
 }
 
 // Commit is a commit hash printed by `git commit` in a session.

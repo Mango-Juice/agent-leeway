@@ -3,7 +3,7 @@ package assets
 
 import _ "embed"
 
-// Rubric is the bundled drift rubric (v2.1, English). Users can copy and edit it (`rubric --copy-to`).
+// Rubric is the bundled drift rubric (v2.2, English). Users can copy and edit it (`rubric --copy-to`).
 //
 //go:embed rubric.md
 var Rubric []byte

@@ -141,6 +141,8 @@ var Drift = map[string]string{
 	"plan_line":              "{n} sessions in the window; the {m} most recent not checked yet will be checked (one judge call per session). On a subscription this counts against your plan's usage; with an API key it costs about ${usd:.2f} at list prices.",
 	"cut_max":                "Only the {k} most recent of the {total} sessions not checked yet are taken (--max-sessions {k}; ties by session id). Check more with --max-sessions N, or --max-sessions 0 for all {total}.",
 	"cut_budget":             "--budget ${b:.2f} (API list-price equivalent) stops the run after about {m} of the {todo} sessions to check, most recent first (ties by session id). Raise it with --budget USD, or leave it out for no dollar limit.",
+	"earlier_rules":          "Of the {of} sessions already checked, {n} were judged with earlier rules ({v}). They keep their results and are not judged again. To judge them with the current rules, see the cost first: {cmd}",
+	"earlier_rules.one":      "Of the {of} sessions already checked, {n} was judged with earlier rules ({v}). It keeps its result and is not judged again. To judge it with the current rules, see the cost first: {cmd}",
 	"plan_again":             "Of all sessions still to check, {n} were checked before, but Leeway now reads their logs more accurately, so they need a new check.",
 	"plan_again.one":         "Of all sessions still to check, {n} was checked before, but Leeway now reads its log more accurately, so it needs a new check.",
 	"includes_notes":         "Each excerpt also includes the start of messages that programs put into the conversation, such as task notices and mail from other agents.",

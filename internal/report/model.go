@@ -66,6 +66,7 @@ type Record struct {
 	OmittedChars                      int
 	InstrWarning                      bool
 	Quotes, BadQuotes, Dropped        int
+	LeftOut, LeftOutSerious           int // events not counted, as nobody knows whether their rule stood then (drift.LeftOutField)
 	Defects, Weak                     int
 	Events                            []*Event
 }
@@ -221,21 +222,21 @@ type Finding struct {
 
 // Input is what the model is built from.
 type Input struct {
-	Leak          *leak.Report // nil: drift only
-	Records       []py.Value   // judged results (the latest per session is used)
-	Advice        *advice.Catalogue
-	Lang          string
-	Now           time.Time
-	Since, Until  time.Time // the period, used when Leak is nil
-	PricesRead    string
-	BundledRubric string
-	QuoteChars    int
-	Groups        []py.Value     // stored grouping records (drift.LoadGroups); empty = none
-	LeftOut       map[string]int // sessions of a tool in the window that were not selected for judging (tool -> count)
-	Tool          string         // the tool the report was asked for (--tool); "" = both
-	Unjudged      map[string]int // the asked-for tools' sessions in the window with no judged result (tool -> count)
-	OtherJudged   map[string]int // with Tool set: the other tool's judged sessions, left out of this report
-	Compare       *Compare       // the comparison with the previous period of the same length (nil: none)
+	Leak            *leak.Report // nil: drift only
+	Records         []py.Value   // judged results (the latest per session is used)
+	Advice          *advice.Catalogue
+	Lang            string
+	Now             time.Time
+	Since, Until    time.Time // the period, used when Leak is nil
+	PricesRead      string
+	ValidatedRubric string
+	QuoteChars      int
+	Groups          []py.Value     // stored grouping records (drift.LoadGroups); empty = none
+	LeftOut         map[string]int // sessions of a tool in the window that were not selected for judging (tool -> count)
+	Tool            string         // the tool the report was asked for (--tool); "" = both
+	Unjudged        map[string]int // the asked-for tools' sessions in the window with no judged result (tool -> count)
+	OtherJudged     map[string]int // with Tool set: the other tool's judged sessions, left out of this report
+	Compare         *Compare       // the comparison with the previous period of the same length (nil: none)
 	// StopRule says, per tool, that its user-level instruction file already has the "stop after two failures" rule
 	// (HasStopRule): the report then does not say to write it down
 	StopRule map[string]bool
@@ -262,23 +263,26 @@ type Model struct {
 	Compare                   *Compare
 	Setup                     []SetupItem // "Your setup" rows; set by the caller like Compare
 	Records                   []*Record
-	J                         int            // checked sessions (records)
-	Base                      int            // of them, those that count for the rating (Record.InBase); the rest could not be judged
-	Serious                   int            // of the base, the serious misses (Record.Serious)
-	Split                     [3]int         // of J, by Record.Split; they add up to J
-	FoundUnrated              int            // of Split[SplitFound], those outside the base
-	Outdated                  map[string]int // per tool: sessions left out until they are judged again (drift.Outdated); part of Unjudged
-	CheckedBefore             map[string]int // per tool: sessions whose check read none of the period, as they went on after it; part of Unjudged
-	InWindow                  int            // the period's sessions of the tools shown, checked or not (0: not known)
-	WentOn                    int            // checked sessions with later messages in the period that no check has read (drift.Copies.WentOn)
+	J                         int             // checked sessions (records)
+	Base                      int             // of them, those that count for the rating (Record.InBase); the rest could not be judged
+	Serious                   int             // of the base, the serious misses (Record.Serious)
+	Split                     [3]int          // of J, by Record.Split; they add up to J
+	FoundUnrated              int             // of Split[SplitFound], those outside the base
+	Outdated                  map[string]int  // per tool: sessions left out until they are judged again (drift.Outdated); part of Unjudged
+	CheckedBefore             map[string]int  // per tool: sessions whose check read none of the period, as they went on after it; part of Unjudged
+	InWindow                  int             // the period's sessions of the tools shown, checked or not (0: not known)
+	WentOn                    int             // checked sessions with later messages in the period that no check has read (drift.Copies.WentOn)
+	Rules                     drift.RulesNote // the rubric in use is an old copy, or some of J were judged with earlier rules (NoteRules)
+	EarlierCmd                string          // the command that judges them again
 	Verdicts                  []JudgeVerdicts
 	Leak                      []*Finding // the leak findings; the drift findings are the Story's (NewStory)
 	Quotes, Bad, Dropped      int
 	InstrCurrent              int
+	RuleLeft, RuleLeftSerious int // problems not counted (Record.LeftOut)
 	Masked                    int
 	Unplaced                  int // findings of copied conversations that may be counted twice (drift.Copies.Results)
 	RubricVersions, Custom    []string
-	Bundled                   string
+	Validated                 string
 	PartialSessions           int
 	OmittedChars              int
 	OriginUncertain           int
@@ -311,6 +315,7 @@ type JudgeVerdicts struct {
 	Tool, Tier string
 	Counts     map[string]int
 	Total      int
+	NotWith    []string // rules it judged some of them with that it was not measured with, though it was with others ("v2.2")
 }
 
 // TierCount is sessions per judging tier.
@@ -412,6 +417,14 @@ func readRecords(raw []py.Value, quoteChars int) (recs []*Record, masked int) {
 			Model: drift.ResultModel(r), RequestedTier: str(r.Get("requested_tier")),
 			Origin: str(r.Get("origin")), NoReaction: out.Get("no_user_reaction").Truthy(), InstrWarning: r.Get("instr_warning").Truthy(),
 			Quotes: num(r.Get("verify").Get("quotes")), BadQuotes: num(r.Get("verify").Get("bad_quotes")), Dropped: num(r.Get("dropped_events"))}
+		if l := r.Get(drift.LeftOutField); l.K == py.Arr {
+			rec.LeftOut = len(l.A)
+			for _, size := range drift.EffectiveSizes(l.A, th) {
+				if size == "major" {
+					rec.LeftOutSerious++
+				}
+			}
+		}
 		if p := r.Get("partial"); p.K == py.Obj {
 			rec.Partial, rec.OmittedChars = true, num(p.Get("omitted_chars"))
 		}
@@ -714,7 +727,7 @@ func Advise(f *Finding, cat *advice.Catalogue) {
 
 // NewModel assembles the model.
 func NewModel(in Input) *Model {
-	m := &Model{Lang: in.Lang, NSessions: -1, Bundled: in.BundledRubric, PricesRead: in.PricesRead, Advice: in.Advice}
+	m := &Model{Lang: in.Lang, NSessions: -1, Validated: in.ValidatedRubric, PricesRead: in.PricesRead, Advice: in.Advice}
 	from, to := in.Since, in.Until
 	if in.Leak != nil {
 		m.HasLeak = true
@@ -772,10 +785,15 @@ func NewModel(in Input) *Model {
 		if r.InstrWarning {
 			m.InstrCurrent++
 		}
+		m.RuleLeft += r.LeftOut
+		m.RuleLeftSerious += r.LeftOutSerious
 		if r.RubricVersion != "" {
 			vers[r.RubricVersion] = true
 		}
-		if r.RubricSource == "custom" {
+		if n := drift.RulesName(r.RubricVersion); r.RubricSource == "bundled" && !drift.MeasuredWith(r.Tool, r.Tier, n) && !slices.Contains(jv.NotWith, n) {
+			jv.NotWith = append(jv.NotWith, n)
+		}
+		if drift.Edited(r.RubricSource, r.RubricVersion) {
 			custom[r.RubricVersion] = true
 		}
 		if r.Partial {
@@ -834,4 +852,14 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(ks)
 	return ks
+}
+
+// NoteRules sets what the report says of the rules in use (rubricVer) and those the sessions were judged with. cmd judges
+// again the ones judged with earlier rules.
+func (m *Model) NoteRules(rubricVer, cmd string) {
+	var vers []string
+	for _, r := range m.Records {
+		vers = append(vers, r.RubricVersion)
+	}
+	m.Rules, m.EarlierCmd = drift.NoteOnRules(vers, rubricVer, false), cmd
 }

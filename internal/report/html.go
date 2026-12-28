@@ -367,8 +367,8 @@ func (s *Story) MethodRows() [][2]string {
 }
 
 // Notes are the facts about how this report was made that apply (edited rubric, partly judged sessions, unclear
-// origin, masked quotes, judge programs, old data); shown as one extra method row. Sessions left out are named once,
-// under the judges' results.
+// origin, today's instruction files, problems left out as they rest only on these, masked quotes, judge programs, old
+// data); shown as one extra method row. Sessions left out are named once, under the judges' results.
 func (s *Story) Notes() []string {
 	x, m := s.X, s.M
 	var out []string
@@ -384,6 +384,9 @@ func (s *Story) Notes() []string {
 	}
 	if m.InstrCurrent > 0 {
 		out = append(out, x.Tr("m_instr", "n", m.InstrCurrent))
+	}
+	if l := s.ruleLeftLine(); l != "" {
+		out = append(out, l)
 	}
 	if m.Masked > 0 {
 		out = append(out, x.Tr("m_masked", "n", m.Masked))
@@ -442,10 +445,35 @@ func (s *Story) LeftOutLines() []string {
 	return out
 }
 
-// leftOutShown are the LeftOutLines and the NotJudgedLine under the judges' results. With nothing judged, the line above
-// them says already that the sessions are not checked and how to do it.
+// earlierRulesLine says how many of the checked sessions were judged with earlier rules, "" when all or none were.
+func (s *Story) earlierRulesLine() string {
+	m := s.M
+	if m.Rules.N == 0 {
+		return ""
+	}
+	return s.T("earlier_rules", "n", m.Rules.N, "of", len(m.Records), "v", m.Rules.Names, "cmd", m.EarlierCmd)
+}
+
+// ruleLeftLine says how many problems were found and not counted, as nobody knows whether their rule stood then.
+func (s *Story) ruleLeftLine() string {
+	if s.M.RuleLeft == 0 {
+		return ""
+	}
+	serious := ""
+	if s.M.RuleLeftSerious > 0 {
+		serious = s.T("rule_left_serious", "m", s.M.RuleLeftSerious)
+	}
+	return s.T("rule_left", "n", s.M.RuleLeft, "serious", serious)
+}
+
+// leftOutShown are the line on earlier rules, the LeftOutLines and the NotJudgedLine under the judges' results. With
+// nothing judged, the line above them says already that the sessions are not checked and how to do it.
 func (s *Story) leftOutShown() []string {
-	out := s.LeftOutLines()
+	var out []string
+	if l := s.earlierRulesLine(); l != "" {
+		out = append(out, l)
+	}
+	out = append(out, s.LeftOutLines()...)
 	if l := s.NotJudgedLine(); l != "" && (s.DriftRun() || s.outdated() > 0) {
 		out = append(out, l)
 	}

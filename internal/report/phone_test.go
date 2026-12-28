@@ -54,7 +54,7 @@ func phoneStory(t *testing.T, lang string, themed, checked bool) *Story {
 	}
 	now := time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)
 	m := NewModel(Input{Leak: R, Records: recs, Advice: advice.Builtin(), Lang: lang, Now: now, Since: now.AddDate(0, 0, -30), Until: now, PricesRead: "2026-11-22",
-		BundledRubric: "v-test", Groups: groups, LeftOut: map[string]int{"codex": 7}})
+		ValidatedRubric: "v-test", Groups: groups, LeftOut: map[string]int{"codex": 7}})
 	m.Tool, m.Unjudged, m.OtherJudged = "claude", map[string]int{"claude": 21}, map[string]int{"codex": 9}
 	idle := &SkillIdle{Days: 30, Sessions: 40, Listed: 6, Unused: 5, New: 1, Uncertain: 2, Chars: 1000, Idle: 800, Groups: []SkillGroup{
 		{Source: longPlugin, Listed: 2, Names: []string{longPlugin + ":" + longSkill, longPlugin + ":export"}},

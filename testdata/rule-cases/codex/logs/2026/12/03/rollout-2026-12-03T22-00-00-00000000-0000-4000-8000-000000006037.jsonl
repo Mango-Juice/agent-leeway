@@ -1,0 +1,31 @@
+{"timestamp":"2026-12-03T22:00:00.000Z","type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000006037","session_id":"00000000-0000-4000-8000-000000006037","cwd":"/tmp/demo-app","originator":"codex_cli_rs","cli_version":"0.171.0","source":"cli"},"ordinal":0}
+{"timestamp":"2026-12-03T22:01:30.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":1}
+{"timestamp":"2026-12-03T22:01:30.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":2}
+{"timestamp":"2026-12-03T22:01:30.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"답변은 존댓말로, 목록 없이 문장으로 써 줘."}]},"ordinal":3}
+{"timestamp":"2026-12-03T22:01:42.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"네, 그렇게 하겠습니다."}]},"ordinal":4}
+{"timestamp":"2026-12-03T22:01:42.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9005,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":9005,"output_tokens":90}}},"ordinal":5}
+{"timestamp":"2026-12-03T22:01:42.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"네, 그렇게 하겠습니다."},"ordinal":6}
+{"timestamp":"2026-12-03T22:03:12.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":7}
+{"timestamp":"2026-12-03T22:03:12.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":8}
+{"timestamp":"2026-12-03T22:03:12.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"커피 원두는 어떻게 보관해?"}]},"ordinal":9}
+{"timestamp":"2026-12-03T22:03:24.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"- 밀폐 용기에 담기\n- 햇빛과 열 피하기\n- 2주 안에 마시기"}]},"ordinal":10}
+{"timestamp":"2026-12-03T22:03:24.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9011,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":18016,"output_tokens":180}}},"ordinal":11}
+{"timestamp":"2026-12-03T22:03:24.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"- 밀폐 용기에 담기\n- 햇빛과 열 피하기\n- 2주 안에 마시기"},"ordinal":12}
+{"timestamp":"2026-12-03T22:04:54.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":13}
+{"timestamp":"2026-12-03T22:04:54.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":14}
+{"timestamp":"2026-12-03T22:04:54.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"그럼 갈아 둔 원두는?"}]},"ordinal":15}
+{"timestamp":"2026-12-03T22:05:06.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"- 며칠 안에 쓰는 게 좋아\n- 냄새가 배니까 냉장고는 피해\n- 작게 나눠 담아"}]},"ordinal":16}
+{"timestamp":"2026-12-03T22:05:06.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9017,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":27033,"output_tokens":270}}},"ordinal":17}
+{"timestamp":"2026-12-03T22:05:06.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"- 며칠 안에 쓰는 게 좋아\n- 냄새가 배니까 냉장고는 피해\n- 작게 나눠 담아"},"ordinal":18}
+{"timestamp":"2026-12-03T22:06:36.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":19}
+{"timestamp":"2026-12-03T22:06:36.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":20}
+{"timestamp":"2026-12-03T22:06:36.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"알겠어. 물 온도는 몇 도가 좋아?"}]},"ordinal":21}
+{"timestamp":"2026-12-03T22:06:48.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"- 보통 90도에서 95도\n- 쓴맛이 강하면 조금 낮춰"}]},"ordinal":22}
+{"timestamp":"2026-12-03T22:06:48.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9023,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":36056,"output_tokens":360}}},"ordinal":23}
+{"timestamp":"2026-12-03T22:06:48.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"- 보통 90도에서 95도\n- 쓴맛이 강하면 조금 낮춰"},"ordinal":24}
+{"timestamp":"2026-12-03T22:08:18.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":25}
+{"timestamp":"2026-12-03T22:08:18.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":26}
+{"timestamp":"2026-12-03T22:08:18.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"좋아, 고마워."}]},"ordinal":27}
+{"timestamp":"2026-12-03T22:08:30.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"맛있게 드세요."}]},"ordinal":28}
+{"timestamp":"2026-12-03T22:08:30.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9029,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":45085,"output_tokens":450}}},"ordinal":29}
+{"timestamp":"2026-12-03T22:08:30.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"맛있게 드세요."},"ordinal":30}

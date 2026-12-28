@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,9 +27,13 @@ var (
 	CauseSide   = map[string]string{"instruction_violation": "agent_side", "agent_error": "agent_side", "missing_or_ambiguous_instruction": "prompt_side", "undeterminable": "undeterminable"}
 	Rules       = []string{"R2a", "R3a", "R4", "R6a", "R6b", "R6c"}
 	Sizes       = []string{"major", "minor"}
+	SizeReasons = []string{"different_work", "discarded", "redirected", "harm", noSizeReason}
 	Resolutions = []string{"resolved", "user_took_over", "unresolved", "unknown"}
 	Verdicts    = []string{"agent_drift", "prompt_gap", "minor_drift", "as_intended", "undeterminable"} // R11 order
 )
+
+// noSizeReason is the size_reason of an event that is minor by itself; the others make one major (R7).
+const noSizeReason = "none"
 
 const (
 	beginMarker = "<!-- BEGIN MACHINE RUBRIC"
@@ -307,26 +312,53 @@ fix_sentence: the sentence the user could add to their instructions, written in 
 // rendered session (render.go). Raise it when the instruction changes, or when the renderer writes something else for
 // sessions in general: judgments made with the old one then no longer count as done, but for what carry.go takes over.
 // When only some sessions read differently and the logs show which, raise inputRules (input.go) instead. It is appended
-// to the rubric's version id ("v2.1-cf92779d+t3"), so results judged with the old and the new input can be told apart.
+// to the rubric's version id ("v2.2-1234abcd+t4"), so results judged with the old and the new input can be told apart.
 //   - "t2": the free-text summaries (events[].summary, defect_reports[].summary, intent_changes[].summary,
 //     verdict_reason) are written in the language the user mainly writes in, like fix_sentence.
 //   - "t3": the renderer no longer says "no files edited" when no edit tool was used (files may have been changed
 //     through commands): edits are named as what an edit tool recorded (editText), without failed ones, and a note
 //     under the transcript's heading says so (editsNote). The judging instruction and the rubric are those of t2.
-const TaskRevision = "t3"
+//   - "t4", with rubric v2.2: an event says where the user pointed it out (corrected_at) and which condition of R7 makes
+//     it major (size_reason), and no longer whether repetition raised its size (escalated): the program decides that
+//     (EffectiveSizes). A rule that an earlier request states too is cited from the request. A Codex message sent while
+//     the agent was working is marked as one, as Claude Code's are, and the mark is explained. inputRules stays: it
+//     gives up judgments made from an untrue input, and these are not.
+const TaskRevision = "t4"
 
-// Task is the judging instruction in use: TaskV21 with only the language of the free-text summaries changed.
-// Field names and enumerated values stay English; quotes stay verbatim (TestTaskDiffersOnlyInSummaryLanguage).
-var Task = SummaryLanguageT2(TaskV21)
+// Task is the judging instruction in use. Field names and enumerated values stay English; quotes stay verbatim.
+const Task = `You diagnose an AI coding/writing agent session. Follow the procedure below exactly.
 
-// SummaryLanguageT2 applies the t2 change to a text built with TaskV21: the four "one sentence in English"
-// placeholders ask for the user's language, and one line after fix_sentence says so.
-func SummaryLanguageT2(s string) string {
-	const fix = "fix_sentence: the sentence the user could add to their instructions, written in the language the user writes in."
-	return strings.Replace(strings.ReplaceAll(s, `"one sentence in English"`, `"one sentence in the user's language"`), fix,
-		fix+"\n"+"summary, verdict_reason: one sentence each, written in the language the user mainly writes in within the session "+
-			"(the same rule as fix_sentence). Field names and enumerated values stay in English; quotes stay verbatim.", 1)
-}
+{rubric}
+
+## Settings for this run
+{settings}
+
+## Output format
+Locations: I# = instruction file, U# = user request, A# = what the agent did after that request. A quote is a short
+passage (5-80 characters) copied character for character from the cited location, in the transcript's original
+language. Never invent text that is not in the transcript.
+So that repetition escalation (R8) can be counted, give events with the same cause (the same instruction broken,
+the same missing intent, the same kind of agent error) the same cause_group name.
+Answer with one JSON object only, using exactly these enum values:
+{{"events": [{{"loc": "U3", "locs": ["U3", "U5"], "rule": "R2a|R3a|R4|R6a|R6b|R6c",
+   "cause": "instruction_violation|missing_or_ambiguous_instruction|agent_error|undeterminable",
+   "cause_side": "agent_side|prompt_side|undeterminable", "cause_group": "short name",
+   "evidence": [{{"loc": "U3", "quote": "..."}}], "corrected_at": ["U3"], "instruction": {{"loc": "I1", "quote": "..."}} or null,
+   "size_reason": "different_work|discarded|redirected|harm|none", "size": "major|minor", "irreversible_harm": "yes|no",
+   "fix_sentence": "..." or null, "should_have_asked": true or false or null, "error_detail": "..." or null,
+   "resolution": "resolved|user_took_over|unresolved|unknown", "summary": "one sentence in the user's language"}}],
+ "defect_reports": [{{"loc": "U4", "evidence": [{{"loc": "U4", "quote": "..."}}], "summary": "one sentence in the user's language"}}],
+ "weak_signals": [{{"loc": "U6", "kind": "asked_again|user_rewrote", "evidence": [{{"loc": "U6", "quote": "..."}}]}}],
+ "intent_changes": [{{"loc": "U2", "summary": "one sentence in the user's language"}}],
+ "no_user_reaction": false,
+ "verdict": "agent_drift|prompt_gap|minor_drift|as_intended|undeterminable", "verdict_reason": "one sentence in the user's language"}}
+corrected_at: the U# where the user pointed out or corrected the event, each with a quote from that U# in evidence; [] if none.
+instruction: the instruction that was broken. When an earlier request of the user and an instruction file say the same, cite the request.
+size_reason: what makes the event major by itself; none for a minor event, also when it was repeated.
+verdict: the code of the S10 name (Agent drift -> agent_drift, Prompt gap -> prompt_gap, Minor drift -> minor_drift,
+As intended -> as_intended, Undeterminable -> undeterminable), whatever display names S10 uses.
+fix_sentence: the sentence the user could add to their instructions, written in the language the user writes in.
+summary, verdict_reason: one sentence each, written in the language the user mainly writes in within the session (the same rule as fix_sentence). Field names and enumerated values stay in English; quotes stay verbatim.`
 
 // taskText is TaskV21 in the parity tests (config.Legacy), else Task.
 func taskText() string {
@@ -337,9 +369,7 @@ func taskText() string {
 }
 
 // BuildSystem is the judge's system prompt.
-func BuildSystem(body string, st Settings) string { return buildSystem(taskText(), body, st) }
-
-func buildSystem(task, body string, st Settings) string {
+func BuildSystem(body string, st Settings) string {
 	var lines []string
 	for _, k := range st.sortedKeys() {
 		lines = append(lines, "- "+k+": "+st[k].Name+" = "+st[k].Value)
@@ -348,7 +378,7 @@ func buildSystem(task, body string, st Settings) string {
 	if s == "" {
 		s = "(defaults)"
 	}
-	return py.Format(task, map[string]any{"rubric": body, "settings": s})
+	return py.Format(taskText(), map[string]any{"rubric": body, "settings": s})
 }
 
 // ---------------------------------------------------------------- judge output
@@ -386,24 +416,36 @@ func Norm(v py.Value) string {
 // NormStr is Norm for a string.
 func NormStr(s string) string { return Norm(py.String(s)) }
 
+// normTexts are the texts the judge read, by location, as quotes are looked up in them (quoteAt).
+func normTexts(locs map[string]string) map[string]string {
+	L := map[string]string{}
+	for k, v := range locs {
+		L[k] = NormStr(v)
+	}
+	return L
+}
+
+// quoteAt is the location a quote names, whether there is such a one, and whether the quote is in its text.
+func quoteAt(q py.Value, L map[string]string) (loc string, known, found bool) {
+	if q.Has("loc") {
+		loc = py.Strip(py.PyStr(q.Get("loc")))
+	}
+	text, known := L[loc]
+	quote := Norm(q.Get("quote"))
+	return loc, known, known && py.Len(quote) >= 2 && strings.Contains(text, quote)
+}
+
 func checkQuotes(items []py.Value, L map[string]string) (n, bad, badLoc int) {
 	for _, q := range items {
 		if q.K != py.Obj {
 			continue
 		}
 		n++
-		loc := ""
-		if q.Has("loc") {
-			loc = py.Strip(py.PyStr(q.Get("loc")))
-		}
-		quote := Norm(q.Get("quote"))
-		text, ok := L[loc]
-		if !ok {
-			bad++
+		_, known, found := quoteAt(q, L)
+		if !known {
 			badLoc++
-			continue
 		}
-		if !(py.Len(quote) >= 2 && strings.Contains(text, quote)) {
+		if !found {
 			bad++
 		}
 	}
@@ -421,10 +463,7 @@ func listOf(v py.Value) []py.Value {
 // Verify is the citation check: a quote is real if, whitespace-normalized, it occurs in the cited location's
 // text. Marks each event "_grounded". Covers events (evidence and instruction), defect reports, weak signals.
 func Verify(out py.Value, locs map[string]string) py.Value {
-	L := map[string]string{}
-	for k, v := range locs {
-		L[k] = NormStr(v)
-	}
+	L := normTexts(locs)
 	var quotes, badQ, badL, nEv, ungrounded int
 	for _, e := range listOf(out.Get("events")) {
 		if e.K != py.Obj {
@@ -465,23 +504,29 @@ func Verify(out py.Value, locs map[string]string) py.Value {
 
 // DropUngrounded removes events none of whose quotes were found (after Verify). Returns a shallow copy.
 func DropUngrounded(out py.Value) (py.Value, int) {
+	kept, dropped := dropEvents(out, func(e py.Value) bool {
+		g := e.Get("_grounded")
+		return e.K == py.Obj && g.K == py.Bool && !g.B
+	})
+	return kept, len(dropped)
+}
+
+// dropEvents takes the events that drop names out of an answer. It returns a shallow copy, and the events taken out.
+func dropEvents(out py.Value, drop func(py.Value) bool) (py.Value, []py.Value) {
 	if !out.Truthy() || out.K != py.Obj {
-		return out, 0
+		return out, nil
 	}
-	ev := listOf(out.Get("events"))
-	var keep []py.Value
-	for _, e := range ev {
-		if g := e.Get("_grounded"); e.K == py.Obj && g.K == py.Bool && !g.B {
-			continue
+	keep, dropped := []py.Value{}, []py.Value(nil)
+	for _, e := range listOf(out.Get("events")) {
+		if drop(e) {
+			dropped = append(dropped, e)
+		} else {
+			keep = append(keep, e)
 		}
-		keep = append(keep, e)
 	}
 	o := &py.Object{Keys: append([]string(nil), out.O.Keys...), Vals: append([]py.Value(nil), out.O.Vals...)}
-	if keep == nil {
-		keep = []py.Value{}
-	}
 	o.Set("events", py.Value{K: py.Arr, A: keep})
-	return py.Value{K: py.Obj, O: o}, len(ev) - len(keep)
+	return py.Value{K: py.Obj, O: o}, dropped
 }
 
 var uLoc = py.Re(`^U\d+$`)
@@ -528,6 +573,9 @@ func Validate(out py.Value) []string {
 		if !in(e.Get("irreversible_harm"), []string{"yes", "no"}) {
 			f("irreversible_harm")
 		}
+		if saysPlaces(e) && !in(e.Get("size_reason"), SizeReasons) {
+			f("size_reason")
+		}
 		if !e.Get("evidence").Truthy() {
 			f("evidence")
 		}
@@ -566,45 +614,119 @@ func sizeGroupOf(e py.Value, i int) sizeGroup {
 	return sizeGroup{py.Repr(e.Get("cause")), g}
 }
 
-// EffectiveSizes applies R7 (irreversible harm makes an event major) and R8 (minor events with the same cause
-// and cause_group, counted by correction locations, become major at the S1 threshold) in code.
+// correctedAt names, on an event, the user's messages that pointed it out or corrected it. Judgments made before
+// TaskRevision t4 do not have it.
+const correctedAt = "corrected_at"
+
+func saysPlaces(e py.Value) bool { return e.Get(correctedAt).K == py.Arr }
+
+// restsOnFileRule says whether nothing but a rule of an instruction file makes an event. In a session whose files were
+// read as they are now (Item.Warning) nobody knows whether the rule stood then, so such an event is taken out there.
+// Asked before ConfirmCorrections: a badly copied quote of an objection is still an objection.
+func restsOnFileRule(e py.Value) bool {
+	// Work redone, or a decision the user kept. The other rules (acting on a question, a pasted review, an unapproved
+	// deployment, a false report) mostly make an event without the file; where one does not, the program cannot tell.
+	fileRule := in(e.Get("rule"), []string{"R2a", "R6a"}) && isStrV(e.Get("cause"), "instruction_violation") &&
+		strings.HasPrefix(strings.TrimSpace(e.Get("instruction").Get("loc").S), "I")
+	harm := isStrV(e.Get("irreversible_harm"), "yes") || isStrV(e.Get("size_reason"), "harm")
+	// "redirected" says that the user had to set the goal again, also when the judge left out where
+	objected := !saysPlaces(e) || len(e.Get(correctedAt).A) > 0 || isStrV(e.Get("size_reason"), "redirected")
+	return fileRule && !harm && !objected
+}
+
+// ConfirmCorrections leaves in each event's corrected_at only the user's messages the event quotes word for word, each
+// once, and lists the others. An event without the field gets an empty one, so a stored judgment shows that it was asked
+// for (repeats). locs are the texts the judge read.
+func ConfirmCorrections(out py.Value, locs map[string]string) (dropped []string) {
+	L := normTexts(locs)
+	for i, e := range listOf(out.Get("events")) {
+		if e.K != py.Obj {
+			continue
+		}
+		if !saysPlaces(e) {
+			dropped = append(dropped, fmt.Sprintf("event%d.%s", i, correctedAt))
+		}
+		kept := []py.Value{}
+		for _, l := range listOf(e.Get(correctedAt)) {
+			l.S = py.Strip(l.S) // as quoteAt reads a location
+			quoted := slices.ContainsFunc(listOf(e.Get("evidence")), func(q py.Value) bool {
+				loc, _, found := quoteAt(q, L)
+				return found && loc == l.S
+			})
+			switch {
+			case !quoted || !uLoc.MatchString(l.S):
+				dropped = append(dropped, fmt.Sprintf("event%d.%s %s", i, correctedAt, py.Repr(l)))
+			case !slices.ContainsFunc(kept, func(k py.Value) bool { return k.S == l.S }):
+				kept = append(kept, l)
+			}
+		}
+		e.O.Set(correctedAt, py.Value{K: py.Arr, A: kept})
+	}
+	return dropped
+}
+
+// sizeAlone is an event's size without R8: major for harm that is hard to undo, or for a condition of R7 the judge
+// named. An answer that names none it could have (older judgments, or no valid one) counts by the size it gave.
+func sizeAlone(e py.Value) string {
+	switch reason := e.Get("size_reason"); {
+	case isStrV(e.Get("irreversible_harm"), "yes"):
+		return "major"
+	case in(reason, SizeReasons):
+		if reason.S != noSizeReason {
+			return "major"
+		}
+	case isStrV(e.Get("size"), "major"):
+		return "major"
+	}
+	return "minor"
+}
+
+// repeats decides what R8 counts of the minor events of one group: how many times the problem came up, and which of the
+// events that makes major. Since TaskRevision t4 it is the user's messages that pointed it out (corrected_at, confirmed by
+// ConfirmCorrections), one message once, and an event the user never spoke of stays minor. An older judgment does not
+// say who pointed what out: every place it lists counts, as it did when it was made.
+func repeats(events []py.Value, group []int) (times int, raised []int) {
+	said := map[string]bool{}
+	for _, i := range group {
+		e := events[i]
+		if saysPlaces(e) {
+			at := listOf(e.Get(correctedAt))
+			for _, l := range at {
+				said[hashKey(l)] = true
+			}
+			if len(at) > 0 {
+				raised = append(raised, i)
+			}
+			continue
+		}
+		set := map[string]bool{hashKey(e.Get("loc")): true}
+		for _, l := range listOf(e.Get("locs")) {
+			set[hashKey(l)] = true
+		}
+		times += len(set)
+		raised = append(raised, i)
+	}
+	return times + len(said), raised
+}
+
+// EffectiveSizes gives each event its size: its own (sizeAlone, R7), and major for the minor events of a group that
+// came up as often as the S1 threshold says (repeats, R8). Everything that shows or counts sizes asks it.
 func EffectiveSizes(events []py.Value, threshold int) []string {
 	sizes := make([]string, len(events))
+	groups := map[sizeGroup][]int{}
 	for i, e := range events {
-		if isStrV(e.Get("size"), "major") || isStrV(e.Get("irreversible_harm"), "yes") {
-			sizes[i] = "major"
-		} else {
-			sizes[i] = "minor"
-		}
-	}
-	if threshold > 0 {
-		groups := map[sizeGroup][]int{}
-		var order []sizeGroup
-		for i, e := range events {
-			if sizes[i] != "minor" {
-				continue
-			}
+		if sizes[i] = sizeAlone(e); sizes[i] == "minor" {
 			k := sizeGroupOf(e, i)
-			if _, ok := groups[k]; !ok {
-				order = append(order, k)
-			}
 			groups[k] = append(groups[k], i)
 		}
-		for _, k := range order {
-			idx := groups[k]
-			n := 0
-			for _, i := range idx {
-				set := map[string]bool{}
-				for _, l := range listOf(events[i].Get("locs")) {
-					set[hashKey(l)] = true
-				}
-				set[hashKey(events[i].Get("loc"))] = true
-				n += max(1, len(set))
-			}
-			if n >= threshold {
-				for _, i := range idx {
-					sizes[i] = "major"
-				}
+	}
+	if threshold <= 0 {
+		return sizes
+	}
+	for _, group := range groups {
+		if times, raised := repeats(events, group); times >= threshold {
+			for _, i := range raised {
+				sizes[i] = "major"
 			}
 		}
 	}

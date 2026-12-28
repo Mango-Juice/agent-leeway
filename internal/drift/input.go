@@ -274,6 +274,7 @@ func (c *Copies) requestsRead(r py.Value, s Selected) (read, unread int) {
 
 // notEscalated are events, those of the cut groups without the size the judge gave them only because the problem came up
 // again and again (R8): what is left of the times decides that anew (EffectiveSizes).
+// Only judgments made before TaskRevision t4 have escalated.
 func notEscalated(events []py.Value, cut map[sizeGroup]bool) []py.Value {
 	out := slices.Clone(events)
 	for i, e := range out {
@@ -319,6 +320,9 @@ func withinWindow(e py.Value, turns []pipeline.TurnRow, s Selected) (_ py.Value,
 	}
 	if len(in) < len(listOf(e.Get("locs"))) {
 		e = withField(e, "locs", arrOf(in))
+	}
+	if saysPlaces(e) {
+		e = withField(e, correctedAt, arrOf(slices.DeleteFunc(slices.Clone(listOf(e.Get(correctedAt))), func(l py.Value) bool { return !keep(l) })))
 	}
 	quotes := slices.DeleteFunc(slices.Clone(listOf(e.Get("evidence"))), func(q py.Value) bool {
 		n := requestNo(q.Get("loc").S)
@@ -380,6 +384,10 @@ const (
 	CutField    = "cut"
 	SaidAtField = "said_at"
 )
+
+// LeftOutField holds, on a record, the events taken out of the answer because nobody knows whether their rule stood when
+// the session ran (restsOnFileRule).
+const LeftOutField = "unsure_rule_events"
 
 var pastedText = regexp.MustCompile(`(?s)<pasted_content[^>]*>.*?</pasted_content[^>]*>`)
 

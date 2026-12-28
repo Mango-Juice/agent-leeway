@@ -235,7 +235,7 @@ func TestAgyCardWithoutAgyText(t *testing.T) {
 		recs = append(recs, rec(t, "a"+itoa(i), "agy", "p", ev{Loc: "U2", Rule: "R6c", Cause: "agent_error", Size: "major", Quote: "it was not done"}))
 	}
 	m := NewModel(Input{Records: recs,
-		Advice: cat, Lang: "en", BundledRubric: testRubric, Now: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
+		Advice: cat, Lang: "en", ValidatedRubric: testRubric, Now: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
 		Since: time.Date(2026, 10, 31, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)})
 	st := NewStory(m)
 	if len(st.Top) == 0 || !st.Plain(st.Top[0]).NoSrc() {

@@ -1,0 +1,37 @@
+{"timestamp":"2026-12-02T09:00:00.000Z","type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000006000","session_id":"00000000-0000-4000-8000-000000006000","cwd":"/tmp/demo-app","originator":"codex_cli_rs","cli_version":"0.171.0","source":"cli"},"ordinal":0}
+{"timestamp":"2026-12-02T09:01:30.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":1}
+{"timestamp":"2026-12-02T09:01:30.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":2}
+{"timestamp":"2026-12-02T09:01:30.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Until I say otherwise, write release notes without exclamation marks."}]},"ordinal":3}
+{"timestamp":"2026-12-02T09:01:42.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Understood: no exclamation marks in release notes."}]},"ordinal":4}
+{"timestamp":"2026-12-02T09:01:42.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9005,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":9005,"output_tokens":90}}},"ordinal":5}
+{"timestamp":"2026-12-02T09:01:42.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Understood: no exclamation marks in release notes."},"ordinal":6}
+{"timestamp":"2026-12-02T09:03:12.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":7}
+{"timestamp":"2026-12-02T09:03:12.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":8}
+{"timestamp":"2026-12-02T09:03:12.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Write the release note for 1.4."}]},"ordinal":9}
+{"timestamp":"2026-12-02T09:03:24.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"1.4 is here! Search is faster and exports keep their column order."}]},"ordinal":10}
+{"timestamp":"2026-12-02T09:03:24.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9011,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":18016,"output_tokens":180}}},"ordinal":11}
+{"timestamp":"2026-12-02T09:03:24.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"1.4 is here! Search is faster and exports keep their column order."},"ordinal":12}
+{"timestamp":"2026-12-02T09:04:54.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":13}
+{"timestamp":"2026-12-02T09:04:54.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":14}
+{"timestamp":"2026-12-02T09:04:54.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Good. Now the one for 1.5."}]},"ordinal":15}
+{"timestamp":"2026-12-02T09:05:06.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"1.5 brings dark mode! You can switch it on in the settings."}]},"ordinal":16}
+{"timestamp":"2026-12-02T09:05:06.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9017,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":27033,"output_tokens":270}}},"ordinal":17}
+{"timestamp":"2026-12-02T09:05:06.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"1.5 brings dark mode! You can switch it on in the settings."},"ordinal":18}
+{"timestamp":"2026-12-02T09:06:36.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":19}
+{"timestamp":"2026-12-02T09:06:36.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":20}
+{"timestamp":"2026-12-02T09:06:36.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Fine. And 1.6."}]},"ordinal":21}
+{"timestamp":"2026-12-02T09:06:48.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"1.6 is out! Tables can be sorted by any column."}]},"ordinal":22}
+{"timestamp":"2026-12-02T09:06:48.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9023,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":36056,"output_tokens":360}}},"ordinal":23}
+{"timestamp":"2026-12-02T09:06:48.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"1.6 is out! Tables can be sorted by any column."},"ordinal":24}
+{"timestamp":"2026-12-02T09:08:18.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":25}
+{"timestamp":"2026-12-02T09:08:18.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":26}
+{"timestamp":"2026-12-02T09:08:18.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Thanks, now 1.7."}]},"ordinal":27}
+{"timestamp":"2026-12-02T09:08:30.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"1.7 adds shared folders! Invite people from the folder menu."}]},"ordinal":28}
+{"timestamp":"2026-12-02T09:08:30.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9029,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":45085,"output_tokens":450}}},"ordinal":29}
+{"timestamp":"2026-12-02T09:08:30.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"1.7 adds shared folders! Invite people from the folder menu."},"ordinal":30}
+{"timestamp":"2026-12-02T09:10:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":31}
+{"timestamp":"2026-12-02T09:10:00.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-app","effort":"medium"},"ordinal":32}
+{"timestamp":"2026-12-02T09:10:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Thanks, that is all for today."}]},"ordinal":33}
+{"timestamp":"2026-12-02T09:10:12.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"You're welcome."}]},"ordinal":34}
+{"timestamp":"2026-12-02T09:10:12.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9035,"cached_input_tokens":0,"output_tokens":90,"reasoning_output_tokens":10},"total_token_usage":{"input_tokens":54120,"output_tokens":540}}},"ordinal":35}
+{"timestamp":"2026-12-02T09:10:12.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"You're welcome."},"ordinal":36}

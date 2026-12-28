@@ -254,9 +254,11 @@ func parseCodex(path string) (*File, error) {
 			b.codexTurn(p, tsOf(ts))
 		case isStr(pt, "turn_aborted"):
 			b.meta.nAborted++
+			b.taskOver()
 			b.turn(Turn{TS: tsOf(ts), Kind: "interrupt"})
 		case isStr(pt, "task_complete"):
 			b.working = false
+			b.taskOver()
 			if p.Get("last_agent_message").Truthy() {
 				b.meta.hasFinalMsg = true
 			}

@@ -72,7 +72,7 @@ func addDrift(fs *flag.FlagSet, o *driftOpts) {
 	fs.StringVar(&o.grouping, "grouping", "", "turn the grouping step on or off per tool, e.g. claude=off or codex=off (default: on for both; settings.json \"grouping\")")
 	fs.BoolVar(&o.noGroup, "no-grouping", false, "skip the grouping step (after judging, one call per provider that groups the problems by meaning)")
 	fs.BoolVar(&o.agyUnlock, "agy-unlock", false, "record that agy judging is allowed again after it was refused because a judge run ran a tool or ran in another permission mode (check why first), then end: nothing is judged in the same command, and not with --dry-run")
-	fs.BoolVar(&o.recheck, "recheck", false, "check sessions again with this model even if another model already checked them under the same rubric (by default a session is checked once, whatever model)")
+	fs.BoolVar(&o.recheck, "recheck", false, "check sessions again that only another model or Leeway's earlier rules checked (by default a session is checked once); those this model already checked under the current rules are skipped")
 	fs.BoolVar(&o.debugLog, "debug-log", false, "write a diagnostics file of the judge calls (CLI version, arguments, exit status, stderr, event types; no prompt or session text) under the cache folder; also LEEWAY_DEBUG=1")
 	fs.StringVar(&o.writeInputs, "write-inputs", "", "write the exact judge input of each session (and the system prompt) to this folder, to read before agreeing")
 	fs.DurationVar(&o.timeout, "timeout", drift.DefaultTimeout, "time limit per judge call (the call and everything it started are ended)")
@@ -715,6 +715,9 @@ func (r *driftRun) printPlan() (int, bool) {
 		}
 		say(errw, fmtT(T[key], "tool", messages.Tool[t], "name", modelLabel(judgeProvider(tier), tier)))
 	}
+	if l := r.earlierLine(); l != "" {
+		say(errw, l)
+	}
 	if n := countTool(todo, "agy"); n > 0 { // where Antigravity CLI sessions go, and what that means (consent text)
 		if p := judgeProvider(tiers["agy"]); p == "agy" { // chosen by the user: the check note first, every time
 			say(errw, T["agy_notice"]+" "+fmtT(T["agy_consent_agy"], "n", n))
@@ -765,6 +768,36 @@ func (r *driftRun) printPlan() (int, bool) {
 		say(errw, note)
 	}
 	return 0, false
+}
+
+// earlierLine says how many of the sessions already checked were judged with earlier rules, as this run adds results of
+// the rules in use to them, or that the rubric in use is an old copy; "" when this run adds none, or judges all of those
+// again (--recheck).
+func (r *driftRun) earlierLine() string {
+	if len(r.todo) == 0 {
+		return ""
+	}
+	todo := map[string]bool{}
+	for _, it := range r.todo {
+		todo[it.Key] = true
+	}
+	done := drift.DoneIDs(r.results())
+	var vers []string
+	for _, x := range drift.Latest(drift.ResultsOf(r.results(), r.all)) {
+		if k := x.Get("key").S; !todo[k] && drift.IsDoneAnyModel(done, k, r.rb.Version, r.rb.Settings) { // not one a later run judges
+			vers = append(vers, x.Get("rubric_version").S)
+		}
+	}
+	note, key := drift.NoteOnRules(vers, r.rb.Version, true), "earlier_rules"
+	switch {
+	case note.Copy != "":
+		return fmtT(messages.ReportText[config.Language(r.o.lang)]["w_old_rubric"], "v", note.Copy) + "."
+	case note.N == 0:
+		return ""
+	case note.N == 1:
+		key += ".one"
+	}
+	return fmtT(r.T[key], "n", note.N, "of", len(vers), "v", note.Names, "cmd", recheckCmd(r.o))
 }
 
 // countTools counts the window's sessions per tool, and sets leftOut: those of the tools --tool leaves out.
@@ -1025,6 +1058,7 @@ func (r *driftRun) printSummary() {
 		if !config.Legacy {
 			m := newModel(nil, recs, config.Language(o.lang), now, since, 0, shownGroups(drift.MarkFileRules(drift.LoadGroups(cache), all), recs, groupOn), leftOut, errw)
 			m.InWindow = len(sel)
+			m.NoteRules(r.rb.Version, recheckCmd(o))
 			say(out, "")
 			fmt.Fprint(out, py.ReplaceSurrogates(report.Terminal(m, "", ""), "�"))
 		} else {
@@ -1177,6 +1211,9 @@ func cmdReport(args []string, out, errw io.Writer) int {
 	m := newModel(x.R, recs, config.Language(o.lang), now, since, *quoteChars, shownGroups(drift.MarkFileRules(drift.LoadGroups(o.cacheDir()), all), recs, groupOn), nil, errw)
 	m.Tool, m.Unjudged, m.OtherJudged, m.Unplaced = o.tool, unjudged, otherJudged, unplaced
 	m.Outdated, m.CheckedBefore, m.InWindow = outdated, checkedBefore, inWindow
+	if rb, err := loadRubric(&o); err == nil {
+		m.NoteRules(rb.Version, recheckCmd(&o))
+	}
 	ended, _ := drift.WithoutCaller(sel, drift.CallerKeys(tb, drift.CallerIDs(os.Getenv)))
 	m.WentOn = copies.WentOn(read, ended)
 	if o.tool == "" && o.project == "" && !o.includeAuto { // the check is then for every session with a request of the person
@@ -1473,12 +1510,11 @@ func givenFlags(fs *flag.FlagSet, skip map[string]bool) [][2]string {
 }
 
 // followUp is the dry run to repeat with another model: every option the user gave, --model merged, without
-// --yes (the user agrees after seeing it).
-func followUp(o *driftOpts, model string) string {
+// --yes (the user agrees after seeing it) and the options in without.
+func followUp(o *driftOpts, model string, without ...string) string {
 	a := []string{"agent-leeway", "drift", "--dry-run"}
 	for _, f := range o.setFlags {
-		switch f[0] {
-		case "yes", "dry-run", "model":
+		if slices.Contains([]string{"yes", "dry-run", "model"}, f[0]) || slices.Contains(without, f[0]) {
 			continue
 		}
 		a = append(a, "--"+f[0])
@@ -1490,6 +1526,11 @@ func followUp(o *driftOpts, model string) string {
 		a = append(a, "--model", argQuote(model, runtime.GOOS))
 	}
 	return strings.Join(a, " ")
+}
+
+// recheckCmd is the dry run that judges again the sessions a run or report with these options covers.
+func recheckCmd(o *driftOpts) string {
+	return followUp(o, o.model, "recheck", "group-only", "agy-unlock") + " --recheck"
 }
 
 // shellSafe are the arguments a POSIX shell passes on as they are; psSafe the same for PowerShell (Windows), which

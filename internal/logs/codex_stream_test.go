@@ -23,6 +23,9 @@ func sameParse(t *testing.T, path string) {
 	}
 	if a != nil {
 		a.Notes = nil // v0.1.13 read none
+		for i := range a.Turns {
+			a.Turns[i].Midway = false // nor told this
+		}
 	}
 	if !reflect.DeepEqual(a, b) {
 		t.Errorf("%s: the streaming reader differs from v0.1.13", filepath.Base(path))

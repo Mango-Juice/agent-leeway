@@ -38,7 +38,7 @@ Every command prints its options with `-h`.
 |---|---|
 | `--dry-run` | Show which sessions would be judged and the estimate. Sends nothing |
 | `--write-inputs DIR` | Write the exact judge input of each session, and the system prompt, to read before agreeing |
-| `--recheck` | Check sessions again with the current model even if another model already checked them under the same rubric (by default a session is checked once, whatever model) |
+| `--recheck` | Check sessions again with the current model and rules, even if another model or earlier rules already judged them. What this model already judged with these rules is left out. By default a session is checked once |
 | `--debug-log` | Write a diagnostics file of the judge calls under the cache folder (`debug/judge-<time>.log`): the CLI and its version, the exact arguments, exit status, the last lines of stderr, and the type of each output event with any error message. It holds no prompt, no session text and no answer; the home folder is shown as `~`, and e-mail addresses and secrets are replaced, so it is safe to attach to an issue. Verbose-logging variables such as `RUST_LOG` are cleared for judge calls. The path is printed. `LEEWAY_DEBUG=1` does the same. When a run fails without it, the last line suggests it |
 | `--yes` | Skip the confirmation (needed when there is no terminal) |
 | `--max-sessions 50` | Judge at most this many sessions not judged yet, most recent first. `0` = all in the window. The conversation that runs the command (asked from Claude Code, Codex or the Antigravity CLI) is still going, so it is left out and the next session takes its place; a check asked from another conversation or a terminal takes it. A tool that does not give its commands that variable leaves nothing out |
@@ -93,10 +93,10 @@ The judge follows [rubric.md](rubric.md). To change it:
 2. Edit the copy.
 3. Pass `--rubric my-rubric.md`, or set `"rubric"` in settings.json.
 
-- Part A has settings S1–S10, for example how many repeated minor drifts count as one major drift (default 3). Override them with `rubric_settings` in settings.json, or `--settings FILE` for one run.
+- Part A has settings S1–S10, for example how many of your messages have to point out the same small problem before it counts as serious (default 3). Override them with `rubric_settings` in settings.json, or `--settings FILE` for one run.
 - Part B is exactly what the judge sees.
 - Part C gives each rule's evidence grade and sources. Rules marked "design choice" or "maintainer default" have no literature behind them.
 
-Results judged with your own rubric are marked "custom rubric".
+Results judged with your own rubric are marked "custom rubric". An unedited copy of an earlier bundled rubric is not; as long as you use one, the plan of a check that has sessions to judge says that you judge with the earlier rules, and so does the report. `--recheck` judges with the rubric in use, so take the setting out first to judge with the current rules.
 
 **Exit codes of `drift`.** 0: done (or nothing to judge). 1: a run that stopped on failures, a usage limit or a setup problem. 2: a usage error. 4: the judge CLI refused the expected judging model (unknown to it, or not allowed for your account). Nothing more was judged with another model; the output names the next model and the exact command to judge with it after you agree. When agy judges and does not take the model or answers with another one, it names no next model: you choose one with `--model agy=`.

@@ -138,7 +138,14 @@ func (s *Story) Terminal(md, html string) string {
 		out = append(out, "", s.T("t_good."+s.Good[0].Key, "v", s.Good[0].Value))
 	}
 	nj := s.NotJudgedLine()
-	extra := append(s.X.Warnings(m), s.LeftOutLines()...)
+	extra := s.X.Warnings(m)
+	if l := s.earlierRulesLine(); l != "" {
+		extra = append(extra, l)
+	}
+	if l := s.ruleLeftLine(); l != "" {
+		extra = append(extra, l)
+	}
+	extra = append(extra, s.LeftOutLines()...)
 	if len(extra) > 0 {
 		out = append(out, "")
 		for _, x := range extra {
@@ -360,6 +367,9 @@ func (s *Story) Markdown() string {
 	md = append(md, s.agyGapMD()...)
 	if n := m.Split[SplitFound]; n > 0 {
 		md = append(md, "### "+s.T("look_sess"), "", s.sessLead(), "")
+		if l := s.ruleLeftLine(); l != "" {
+			md = append(md, l, "")
+		}
 	}
 	for _, r := range sessionsWorstFirst(m) {
 		tags := ""

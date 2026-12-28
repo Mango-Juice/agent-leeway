@@ -49,7 +49,7 @@ func rec(t *testing.T, key, tool, project string, evs ...ev) py.Value {
 func model(t *testing.T, R *leak.Report, recs ...py.Value) *Model {
 	t.Helper()
 	return NewModel(Input{Leak: R, Records: recs, Advice: advice.Builtin(), Lang: "en", Now: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC),
-		Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC), PricesRead: "2026-11-22", BundledRubric: testRubric})
+		Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC), PricesRead: "2026-11-22", ValidatedRubric: testRubric})
 }
 
 // drifts are the story's drift findings of a model (ranked, then the leftovers).
@@ -193,10 +193,10 @@ func TestWarningSlots(t *testing.T) {
 	p, _ := py.Loads(`{"omitted_chars": 41200, "total_chars": 201200}`)
 	r.O.Set("partial", p)
 	m := NewModel(Input{Records: []py.Value{r}, Advice: advice.Builtin(), Lang: "en", Now: time.Date(2027, 9, 1, 0, 0, 0, 0, time.UTC),
-		Since: time.Date(2027, 8, 1, 0, 0, 0, 0, time.UTC), Until: time.Date(2027, 9, 1, 0, 0, 0, 0, time.UTC), PricesRead: "2026-11-22", BundledRubric: "v-bundled"})
+		Since: time.Date(2027, 8, 1, 0, 0, 0, 0, time.UTC), Until: time.Date(2027, 9, 1, 0, 0, 0, 0, time.UTC), PricesRead: "2026-11-22", ValidatedRubric: "v-bundled"})
 	md, term := Markdown(m), Terminal(m, "", "")
 	for _, want := range []string{"The price table was last checked 2026-11-22", "The advice catalogue was last checked 2026-11-22", "Checked with your edited rubric v-test",
-		"To make this report again: rubric v-test+t3, claude 2.1.329.", "checked with 41,200 characters from the middle omitted", "could not be told apart", "partly checked", "may be an automated run",
+		"To make this report again: rubric " + testRubric + ", claude 2.1.329.", "checked with 41,200 characters from the middle omitted", "could not be told apart", "partly checked", "may be an automated run",
 		"partly from sessions checked with the middle omitted"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("Markdown lacks %q\n%s", want, md[max(0, len(md)-1500):])

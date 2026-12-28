@@ -281,3 +281,40 @@ func TestAgyNotes(t *testing.T) {
 	f, err = ParseAgy(logOf(t, "brain/c1/.system_generated/logs/transcript_full.jsonl", "created_at", req("fix it"), empty, step("SYSTEM_MESSAGE", agySys), step("PLANNER_RESPONSE", "seen")))
 	check(t, "agy, an empty list of calls", noted(t, f, err), "00 human fix it\n02 program+ [Message] content=the build passed")
 }
+
+// A Codex message is one sent while the agent worked only when the log shows it: the same task has an earlier message of
+// the user, the agent has acted since, and no end of the task lies between.
+func TestCodexMessageInTheMiddleOfATask(t *testing.T) {
+	done := codexRec("event_msg", map[string]any{"type": "task_complete"})
+	aborted := codexRec("event_msg", map[string]any{"type": "turn_aborted"})
+	meta := codexRec("session_meta", map[string]any{"id": "a", "source": "vscode"})
+	start, fix, more, ok := codexStart("user", ""), codexMsg("user", "fix it", "user.text"), codexMsg("user", "and the tests", "user.text"), codexMsg("assistant", "on it")
+	for name, c := range map[string]struct {
+		recs []map[string]any
+		want string // the words of the marked messages
+	}{
+		"after the agent acted":          {[]map[string]any{meta, start, fix, ok, more, ok, done}, "and the tests"},
+		"two in a row":                   {[]map[string]any{meta, start, fix, ok, more, ok, more, ok, done}, "and the tests,and the tests"},
+		"sent together":                  {[]map[string]any{meta, start, fix, more, ok, done}, ""},
+		"in the next task":               {[]map[string]any{meta, start, fix, ok, done, start, more, ok, done}, ""},
+		"after the end of the task":      {[]map[string]any{meta, start, fix, ok, done, more, ok}, ""},
+		"after an interruption":          {[]map[string]any{meta, start, fix, ok, aborted, more, ok}, ""},
+		"a task whose end is not logged": {[]map[string]any{meta, start, fix, ok, start, more, ok, done}, ""},
+		"a log without tasks":            {[]map[string]any{meta, fix, ok, more, ok}, ""},
+		"the first in a program's one":   {[]map[string]any{meta, codexStart("goal", ""), ok, more, ok}, ""},
+	} {
+		f, err := ParseCodex(logOf(t, "rollout-2026-11-20T10-00-00-a.jsonl", "timestamp", c.recs...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, u := range f.Turns {
+			if u.Midway {
+				got = append(got, u.Text)
+			}
+		}
+		if s := strings.Join(got, ","); s != c.want {
+			t.Errorf("%s: marked %q, want %q", name, s, c.want)
+		}
+	}
+}

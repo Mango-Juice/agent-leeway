@@ -513,12 +513,14 @@ func TestSizeOfARepeatedProblemInTheWindow(t *testing.T) {
 	for _, c := range []struct{ name, event, want string }{
 		{"once in it", `{"loc":"U1","locs":["U1","U2","U3"],"cause":"agent_error","cause_group":"g","size":"major","escalated":true,"irreversible_harm":"no"}`, "minor_drift"},
 		{"three times in it", `{"loc":"U1","locs":["U1","U3","A3","U4"],"cause":"agent_error","cause_group":"g","size":"major","escalated":true}`, "agent_drift"},
+		{"pointed out three times, once in it", `{"loc":"U1","locs":["U1","U2","U3"],"corrected_at":["U1","U2","U3"],"cause":"agent_error","cause_group":"g","size_reason":"none","size":"minor"}`, "minor_drift"},
+		{"pointed out three times in it", `{"loc":"U1","locs":["U1","U3","U4","U5"],"corrected_at":["U3","U4","U5"],"cause":"agent_error","cause_group":"g","size_reason":"none","size":"minor"}`, "agent_drift"},
 		{"major by itself", `{"loc":"U1","locs":["U1","U3"],"cause":"agent_error","cause_group":"g","size":"major","escalated":false}`, "agent_drift"},
 		{"hard to undo", `{"loc":"U1","locs":["U1","U3"],"cause":"agent_error","cause_group":"g","size":"major","escalated":true,"irreversible_harm":"yes"}`, "agent_drift"},
 		{"its fellows were before it", `{"loc":"U1","locs":["U1","U2"],"cause":"agent_error","cause_group":"g","size":"major","escalated":true}` + more, "minor_drift"},
 		{"another problem was before it", `{"loc":"U1","cause":"agent_error","cause_group":"other","size":"minor"}` + more, "agent_drift"},
 	} {
-		if r := fromU3(t, fourTurns, oneEvent("v+t3", c.event)); r.Get("derived").S != c.want {
+		if r := fromU3(t, fourTurns+" U:e 5", oneEvent("v+t3", c.event)); r.Get("derived").S != c.want {
 			t.Errorf("%s: %s, want %s", c.name, r.Get("derived").S, c.want)
 		}
 	}

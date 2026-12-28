@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,15 +26,19 @@ import (
 
 // Family is a preferred model family of one tool.
 type Family struct {
-	Name    string `json:"name"`
-	Alias   string `json:"alias"` // the CLI's alias for the newest version of the family ("" when none)
-	Match   string `json:"match"` // exact pattern of the family's model ids (excludes tier variants)
-	Checked []struct {
-		Model string `json:"model"`
-		Date  string `json:"date"`
-		Basis string `json:"basis"`
-	} `json:"checked"`
-	re *regexp.Regexp
+	Name    string         `json:"name"`
+	Alias   string         `json:"alias"` // the CLI's alias for the newest version of the family ("" when none)
+	Match   string         `json:"match"` // exact pattern of the family's model ids (excludes tier variants)
+	Checked []checkedModel `json:"checked"`
+	re      *regexp.Regexp
+}
+
+// checkedModel is an exact version that passed the fixed test set, and with which rules ("v2.1").
+type checkedModel struct {
+	Model string   `json:"model"`
+	Date  string   `json:"date"`
+	Rules []string `json:"rules"`
+	Basis string   `json:"basis"`
 }
 
 var (
@@ -62,21 +67,42 @@ func Families(tool string) []*Family {
 }
 
 // Checked says whether an exact model id (or a tier) passed the fixed test set.
-func Checked(tierOrModel string) bool {
+func Checked(tierOrModel string) bool { return checkedAs(tierOrModel) != nil }
+
+func checkedAs(tierOrModel string) *checkedModel {
 	tool, m := splitTier(tierOrModel)
 	for _, t := range config.ToolNames() { // judges.json lists families for claude and codex
 		if tool != "" && t != tool {
 			continue
 		}
 		for _, f := range Families(t) {
-			for _, c := range f.Checked {
+			for i, c := range f.Checked {
 				if c.Model == m {
-					return true
+					return &f.Checked[i]
 				}
 			}
 		}
 	}
-	return false
+	return nil
+}
+
+// agyRules are the rules AgyValidated's judges were validated with.
+var agyRules = []string{"v2.1"}
+
+// MeasuredWith says whether a judge that passed its tests (Checked; for Antigravity CLI sessions AgyValidated) passed
+// them with these rules ("v2.2").
+func MeasuredWith(sessionTool, tier, rules string) bool {
+	if sessionTool == "agy" {
+		return slices.Contains(agyRules, rules)
+	}
+	c := checkedAs(tier)
+	return c != nil && slices.Contains(c.Rules, rules)
+}
+
+// RulesName is the name of a rules version id, without its hash ("v2.2" of "v2.2-1234abcd+t4").
+func RulesName(ver string) string {
+	name, _, _ := strings.Cut(ver, "-")
+	return name
 }
 
 // AgyValidated says whether a judge tier passed the validation for Antigravity CLI sessions: agy itself with Gemini

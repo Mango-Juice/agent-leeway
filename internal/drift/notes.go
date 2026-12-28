@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
 	"github.com/Mango-Juice/agent-leeway/internal/pipeline"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
@@ -91,4 +92,20 @@ func notesNote(notes []pipeline.NoteRow) string {
 		s += "\n[plan mode]: the user sent the request in plan mode, in which the agent makes a plan and changes no files until the user approves."
 	}
 	return s
+}
+
+// midwayMark stands at a message the user sent while the agent was at work; midwayNote explains it under the heading.
+const (
+	midwayMark = " [sent while the agent was working]"
+	midwayNote = "\n[sent while the agent was working]: the user sent this while a turn of the agent was under way. It can still be about something finished earlier."
+)
+
+// sentMidway says whether the user sent a turn while the agent was at work on something. An answer to the agent's own
+// question is none: the agent may have been waiting for it.
+func sentMidway(t pipeline.TurnRow) bool {
+	if !t.Typed && (!t.Midway || config.Legacy) {
+		return false
+	}
+	_, _, src := CleanTurn(t.Text)
+	return src != "answer"
 }

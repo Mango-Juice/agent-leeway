@@ -230,8 +230,11 @@ func (s *Story) lookSection() string {
 	b.WriteString(s.agyGapBlock())
 	rs := sessionsWorstFirst(m)
 	if len(rs) > 0 {
-		fmt.Fprintf(&b, `<div><h3>%s<span class="n">%d</span></h3><p class="lsub">%s</p><ul class="sl8">`, E(s.T("look_sess")), len(rs),
-			E(s.sessLead()))
+		fmt.Fprintf(&b, `<div><h3>%s<span class="n">%d</span></h3><p class="lsub">%s</p>`, E(s.T("look_sess")), len(rs), E(s.sessLead()))
+		if l := s.ruleLeftLine(); l != "" {
+			fmt.Fprintf(&b, `<p class="lsub">%s</p>`, E(l))
+		}
+		b.WriteString(`<ul class="sl8">`)
 		for i, r := range rs {
 			if i == 5 {
 				fmt.Fprintf(&b, `</ul><details class="more8" data-fold open><summary>%s %s</summary><ul class="sl8">`, iconChev, E(s.T("look8_show_all", "n", len(rs))))

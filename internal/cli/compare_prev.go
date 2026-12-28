@@ -217,6 +217,9 @@ func driftCompare(cache string, store *compareStore, src map[string]string, tb *
 	if len(tools) == 2 && got["claude"].base != nil && got["codex"].base != nil &&
 		absDur(got["claude"].base.CheckedAt.Sub(got["codex"].base.CheckedAt)) < 2*time.Hour {
 		a, b := got["claude"], got["codex"]
+		if drift.MixedRules([]string{a.cur.Rubric, b.cur.Rubric}) { // after --recheck of one tool
+			return nil, "cmp_why_rules"
+		}
 		side := report.DriftCompare(report.Combine(a.cur, b.cur), report.Combine(a.base, b.base))
 		if side == nil {
 			return nil, "cmp_why_few"
@@ -276,21 +279,25 @@ func givenUpSessions(all []py.Value) map[string]bool {
 }
 
 // oneJudgeCovers says whether one judge's results (judged, from oneJudge) cover every session of the window that
-// counts as checked under rubric, whoever judged it, and every one whose judgment was given up. raw are the window's
-// stored results, oldest first. A check without them would be a biased part of the window: after the correction, just
-// the sessions that had a serious finding. A session this judge tried last and failed on is not missing, nor is one
-// whose log is gone (it is not in the window).
+// counts as checked under rubric, whoever judged it and also by earlier rules, and every one whose judgment was given
+// up. raw are the window's stored results, oldest first. A check without them would be a biased part of the window:
+// after the correction, just the sessions that had a serious finding. A session this judge tried last and failed on is
+// not missing, nor is one whose log is gone (it is not in the window).
 func oneJudgeCovers(judged, recs []*report.Record, raw []py.Value, tier, rubric string) bool {
 	covered := map[string]bool{}
 	mine := judgedBy(tier)
 	for _, r := range raw {
 		covered[r.Get("key").S] = mine(r.Get("tier").S, r.Get("requested_tier").S) && r.Get("error").Truthy() && r.Get("rubric_version").S == rubric
 	}
+	have := map[string]bool{}
 	for _, r := range judged {
-		covered[r.Key] = true
+		covered[r.Key], have[r.Key] = true, true
 	}
 	for _, r := range recs {
 		if drift.CountsUnder(r.RubricVersion, rubric) && !covered[r.Key] {
+			return false
+		}
+		if drift.ByEarlierRules(r.RubricVersion, rubric) && !have[r.Key] { // also when a new try failed: it still counts by the earlier rules
 			return false
 		}
 	}
@@ -347,18 +354,20 @@ func absDur(d time.Duration) time.Duration {
 
 // currentCheck is this report's checked sessions of one tool as a check, taken from the check record that made them
 // (the most recent record sharing a session with them): only that record's judge and rubric count, one result per
-// session, through this report's own filters. nil, with a reason, when this report cannot stand for that check: no
-// record ("" reason: nothing was stored), sessions checked with more than one model or again since that record,
-// another scope or window.
+// session, through this report's own filters. nil, with a reason, when this report cannot stand for that check: its
+// sessions checked with more than one version of the rules, no record ("" reason: nothing was stored), sessions
+// checked with more than one model or again since that record, another scope or window.
 func currentCheck(tool, src string, mine []*report.Record, recs []report.CheckAgg, misled map[string]bool, all []py.Value, hours, inWindow int, scope string) (*report.CheckAgg, string, map[string]any) {
 	keys := map[string]bool{}
 	families, models := map[string]bool{}, map[string]bool{}
+	var rules []string
 	for _, r := range mine {
 		keys[r.Key] = true
 	}
 	for _, r := range drift.Latest(all) { // the one that stands for each session, not one it replaced
 		if keys[r.Get("key").S] {
 			models[r.Get("tier").S] = true
+			rules = append(rules, r.Get("rubric_version").S)
 			families[report.ModelFamily(r.Get("tier").S, drift.ResultModel(r))] = true
 		}
 	}
@@ -382,6 +391,8 @@ func currentCheck(tool, src string, mine []*report.Record, recs []report.CheckAg
 		since, other, updated = checkedSince(made, keys, all)
 	}
 	switch {
+	case drift.MixedRules(rules):
+		return nil, "cmp_why_rules", nil
 	case made == nil && len(models) < 2:
 		return nil, "", nil
 	case made == nil || len(families) > 1 || other:

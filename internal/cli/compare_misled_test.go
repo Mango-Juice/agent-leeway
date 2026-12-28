@@ -142,6 +142,15 @@ func TestOneJudgeCovers(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
+	// judgments of earlier rules count as a check, so the rules in use alone do not cover the window
+	now := rec("codex:2", a, drift.CurrentRules, "R2a", "agent_drift")
+	for ver, want := range map[string]bool{earlierRules: false, "v2.1-12345678+t3": true} {
+		raw := []py.Value{rec("codex:1", a, ver, "R2a", "agent_drift"), now}
+		recs := report.RecordsByJudge(raw)
+		if got := oneJudgeCovers(oneJudge(recs, a, drift.CurrentRules), recs, raw, a, drift.CurrentRules); got != want {
+			t.Errorf("a session judged by %s: %v, want %v", ver, got, want)
+		}
+	}
 }
 
 // 48 sessions checked by Opus 5.5 before the correction, 16 of them given up since. When another judge then checks
@@ -174,12 +183,12 @@ func TestChangedJudgeAfterTheCorrection(t *testing.T) {
 			w := newWorld(t)
 			claudeSettings(t, w.tmp, `{"cleanupPeriodDays": 120}`, day0.AddDate(0, 0, -200))
 			w.sessions(day0, 30, 48, "app")
-			t2 := strings.TrimSuffix(w.rb.Version, "+t3") + "+t2"
-			bundled, old := w.rb, *w.rb
-			old.Version = t2
+			const t2 = "v2.1-cf92779d+t2"
+			corrected, old := *w.rb, *w.rb
+			corrected.Version, old.Version = earlierRules, t2
 			w.rb = &old // the release that made the first check; it did not know that R6c findings would be given up
 			keys := w.check(day0, every(3), visitOpts{noRecord: !c.stored})
-			w.rb = bundled
+			w.rb = &corrected
 			w.asReleased()
 			b, _ := os.ReadFile(drift.ResultsPath(w.cache))
 			_ = os.WriteFile(drift.ResultsPath(w.cache), []byte(strings.ReplaceAll(string(b), `"R2a"`, `"R6c"`)), 0o600)
@@ -235,8 +244,8 @@ func TestNewJudgeAfterSavedChecks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			claudeSettings(t, w.tmp, `{"cleanupPeriodDays": 120}`, day0.AddDate(0, 0, -200))
-			bundled, old := w.rb, *w.rb
-			old.Version = strings.TrimSuffix(w.rb.Version, "+t3") + c.before
+			corrected, old := *w.rb, *w.rb
+			corrected.Version, old.Version = earlierRules, strings.TrimSuffix(earlierRules, "+t3")+c.before
 			w.rb = &old // the release that made the two checks
 			w.sessions(day0, 30, 48, "app")
 			w.check(day0, every(2), visitOpts{})
@@ -249,7 +258,7 @@ func TestNewJudgeAfterSavedChecks(t *testing.T) {
 			if c.before == "+t2" {
 				w.asReleased()
 			}
-			w.rb = bundled
+			w.rb = &corrected
 			d2 := d1.AddDate(0, 0, 5)
 			w.sessions(d2, 4, 15, "app")
 			w.check(d2, every(1), c.now)

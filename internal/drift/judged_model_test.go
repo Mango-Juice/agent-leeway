@@ -121,13 +121,13 @@ func TestMixedVersionsRecheckAndLatest(t *testing.T) {
 	}
 }
 
-// Both rules at once, one case per cell: whose judgment a stored record is (JudgedModel) x whether it counts under t3
-// (carry.go) x the model asked for x --recheck. A given-up record is done for nobody, one that stands is done for a
-// usual check whatever the model asked for, and for --recheck only when that model judged it.
+// Both rules at once, one case per cell: whose judgment a stored record is (JudgedModel) x whether it counts under the
+// rules in use (carry.go) x the model asked for x --recheck. A given-up record is done for nobody, one that stands is done for a
+// usual check whatever the model asked for, and for --recheck only when that model judged it with the rules in use.
 func TestJudgingModelAndCarryOver(t *testing.T) {
-	const now = "v2.1-aaaa+t3"
-	if TaskRevision != "t3" {
-		t.Fatalf("TaskRevision is %s: decide what the judgments made with t3 count for, then extend this table", TaskRevision)
+	const now = "v2.1-aaaa+t4" // a rubric of the user's own: the bundled one is in earlier_rules_test.go
+	if TaskRevision != "t4" {
+		t.Fatalf("TaskRevision is %s: decide what the judgments made with t4 count for, then extend this table", TaskRevision)
 	}
 	st, other := Settings{"S1": {Name: "x", Value: "3"}}, Settings{"S1": {Name: "x", Value: "4"}}
 	for _, by := range []struct{ tier, model, key string }{
@@ -141,6 +141,7 @@ func TestJudgingModelAndCarryOver(t *testing.T) {
 			ver, rule     string
 			shown, counts bool
 		}{
+			{"v2.1-aaaa+t4", "R2a", true, true}, {"v2.1-aaaa+t4", "R6c", true, true},
 			{"v2.1-aaaa+t3", "R2a", true, true}, {"v2.1-aaaa+t3", "R6c", true, true},
 			{"v2.1-aaaa+t2", "R2a", true, true}, {"v2.1-aaaa+t2", "R6c", false, false},
 			{"v2.1-aaaa", "R2a", true, false}, {"v2.1-aaaa", "R6c", false, false},
@@ -169,7 +170,7 @@ func TestJudgingModelAndCarryOver(t *testing.T) {
 			for _, asked := range []string{"claude:opus", "claude:claude-opus-5-5", "claude:claude-opus-5-6"} {
 				same := RecordTier(asked, "") == by.key
 				for recheck, done := range map[bool]map[string]bool{false: DoneIDs(recs), true: DoneIDsExact(recs)} {
-					want := rec.counts && (same || !recheck)
+					want := rec.counts && (!recheck || same && rec.ver == now)
 					_, todo, _ := EstimateLines([]Item{{Key: "claude:s", Tool: "claude", Tier: asked}}, done, now, st, 0)
 					if got := len(todo) == 0; got != want {
 						t.Errorf("%s, asked %s, recheck %v: done %v, want %v", what, asked, recheck, got, want)

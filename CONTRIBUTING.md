@@ -23,7 +23,8 @@ go test ./...
 
 - **`testdata/expected/`** holds outputs of the original Python research implementation, which the Go program was ported from. They are compared under that implementation's frozen prices.
 - **`testdata/expected-go/`** holds Go-written expected outputs at the current default prices.
-- **`testdata/rubric-v2.1-b636272b.md`** is the rubric file exactly as validated.
+- **`testdata/rubric-v2.1-b636272b.md`** is the rubric file v2.1 exactly as validated.
+- **`testdata/rubric-v2.1-cf92779d.md`** is the rubric file bundled with 0.1.0 to 0.3.0, for the tests of an old copy in use.
 
 When an output changes on purpose, update the expected file in the same change and explain why in the pull request.
 
@@ -32,12 +33,12 @@ When an output changes on purpose, update the expected file in the same change a
 Drift results are only comparable while the judge input stays the same. Several tests pin it:
 
 - **`TestTranscriptsMatchReference`** checks rendered transcripts, locations and the system prompt byte for byte.
-- **`TestBundledRubricJudgedTextIsTheValidatedOne`** pins a hash of the judged text: the rubric's machine part (between the `BEGIN`/`END MACHINE RUBRIC` markers) plus the settings rows S1–S10. **`TestValidatedFixtureAndBundledRubricJudgeTheSameText`** compares that text with the validated rubric file.
+- **`TestBundledRubricJudgedTextIsTheCheckedOne`** pins a hash of the judged text: the rubric's machine part (between the `BEGIN`/`END MACHINE RUBRIC` markers) plus the settings rows S1–S10. **`TestSettingsAreThoseOfTheValidatedRubric`** keeps the settings rows as they were, because stored judgments depend on them.
 - **The prompt is passed on stdin, never on the command line** (`TestPromptOnlyOnStdin`, `TestRealCLIProtocolsPromptOnStdin`).
 
-**Explanatory changes are free.** You may edit the explanatory parts of the rubric (Part A prose, Part C) freely. The version id shown to users is a hash of the whole file, so it changes; the judged-text tests show that the judge input did not.
+**Explanatory changes are free.** You may edit the explanatory parts of the rubric (Part A prose, Part C) freely. The judged-text tests show that the judge input did not change. The version id does: it is a hash of the whole file, and stored judgments are kept under it. So follow step 3 of [docs/development.md](docs/development.md), "Changing the rules", also for such an edit: set `CurrentRules`, add the id to `publishedRules` in the test, and if the previous id was published, add that one to `earlierRules`. Otherwise every user's sessions are judged again, at their cost.
 
-**Changes to the judge input need re-validation.** That covers the machine part, the settings rows, the prompt wrapper and the renderer. Such a change needs a new rubric version and a re-validation run before release. Please open an issue first, and do not update the pinned hash in the same pull request without the validation results.
+**Changes to the judge input need re-validation.** That covers the machine part, the settings rows, the prompt wrapper and the renderer. Such a change needs a new rubric version and a re-validation run before release. The steps are in [docs/development.md](docs/development.md), "Changing the rules". Please open an issue first, and do not update the pinned hash in the same pull request without the validation results.
 
 ## Price table
 

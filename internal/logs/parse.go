@@ -38,9 +38,20 @@ type builder struct {
 	wasWorking bool            // working before the user's last turn
 	begun      int             // the note readWith last took a turn's start from, -1 for none
 	plan       bool            // Codex: the turn is in plan mode
+	task       taskState       // Codex: how far the task under way is
 	unsaid     bool            // Codex: the last note is a program's turn whose message has not come yet
 	queued     map[string]bool // Claude Code: the ids of the queued messages noted (claudeQueued)
 }
+
+// taskState is how far a Codex task is, from its task_started to its end.
+type taskState int
+
+const (
+	noTask  taskState = iota
+	started           // the user has sent no message in it yet
+	asked             // the user has
+	atWork            // and the agent has acted since
+)
 
 // metaV holds thread fields as raw values while reading ("a or b" assignments keep Python's semantics).
 type metaV struct {

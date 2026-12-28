@@ -80,6 +80,12 @@ func TestCustomRubricIsMarked(t *testing.T) {
 	if n, _ := Summarize(recs, 60).Get("custom_rubric_sessions").Num(); n == 0 {
 		t.Error("summary does not count custom-rubric sessions")
 	}
+	for _, r := range recs { // an unedited copy of the earlier bundled rubric: its records say "custom" too
+		r.O.Set("rubric_version", py.String("v2.1-cf92779d+t4"))
+	}
+	if n, _ := Summarize(recs, 60).Get("custom_rubric_sessions").Num(); n != 0 {
+		t.Errorf("summary counts %v sessions judged by a copy of the earlier bundled rubric as judged by a custom one", n)
+	}
 }
 
 // Task item 3: the preflight finds every lock-down flag in the CLIs' help (no model call), returns the

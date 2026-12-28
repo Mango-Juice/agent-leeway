@@ -16,15 +16,9 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/report"
 )
 
-// bundledRubric is the version id of the bundled rubric the validation figures were measured with: without the
-// task revision, because the validation ran on the judged text before it (TaskV21).
-func bundledRubric() string {
-	if rb, err := drift.LoadRubric(""); err == nil {
-		v, _, _ := strings.Cut(rb.Version, "+")
-		return v
-	}
-	return "?"
-}
+// validatedRubric is the rubric the published validation figures were measured with (docs/validation.md): what was
+// run with v2.2 is less, above all with the Codex judge (§1.12).
+const validatedRubric = "v2.1-cf92779d"
 
 // newModel builds the report model from the window's leak report (nil for drift only) and judged records.
 // groups are the stored grouping results (none: example mode); leftOut counts sessions of a tool that were not
@@ -35,7 +29,7 @@ func newModel(R *leak.Report, recs []py.Value, lang string, now, since time.Time
 		fmt.Fprintf(errw, "Your advice.json could not be read (%v); using the built-in advice.\n", err)
 	}
 	return report.NewModel(report.Input{Leak: R, Records: recs, Advice: cat, Lang: lang, Now: now, Since: since, Until: now,
-		PricesRead: config.Prices().Read, BundledRubric: bundledRubric(), QuoteChars: quoteChars, Groups: groups, LeftOut: leftOut,
+		PricesRead: config.Prices().Read, ValidatedRubric: validatedRubric, QuoteChars: quoteChars, Groups: groups, LeftOut: leftOut,
 		StopRule: stopRules(R), RuleFiles: ruleFiles(recs)})
 }
 

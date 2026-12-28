@@ -778,7 +778,9 @@ func (R *Renderer) Session(key string, currentInstr bool) Session {
 		heading += "\n" + editsNote
 	}
 	T, notes := R.turns[key], R.notes[key]
-	heading += notesNote(notes)
+	if heading += notesNote(notes); !config.Legacy && slices.ContainsFunc(T, sentMidway) {
+		heading += midwayNote
+	}
 	parts = append(parts, heading)
 	C, St := R.calls[key], R.steps[key]
 	toolLogOf := sync.OnceValue(func() toolLog { return readToolLog(tool, files) }) // read only when a turn has no counted call
@@ -861,8 +863,8 @@ func (R *Renderer) Session(key string, currentInstr bool) Session {
 			src = "slash"
 		}
 		tag := map[string]string{"slash": " [slash command]", "answer": " [answer to the agent's question]"}[src]
-		if t.Typed {
-			tag += " [sent while the agent was working]"
+		if sentMidway(t) {
+			tag += midwayMark
 		}
 		if got.plan {
 			tag += " [plan mode]"

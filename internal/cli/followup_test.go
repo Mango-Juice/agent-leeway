@@ -33,6 +33,11 @@ func TestFollowUpQuotesArguments(t *testing.T) {
 	if !strings.Contains(got, "--project '$(touch pwned)' --since 30d --recheck --model codex=gpt-6.2-sol") || strings.Contains(got, "--yes") {
 		t.Errorf("follow-up: %s", got)
 	}
+	o.setFlags = append(o.setFlags, [2]string{"group-only", ""}, [2]string{"model", "claude=opus"}, [2]string{"rubric", "/x/my rules.md"})
+	o.model = "claude=opus"
+	if got := recheckCmd(o); got != "agent-leeway drift --dry-run --project '$(touch pwned)' --since 30d --rubric '/x/my rules.md' --model claude=opus --recheck" {
+		t.Errorf("the command that judges again: %s", got)
+	}
 	if got := followUp(o, ""); strings.Contains(got, "--model") {
 		t.Errorf("no model to name: %s", got)
 	}

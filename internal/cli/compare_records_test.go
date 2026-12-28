@@ -97,6 +97,7 @@ type visitOpts struct {
 	recheck  bool            // judge sessions already checked again (another judge)
 	auto     bool            // --include-auto
 	readOne  bool            // the judge had read only the first message of each session
+	fail     int             // after the sessions judged, this many more whose judgment fails
 	again    map[string]bool // sessions judged again although they have a result (given up since)
 }
 
@@ -132,7 +133,7 @@ func (w *world) check(at time.Time, serious func(i int) bool, v visitOpts) []str
 	f, _ := os.OpenFile(drift.ResultsPath(w.cache), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	var keys []string
 	for _, s := range sel {
-		if (done[s.Key] && !v.recheck && !v.again[s.Key]) || len(keys) == v.most {
+		if (done[s.Key] && !v.recheck && !v.again[s.Key]) || len(keys) == v.most+v.fail {
 			continue
 		}
 		i := len(keys)
@@ -150,6 +151,9 @@ func (w *world) check(at time.Time, serious func(i int) bool, v visitOpts) []str
 		}
 		if v.asked != "" {
 			rec["requested_tier"] = v.asked
+		}
+		if i >= v.most {
+			rec["error"], rec["out"], rec["derived"] = "timeout", nil, nil
 		}
 		b, _ := json.Marshal(rec)
 		f.Write(append(b, '\n'))

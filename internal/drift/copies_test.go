@@ -247,6 +247,40 @@ func TestSharedFindingsCountOnce(t *testing.T) {
 	}
 }
 
+// The problems a record keeps apart are cut by the same rules: one of a shared part counts once, one from before the window
+// not at all.
+func TestLeftOutProblemsAreCountedAsTheOthers(t *testing.T) {
+	a := convo("a", 0, "U:a 1 X U:b 2 U:c 3")
+	b := convo("b", 0, "U:a 1 X U:b 2 2b U:z 9") // the same up to response 2, then another way
+	tb := pipeline.FromFiles([]*logs.File{a, b})
+	tb.Build()
+	stored := func(key string, places ...string) py.Value {
+		r := result(key, false)
+		r.O.Set(LeftOutField, result(key, false, places...).Get("out").Get("events"))
+		return r
+	}
+	for from, want := range map[int]string{0: "a:U1 a:U3 b:U3", 5: "a:U3 b:U3"} { // U3 is at 6 minutes in both
+		recs := []py.Value{stored("a", "U1", "U3"), stored("b", "U1", "U3")}
+		before := py.Dumps(recs[1])
+		got, _ := NewCopies(tb).Results(recs, Select(tb, time.Date(2026, 1, 15, 9, from, 0, 0, time.UTC), fxNow, nil, "", true, 0))
+		var left []string
+		for _, r := range got {
+			for _, e := range listOf(r.Get(LeftOutField)) {
+				left = append(left, strings.TrimPrefix(r.Get("key").S, "claude:")+":"+e.Get("loc").S)
+			}
+			if len(eventsOf(r.Get("out"))) != 0 || r.Get("derived").S == "" {
+				t.Errorf("from minute %d: they changed the result: %s", from, py.Dumps(r))
+			}
+		}
+		if s := strings.Join(left, " "); s != want {
+			t.Errorf("from minute %d: %s, want %s", from, s, want)
+		}
+		if py.Dumps(recs[1]) != before {
+			t.Error("the stored record was changed")
+		}
+	}
+}
+
 // Two sessions are copies only when every turn agrees in kind too and every response is there, sub-agents' included.
 func TestWhatMakesACopy(t *testing.T) {
 	a, b := convo("a", 0, "U:a 1 U:b 2"), convo("b", 0, "U:a 1")

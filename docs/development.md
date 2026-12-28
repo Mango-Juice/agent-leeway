@@ -16,7 +16,7 @@ internal/proc/           child process trees: process group on Unix, job object 
 internal/report/         Markdown and HTML report
 internal/install/        skill install and uninstall
 internal/cli/            commands
-internal/assets/         embedded rubric (v2.1) and SKILL.md template
+internal/assets/         embedded rubric (v2.2) and SKILL.md template
 internal/messages/       all user-facing text
 internal/meta/           name, version and every release location
 internal/py/             reproductions of the Python behaviors the outputs depend on (see "Parity")
@@ -132,11 +132,18 @@ The tool was first written in Python during the research phase. The Go program w
 
 **When a new model version appears in a supported CLI:**
 1. Run the fixed test set with it: the planted-truth set of the grouping check (`testdata/grouping-check`), the false-completion set (`testdata/false-completion`, 40 made-up sessions as Claude Code and as Codex logs; its README says how to run and count it) and the public validation subset described in [validation.md](validation.md), with `--model <tool>=<new id>`. A pass over the validation subset cost about $7 at list prices in the last recheck; the grouping check adds one grouping call per tool.
-2. If it meets the pass bars in validation.md, add it to `checked` in `judges.json` with the date and where the result is written down, and add one line to validation.md. For Claude, set `judge_models` in `prices.json` to the same version (a test compares the two).
+2. If it meets the pass bars in validation.md, add it to `checked` in `judges.json` with the date, the version of the rules it passed with (`rules`) and where the result is written down, and add one line to validation.md. For Claude, set `judge_models` in `prices.json` to the same version (a test compares the two).
    Leave `StoredJudgeModels` (`internal/config/prices.go`) alone: it says what the short keys in stored results stand for (`claude:opus` is Opus 5.5 for good), and a newer version is stored under its full id. Do not carry `measured_judge_usd_per_session` over to a new version; add a row when it has been measured.
 3. Release checklist: check `codex debug models` and the Claude Code model docs for new versions of the preferred families before each release, and run step 1 for any new one.
 
 **Diagnostics.** `drift --debug-log` (or `LEEWAY_DEBUG=1`) writes `<cache>/debug/judge-<time>.log`: per judge call the CLI and its version, the arguments, exit status, stderr (masked) and the event types and error messages of its output, never the prompt, the session or the answer.
+
+## Changing the rules
+
+The version id of the rules is a hash of the whole rubric file and `TaskRevision` (`internal/drift/rubric.go`), so every edit of either gives a new one.
+1. Edit `internal/assets/rubric.md`, copy it to `docs/rubric.md`, and raise `TaskRevision` when `const Task` or the transcript changes. The names and values of S1–S10 are part of each stored result's settings: a reworded row makes every stored judgment count as made with other settings.
+2. Run `testdata/rule-cases` (44 made-up sessions, mistakes and counter-cases for each rule; its README says how to count) and `testdata/false-completion` with the judging model, then the public validation subset.
+3. Decide which stored judgments still count, set `CurrentRules` and make `earlierRules` the list of their ids, both in `internal/drift/carry.go` (whoever is on the list counts for the new rules, so go through all of it), and update the text hash in `rubric_judged_text_test.go`. Tests fail until both are done. Add the new id to `publishedRules` in `earlier_rules_test.go` too, and take none out that was published: the test there fails when judgments of a published version would be judged again. In `internal/assets/judges.json`, add the version ("v2.3") to `rules` of each model that passed with it; the report marks the others as not measured with it. An id that is not listed is judged again, at the user's cost. Whenever `TaskRevision` changes, also decide which revisions count for the new one (`countsForRevision`): that is what keeps the results of users who have a rubric file of their own.
 
 ## Stand-in judge and fixed clock
 

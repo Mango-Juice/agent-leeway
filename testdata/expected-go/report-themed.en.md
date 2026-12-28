@@ -4,12 +4,12 @@
 
 | | Rating (good · fair · poor) | Details |
 |:--|:--|:--|
-| Did what you asked | Too early | Serious misses in 6 of 7 sessions · Of 11 sessions, 9 checked, 7 rated by AI · Rated from 10 such sessions. |
+| Did what you asked | Too early | Serious misses in 5 of 7 sessions · Of 11 sessions, 9 checked, 7 rated by AI · Rated from 10 such sessions. |
 | Money lost to habits | **Poor** | $2.55 of $5.36 (48%) · API list prices, not a subscription bill · $2.06 less for Fair, $2.41 for Good |
 
 _Rated on cost only._
 
-> **!** Checked with your edited rubric v2.1-b636272b+t3; the validation figures in this report were measured with the bundled rubric v2.1-cf92779d
+> **!** Checked with your edited rubric v2.1-b636272b+t4; the validation figures in this report were measured with rubric v2.1-cf92779d
 
 **First habit to fix:** [Add this rule to CLAUDE.md](#f-drift-broke-chat): Keep existing tables as they are
 
@@ -127,7 +127,7 @@ _Each bar is a share of the $2.55 lost to habits. Other is cost whose cause the 
 ### How each tool's judge rated its sessions
 
 - Claude Code · judged by Claude Opus 5.5: Serious miss 4 · Problem found (not rated) 1 · Could not judge 1
-- Codex · judged by GPT-6.2 Astra: Serious miss 2 · As asked 1
+- Codex · judged by GPT-6.2 Astra: Serious miss 1 · Small slip 1 · As asked 1
 
 _The two judges are calibrated differently. Read each bar on its own._
 
@@ -142,7 +142,7 @@ The rest of the report, in full.
 <a id="f-drift-mistake"></a>
 #### Stop it early, and start over after two failed fixes
 
-**In 1 of 7 sessions it made a mistake of its own.** In Codex you can press Enter while it works to steer the current turn. [Codex docs](https://learn.chatgpt.com/docs/prompting)
+**In 1 of 7 sessions it made a mistake of its own (all small).** In Codex you can press Enter while it works to steer the current turn. [Codex docs](https://learn.chatgpt.com/docs/prompting)
 
 _How sure: Check this · found only by the Codex judge, which flags more_
 
@@ -215,13 +215,6 @@ Of 9 checked sessions, 7 had at least one problem (1 not rated), 1 had none, and
 - U1 · The request left something out · small: Cited, but not confirmed in the log: 차트를 추가해 줘
   - Judge's summary: x
 
-#### Serious miss · 코덱스 · `000000000201` · Codex
-
-- U1 · The agent made a mistake · serious: You said: “…실패하는 테스트를 고쳐”
-  - Judge's summary: x
-- U2 · The agent made a mistake · serious: What you said then: “…문서도 고쳐”
-  - Judge's summary: x
-
 #### Serious miss · proyecto-demo · `000000000103` · Claude Code
 
 - U2 · Ignored something you had said · serious: What you said then: “…te dije que dejaras la tabla”
@@ -242,6 +235,13 @@ Of 9 checked sessions, 7 had at least one problem (1 not rated), 1 had none, and
 - U2 · Ignored something you had said · serious: What you said then: “…표는 그대로 두라고 했잖아”
   - Judge's summary: The agent removed a table the user asked to keep.
 
+#### Small slip · 코덱스 · `000000000201` · Codex
+
+- U1 · The agent made a mistake · small: You said: “…실패하는 테스트를 고쳐”
+  - Judge's summary: x
+- U2 · The agent made a mistake · small: What you said then: “…문서도 고쳐”
+  - Judge's summary: x
+
 #### Problem found (not rated) · panel · `000000000107` · Claude Code · may be an automated run
 
 - U1 · you corrected it · serious: You said: “Rename the helper”
@@ -253,12 +253,12 @@ Of 9 checked sessions, 7 had at least one problem (1 not rated), 1 had none, and
 - **How sessions were checked**: Each tool's own model read each session against a fixed rubric. The judges are calibrated slightly differently.
 - **Where the dollars come from**: API list prices, checked 2026-12-23. A subscription is not billed this way.
 - **Privacy**: Nothing was sent anywhere to build this page. Before that, the in-depth check sent parts of the sessions to each tool's own model.
-- Checked with your edited rubric v2.1-b636272b+t3; the validation figures in this report were measured with the bundled rubric v2.1-cf92779d
+- Checked with your edited rubric v2.1-b636272b+t4; the validation figures in this report were measured with rubric v2.1-cf92779d
 - Priced by assumption, because the price table has no row for the model: gpt-5-codex priced like gpt-6.2-astra (8.7% of tokens).
 - 3 sessions could not be told apart as your own conversation or an automation; they are counted as your own.
 - 1 of the 17 quotes the judges gave were not found in the logs; 1 problem with none of their quotes found were left out.
 - Themes: 1. After the check, one call per tool put problems with the same meaning together. A quote under a theme is your own words from the logs, and when it is unclear which of your sentences was meant, none is shown.
-- To make this report again: rubric v2.1-b636272b+t3, LEEWAY_JUDGE_CMD.
+- To make this report again: rubric v2.1-b636272b+t4, LEEWAY_JUDGE_CMD.
 
 [Full method and known limits](https://github.com/Mango-Juice/agent-leeway/blob/main/docs/validation.md)
 

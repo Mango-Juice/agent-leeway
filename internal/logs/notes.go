@@ -70,7 +70,12 @@ func (b *builder) program(ts int64, text string) {
 
 // acted says that the agent did something: it had read the programs' messages before it. What comes later is not the
 // message its turn began with.
-func (b *builder) acted() { b.actedTo, b.unsaid = len(b.notes), false }
+func (b *builder) acted() {
+	b.actedTo, b.unsaid = len(b.notes), false
+	if b.task == asked {
+		b.task = atWork
+	}
+}
 
 // turn adds a turn of the user. One that is a program's message as a whole stays in the list, as the reference has it,
 // and is marked. So does the message of a Codex turn whose trigger says that a program began it (b.unsaid).
@@ -84,6 +89,9 @@ func (b *builder) turn(t Turn) {
 		b.wasWorking, b.working = b.working, t.Kind != "interrupt"
 		if b.working {
 			b.readWith(t.TS)
+			if t.Midway = b.task == atWork; b.task == started {
+				b.task = asked
+			}
 		}
 	}
 	b.turns = append(b.turns, t)
@@ -207,12 +215,16 @@ func codexWrapped(s string) bool {
 // message, when the log has it, follows, and older logs have only that.
 func (b *builder) codexTurn(p py.Value, ts int64) {
 	b.working, b.unsaid = false, false
+	b.task = started
 	b.plan = isStr(p.Get("collaboration_mode_kind"), "plan")
 	if codexProgram(b.trigger) {
 		b.program(ts, "")
 		b.unsaid = true
 	}
 }
+
+// taskOver ends the Codex task under way: a message after it is not one sent while the agent worked.
+func (b *builder) taskOver() { b.task = noTask }
 
 // claudeText is a message's text: a string, or its text parts.
 func claudeText(content py.Value) string {
