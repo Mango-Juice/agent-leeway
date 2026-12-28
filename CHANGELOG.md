@@ -2,6 +2,32 @@
 
 All notable changes to Leeway (`agent-leeway`) are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-28
+
+### What you will notice after upgrading
+- **The in-depth check uses new judging rules (v2.2).** They are meant to give fewer wrong "serious" problems without missing real ones; how far that was shown is at the end of this list. The main changes:
+  - A small problem becomes serious by repetition only when you pointed it out or corrected it at least three times. The program counts the messages the judge quotes.
+  - For a serious problem the judge has to name the reason. A question of yours about the next step, a change of your own mind and a reminder sent while the agent works are no problems of the agent.
+  - Breaking an instruction on how to write (punctuation, tone, format, length, language) is a problem only when you objected to it. One on how to work, such as a limit on testing, still counts without a word from you.
+  - For Claude Code and Antigravity CLI sessions whose log does not keep the instruction files, the check reads your current ones. A problem that rests on nothing but such a file, and that you never objected to, is left out: the rule may be newer than the session. The report and the summary of `drift` say how many were left out.
+  - Asking for an action on a named target is approval for it.
+- **Nothing is judged again by itself** when you use the bundled rules. Sessions judged with the earlier ones (v2.1) keep their results and count as checked. While a report shows results of both, it says how many come from the earlier rules, and it does not compare with the previous period: with the default 30 days there may be no comparison for a month or more after the update. `drift --recheck` judges them with the current rules. If you come from a version before 0.3.0, the sessions that 0.3.0 checks again (below) are still judged again.
+- **With a rubric file of your own** the same holds as long as its text stays the same. After an edit its sessions are judged again, as before. Sessions checked from now on are counted by the program in the new way also with your file: what makes a small problem serious, and what is left out.
+- **An unedited copy of the earlier bundled rubric** keeps judging with the earlier rules; the plan of a check and the report now say so, instead of calling it edited or sending you to `--recheck`, which would use the earlier rules again.
+- **How the new rules were checked** ([validation](docs/validation.md) §1.12):
+  - Almost all known real serious problems were still found, a few of them now as small ones (Codex judge: 20 of 21 found, 17 still serious).
+  - With the Codex judge one of six known wrong ones stayed serious, against four when the earlier rules were run again, but in 12 other sessions both rules gave the same single wrong one. With the Claude judge there were too few to tell.
+  - Both judges passed the made-up sessions for the changed rules and for false reports of completion.
+  - The Codex judge was checked on fewer public sessions and still calls some small problems serious.
+
+### Changed
+- `drift --recheck` also checks sessions again that only earlier rules judged.
+- Codex messages sent while the agent was working are marked as such for the judge, as Claude Code's already were.
+- The report says so beside a judging model that was not measured with the rules it judged by, such as Claude Opus 5.5 with v2.2.
+
+### Fixed
+- Numbers of sessions judged with different versions of the rules, such as an edited rubric and the bundled one, are no longer compared with the previous period.
+
 ## [0.3.0] - 2026-12-24
 
 ### What you will notice after upgrading
