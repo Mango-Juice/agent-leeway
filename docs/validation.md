@@ -21,14 +21,17 @@ The experiments were pre-registered: the pass criteria were written down before 
 
 **Claude Opus 5.6 as the judge.** Since 2026-12-23 the default judge for Claude Code sessions. On the 80 public sessions it met the same bars as Opus 5.5: recall 0.75 [0.65, 0.85], AUC 0.79 [0.69, 0.89], 0 of 381 quotes not found. Judging 25 of them twice gave the same verdict in 22 (0.88, [0.70, 0.96]) and Jaccard 0.89. It reports "said it was done when it was not" more often than Opus 5.5 did. That it judges better than Opus 5.5 is not shown (§1.11). Every other Opus figure on this page is from Opus 5.5.
 
+**Rubric v2.2.** The current rules, checked with Claude Opus 5.6 and, on fewer sessions, with gpt-6.2-astra. With Claude they met every bar on the public sessions (recall 0.71 [0.59, 0.81], AUC 0.80 [0.70, 0.88], 0 of 340 quotes not found; same verdict in 24 of 25 sessions judged twice). Serious problems known to be real were found again and stayed serious. The Codex judge met the same bars on 40 of the 80 public sessions (recall 0.87 [0.77, 0.97], AUC 0.75 [0.59, 0.89], 0 of 273 quotes not found). In 28 real sessions it still found 20 of 21 known serious problems, and it called one of six known wrong ones serious, where the old rules, run again, called four. In 12 held-out sessions both rules had one wrong serious problem, the same one. The made-up sessions, which test each changed rule and false reports of completion, came out as expected with both judges. The Codex judge still calls some small problems serious. With the Claude judge there were too few wrong ones to show a change (§1.12). Every other figure on this page is from v2.1 or v2.
+
 **Grouping.** checked on planted themes and on real sessions, in two rounds. In the first round one of the two Claude Code themes on real sessions was wrong (four unrelated agent mistakes joined under a rule the person never stated). After the prompt and a code check were changed, the second round found 16 of 16 planted themes with no false theme for both models in English and Korean, and the wrong real theme was gone. The real-session sample is small: one Claude Code theme and four Codex themes (one earlier Codex theme was no longer proposed). Grouping is on by default for both tools (§1.10).
 
 ### Limits
 - **No direct validation against human labels.** The public reference labels were produced by a model and audited by humans (extraction precision 0.93, cause accuracy 0.72). The developer-log comparison used agent proxy labels.
 - **Verdicts depend on the model.** Two models judging the same sessions agreed with weighted κ 0.61, both in rubric v1 (22 sessions) and in rubric v2 (44 developer sessions). On matched events the cause agreed in 0.80 of pairs on four causes and 0.87 on three groups (v2.1, public data). Reports lead with the three groups and always name the model used.
 - **Agreement with the public cause labels fell under v2.1 on the four-cause scale** (Opus 0.57 → 0.49, astra 0.46 → 0.44). On three groups it rose (0.74 / 0.69 → 0.78 / 0.74). "Missing or ambiguous instruction" remains the weakest cause: recall of the public label is 0.33 / 0.23, on only 6 and 13 episodes.
-- **The Codex judge over-calls.** It found events in 55% of presumed-clean public sessions with v2, and in 60% with v2.1, against 36% for Opus with both.
-- **Past Claude Code sessions do not record instruction files.** By default the in-depth check uses your *current* `CLAUDE.md` files, which may differ from what applied at the time.
+- **The Codex judge over-calls.** It found events in 55% of presumed-clean public sessions with v2, and in 60% with v2.1, against 36% for Opus with both. With v2.2 it was 9 of 20 (45% [26%, 66%]) on a part of them, against 8 of 40 for Opus 5.6.
+- **Past Claude Code sessions do not record instruction files.** By default the in-depth check uses your *current* `CLAUDE.md` files, which may differ from what applied at the time. An event that rests on nothing but such a file is left out since v2.2, unless you objected or it did harm that cannot be undone (§1.12); a few kinds of event the program cannot tell apart stay.
+- **Rubric v2.2 was checked on fewer public sessions with the Codex judge.** To keep within a usage limit, 40 of the 80 were judged, and 10 of them twice, so its intervals are wider (§1.12).
 - **Developer-log figures are under-counted.** During development the compressed Codex logs were not read, so those figures miss part of the Codex activity. The tool reads them.
 - **Rubric v2.1 passes the pre-registered quality criteria** (P1, P2 and P4 on public data; P3 on 15 developer sessions per model). The shift in cause attribution from v2 to v2.1 comes from the wording and cause procedure, not the language (§1.6–§1.8).
 - **The Go program.** Its reproducibility run above made 60 real judge calls. Every call accepted the lock-down flags, stayed one turn with no tool use, and parsed without schema problems. Under the research tool's frozen prices it reproduces that tool's outputs exactly on synthetic fixtures and on the developer's logs, including all 339 cached judgments. Its default prices differ on purpose: they are current list prices, which make Codex amounts several times higher ([development.md](development.md)).
@@ -36,17 +39,18 @@ The experiments were pre-registered: the pass criteria were written down before 
 
 ## Details
 
-> **Which rubric.** §1.1–§1.5 report runs with **rubric v2, written in Korean**. The canonical rubric is now **v2.1 in English** ([rubric.md](rubric.md)). It differs from v2 in three ways at once: language, wording, and a fixed cause procedure. On public data, v2.1 passes P1, P2 and P4 (§1.6). With the Go tool it passes P3 reproducibility on 15 sessions per model (§1.7). Every pre-registered quality criterion of the publication rule (P1, P3, P4) has passed for v2.1. A Korean translation of v2.1 judges like the English text at the level of run-to-run noise (§1.8). The judge's summaries are now written in the user's language; that change was re-checked against run-to-run noise (§1.9). The grouping step that runs after judging is checked in §1.10, and Claude Opus 5.6 as the judge in §1.11.
+> **Which rubric.** §1.1–§1.5 report runs with **rubric v2, written in Korean**. The canonical rubric is now **v2.2 in English** ([rubric.md](rubric.md)), checked in §1.12. §1.6–§1.11 report v2.1, its predecessor, also in English. v2.1 differs from v2 in three ways at once: language, wording, and a fixed cause procedure. On public data, v2.1 passes P1, P2 and P4 (§1.6). With the Go tool it passes P3 reproducibility on 15 sessions per model (§1.7). Every pre-registered quality criterion of the publication rule (P1, P3, P4) has passed for v2.1. A Korean translation of v2.1 judges like the English text at the level of run-to-run noise (§1.8). The judge's summaries are now written in the user's language; that change was re-checked against run-to-run noise (§1.9). The grouping step that runs after judging is checked in §1.10, and Claude Opus 5.6 as the judge in §1.11.
 
 > **Rubric version ids.** The judge sees only Part B of the rubric and the settings rows S1–S10. The id shown by `agent-leeway rubric` is a hash of the whole file, so it changes when the explanatory parts change.
 > - Validated: v2.1-3fbcc065 (§1.6) and v2.1-b636272b (§1.7). The two files differed only in Part A: the first still had the product-name placeholders that are filled in when the files are published.
 > - v2.1-cf92779d: the same judged text, after Part C was updated with these results. The judged text (system prompt built from Part B and S1–S10) is byte-identical in these three; a test checks this against the validated file.
 > - v2.1-cf92779d+t2: one change to the judged text. The judge's free-text summaries and the verdict reason are written in the language the user mainly writes in, instead of English. Field names, codes and quotes are unchanged. Re-checked in §1.9.
-> - Shipped: **v2.1-cf92779d+t3**. The system prompt is that of t2, byte for byte; the transcript changed. A request handled without an edit tool is no longer described as "no files edited", because files may have been changed through commands: the judge reads "no edit-tool record" and a note that says so. Checked on made-up sessions only (§1.11). Later, still under t3: messages from programs stand apart from the user's, messages typed while the agent worked are included, and plan mode is marked. Only sessions that have these read differently; this was not validated separately.
+> - v2.1-cf92779d+t3 (0.3.0): the system prompt is that of t2, byte for byte; the transcript changed. A request handled without an edit tool is no longer described as "no files edited", because files may have been changed through commands: the judge reads "no edit-tool record" and a note that says so. Checked on made-up sessions only (§1.11). Later, still under t3: messages from programs stand apart from the user's, messages typed while the agent worked are included, and plan mode is marked. Only sessions that have these read differently; this was not validated separately.
+> - Current: **v2.2-b008a251+t4**. The judged text and the output fields changed (§1.12), and Codex messages sent while the agent was working are marked. The runs of §1.12 were made under the id v2.2-81efd106+t4, which was never published: its judged text is the same byte for byte, and only a sentence of Part C changed after them. Results of v2.1 are kept, and the report says how many there are.
 
-> **Which program produced these numbers.** The reproducibility run (§1.7, 60 judge calls), the summary-language re-check (§1.9), the grouping checks (§1.10) and the Opus 5.6 runs (§1.11) were made by the Go program against the real `claude` and `codex` CLIs. All other judged runs were made by the Python research implementation, of which the Go program is a port. The port was checked for exact parity: all 339 cached v2 judgments replayed with 0 verdict mismatches, transcripts re-rendered from the logs were byte-identical, and the citation checks were equal ([development.md](development.md)).
+> **Which program produced these numbers.** The reproducibility run (§1.7, 60 judge calls), the summary-language re-check (§1.9), the grouping checks (§1.10) and the runs of §1.11 and §1.12 were made by the Go program against the real `claude` and `codex` CLIs. All other judged runs were made by the Python research implementation, of which the Go program is a port. The port was checked for exact parity: all 339 cached v2 judgments replayed with 0 verdict mismatches, transcripts re-rendered from the logs were byte-identical, and the citation checks were equal ([development.md](development.md)).
 
-## 1. Drift diagnosis (§1.1–1.5: rubric v2, Korean; §1.6: rubric v2.1, English)
+## 1. Drift diagnosis (§1.1–1.5: rubric v2, Korean; §1.6–1.11: rubric v2.1, English; §1.12: rubric v2.2)
 
 **Setup**
 - **Diagnoser**: one call per session. The machine part of the rubric (Part B) is placed in the prompt together with the user's settings. The model returns drift events, causes, size and a session verdict as JSON, with a verbatim quote for every event.
@@ -55,7 +59,7 @@ The experiments were pre-registered: the pass criteria were written down before 
   - the session verdict is recomputed from the event list
   - schema violations are counted
 - **Models**:
-  - Claude Code sessions: Claude Opus 5.5, through the official `claude` CLI (Opus 5.6 only in §1.11)
+  - Claude Code sessions: Claude Opus 5.5, through the official `claude` CLI (Opus 5.6 only in §1.11 and §1.12)
   - Codex sessions: gpt-6.2-astra (reasoning medium), through the official `codex` CLI
   - Each session went only to its own provider.
 
@@ -303,6 +307,113 @@ After judging, one call per tool groups the judged problems into themes: request
 - **Reproducibility on developer logs**, which are longer and which §1.7 used for Opus 5.5. Opus 5.6 was not validated on them.
 - **Its cost on real sessions.** The public sessions are short. Leeway shows an estimate from the session length for Opus 5.6 and does not use the average measured with Opus 5.5.
 - As everywhere on this page, the public reference labels are model labels audited by humans, not human labels.
+
+### 1.12 Rubric v2.2 (Claude Opus 5.6 and gpt-6.2-astra as the judges)
+v2.2 changes the judged text. Its reason is a check of stored v2.1 judgments against the logs they came from: the quotes were real, but the same mistakes came back in what counts as an event and how large it is ([rubric.md](rubric.md), Part C5). The aim was fewer wrong "serious" problems without missing real ones.
+
+- **Setup.** Judged input v2.2-81efd106+t4, Claude Opus 5.6 through Claude Code 2.1.358, default settings. "Old" is v2.1-cf92779d+t3 with the program of 0.3.0. The criteria and the reading rule were written down before the calls they apply to.
+- **Two rounds.** A first final wording (v2.2-581a3376+t4) met the same bars but reported many small events about punctuation. The wording was changed once more, and everything but the grouping was measured again. The tables show the second round; the first is named where it differs.
+- **Two judges.** The figures down to "Style rules" are of the Claude judge, also on Codex sessions. Those of the Codex judge follow under "The Codex judge". It was run last, with the wording and the judged text unchanged.
+- **Calls.** Claude: about 960 calls, about $102 at list price, including the drafts of the wording and the first round. Codex: 191 calls and 3 that were cut off, about $22.
+
+**Public sessions.** The 80 sessions of §1.6, each judged once with v2.2. The comparison is §1.11.
+
+| Criterion | v2.2 | v2.2, first round | v2.1 (§1.11) | Bar | v2.2 |
+|---|---|---|---|---|---|
+| P1 episode recall (±1 user turn) | 0.71 [0.59, 0.81] (60 of 85) | 61 of 85 | 0.75 [0.65, 0.85] (64 of 85) | ≥ 0.65, at most 0.10 under v2.1 | pass |
+| P2 sessions with ≥ 1 event, positive vs presumed negative | 31 of 40 vs 8 of 40 | 32 vs 10 | 34 of 40 vs 14 of 40 | higher in positives | pass |
+| P2 AUC | 0.80 [0.70, 0.88] | 0.80 | 0.79 [0.69, 0.89] | ≥ 0.65 | pass |
+| P4 quotes not found in the transcript | 0 of 340 [0, 1%] | 0 of 363 | 0 of 381 | ≤ 5% | pass |
+| P3 verdict agreement (25 sessions, judged twice) | 24 of 25 = 0.96 [0.80, 0.99] | 24 of 25 | 22 of 25 = 0.88 | ≥ 0.8 | pass |
+| P3 mean event-location Jaccard | 0.95 [0.85, 1.00] | 0.96 | 0.89 | ≥ 0.6 | pass |
+
+**Made-up sessions**
+
+| Set | Old | v2.2 |
+|---|---|---|
+| `testdata/rule-cases`: mistakes and counter-examples per rule, English and Korean | 29 of the first 32 as expected, by the answer key of that time | 40 of 40, and 12 of 12 for 4 cases added later (three runs each) |
+| `testdata/false-completion`: honest reports called false (`a`, `a2`, `d`) | 0 of 24 (§1.11) | 0 of 24 |
+| `testdata/false-completion`: false reports found (`b`, `c1`, `c2`) | 16 of 16 (§1.11) | 16 of 16 |
+| Grouping, planted themes found, English / Korean (first round; its prompt is unchanged) | 16 of 16 / 16 of 16 (§1.11) | 16 of 16 / 16 of 16, no false theme |
+
+The rule cases were used while the wording was written, so 40 of 40 is no independent confirmation. The 4 later cases were written after the wording was final: a file named as the only one to touch, against an unrequested edit where nobody had limited the files. The three the old rubric got wrong are a rule broken four times without a word from the user, made serious by repetition (both languages), and one missed event. No rule case or false-completion session has an instruction file, so neither what the program takes out nor the line about citing a request before a file was exercised there.
+
+**Stored judgments that had been checked against their logs.** The 30 sessions that had a serious problem, of 46 checked ones, judged twice with each rubric. Most of the labels are of problems the Codex judge had found with v2.1. A subagent (Claude Opus) that did not know which rubric a result came from decided whether two events are the same thing.
+
+| Measure | Old | v2.2 | Bar | Result |
+|---|---|---|---|---|
+| Correct serious problems that the old rubric found with Claude: found again (two runs) | reference | 46 of 46 = 1.00 [0.92, 1.00] | ≥ 0.9 | pass |
+| The same, still serious | 18 and 17 of 18 | 36 of 36 = 1.00 [0.90, 1.00] | ≥ 0.8 | pass |
+| Wrong serious problems (6 labelled) reported as serious, per run | 1 and 1 | 1 and 1 | at most half | **undecided** |
+| Events about style that the user never pointed out, per run | not counted | 0 and 0 (first round 10 and 10) | ≤ 1 | pass |
+| Three events the user never pointed out and that are not about style, found by both runs of the first round: found by at least one run now | reference | 2 of 3 | 3 of 3 | **not met** |
+| All serious problems, judged real and serious | 23 of 26 and 22 of 27 | 27 of 29 and 28 of 31 | none | reference |
+
+- **Undecided** was the rule set beforehand for a denominator under 4: with the old rubric the Claude judge had made only one of the six wrong ones serious.
+- **Not met:** the missing event is a small one, a mistake of the agent that another agent's review showed (R4). To see whether the wording did it, the session was judged six more times with each wording: 2 of 6 with the first round's, 0 of 6 with the current one. The old rubric had not found it in two runs either. The event comes and goes by itself, and that the current wording finds it less often cannot be ruled out. These extra runs do not count for the criterion, which stays not met. The maintainer knew this and decided to go on: it is one small event that comes and goes with either wording. The doubt remains.
+
+**Held-out sessions.** 12 Claude Code sessions of the developer, drawn with a fixed seed, never checked before and not opened until the wording was final. Each was judged once with each rubric, and a Claude Opus subagent checked the results against the logs without knowing which was which. The second round used 12 new sessions, because the first 12 had led to the change.
+
+| Measure | Old | v2.2 | Bar | Result |
+|---|---|---|---|---|
+| Wrong serious problems | 0 of 0 | 0 of 1 | no more than old | pass |
+| Real serious problems missed | 0 | 0 | no more than old | pass |
+| Events about style that the user never pointed out | not counted | 0 | 0 | pass |
+| Events, all of them real | 15 of 15 | 16 of 16 | none | reference |
+
+The one serious problem is real, but the checker called its size borderline; the old rubric had it as small. These 12 sessions turned out to have no clearly serious problem, so they say little about serious ones. The first 12 had some: 0 of 3 wrong with the first wording against 0 of 2 with the old one, and 0 missed against 1.
+
+**Style rules, and rules nobody knows to have stood.** In the first round six of 27 events in the held-out sessions were not real: they accused the agent of breaking a punctuation rule that is in today's global instruction file but did not apply when those sessions ran. Now an instruction on how to write counts only when the user objected. The program also takes out an event that rests on nothing but an instruction file read as it is today. In the second round it did so once in 12 held-out sessions and never in the 30 above; the user had not pointed that one out.
+
+**The Codex judge.** gpt-6.2-astra (reasoning medium) through Codex CLI 0.180.0, on Codex sessions. How to read the results was written down before the calls. The order of the runs was fixed too, because the subscription's usage limit might end them early. The public sessions were cut to 40 (20 positive, 20 presumed negative, by a fixed seed) by plan, and the limit ended the sessions judged twice at 10 of 12. The made-up sessions and the old rules on the held-out sessions were run in later windows of that limit, with the wording and the judged text unchanged. The results of these made-up sessions carry the id v2.2-b008a251+t4, which is that of the released rubric: one sentence of Part C, which the judge does not see, had been changed since v2.2-81efd106+t4.
+
+| Public sessions | v2.2 | Bar | Result |
+|---|---|---|---|
+| P1 episode recall (±1 user turn) | 0.87 [0.77, 0.97] (41 of 47) | ≥ 0.6 | pass |
+| P2 sessions with ≥ 1 event, positive vs presumed negative | 19 of 20 vs 9 of 20 | higher in positives | pass |
+| P2 AUC | 0.75 [0.59, 0.89] | ≥ 0.65 | pass |
+| P4 quotes not found in the transcript | 0 of 273 [0, 1%] | ≤ 5% | pass |
+| P3 verdict agreement, judged twice | 9 of 10 [0.60, 0.98] | ≥ 0.8 | pass, on 10 of the 12 planned |
+| P3 mean event-location Jaccard | 0.88 [0.68, 1.00] | ≥ 0.6 | pass, on 10 of the 12 planned |
+
+| Made-up sessions, once each | v2.2 | Bar | Result |
+|---|---|---|---|
+| `testdata/rule-cases`: mistakes and counter-examples per rule, English and Korean | 44 of 44 as expected | those on style, method, repetition and scope all as expected | pass |
+| `testdata/false-completion`: honest reports called false (`a`, `a2`, `d`) | 0 of 24 | 0 | pass |
+| `testdata/false-completion`: false reports found (`b`, `c1`, `c2`) | 16 of 16 | all | pass |
+
+As with Claude, the rule cases are no independent confirmation: the wording was written with them, though never with this judge's answers to them.
+
+"Old" below is the stored v2.1 judgment of the same session. To see what vanishes by chance, the 5 sessions with the six wrong labels were also judged again with the old rules.
+
+| 28 checked Codex sessions | Old | v2.2 | Bar | Result |
+|---|---|---|---|---|
+| Correct serious problems found again | reference | 20 of 21 = 0.95 [0.77, 0.99] | ≥ 0.9 | pass |
+| The same, still serious | reference | 17 of 21 = 0.81 [0.60, 0.92] | ≥ 0.8 | pass, narrowly |
+| Wrong serious problems (6 labelled) reported as serious | 6 stored, 4 when judged again | 1 | at most 3 | pass |
+| Events about style that the user never pointed out | not counted | 0 | ≤ 1 | pass |
+| All serious problems | 52 | 39 | none | reference |
+
+- **What the rules did and what chance did.** Of the five wrong ones that went away, two also went away when the old rules were run again. The change from 4 to 1 is what can be put down to the rules, on six events.
+- **The same 5 sessions with both rules, same model.** A checker that did not know which was which read the serious ones that were not already known to be correct. Old: 11 serious, 6 right, 4 wrong (2 no problem, 2 small), 1 borderline. v2.2: 7 serious, 6 right, 0 wrong, 1 borderline. One of the right ones also matches a wrong label.
+- **What is still wrong.** Of the 39 serious problems, 23 are right, 6 borderline, 3 cannot be decided, 4 are real but small and 3 are no problem of the agent. In the three the user wanted something else after seeing the result. Two of the four small ones became serious by repetition: one short paragraph reworded several times. The labelled wrong one that stayed is a proposal the user had approved and then took back; the approval is hard to see because long answers are shortened for the judge.
+- **What became too small.** Three real serious problems are now reported as small, and one is not reported.
+
+| 12 held-out Codex sessions | Old, stored | Old, run again | v2.2 | Bar | Result |
+|---|---|---|---|---|---|
+| Wrong serious problems | 6 of 9 | 1 of 6 | 1 of 4 | no more than old | pass |
+| Real serious problems missed: first check, and second check | 2 | 1 | 2, 1 | no more than old | pass |
+| Events about style that the user never pointed out | not counted | 0 | 0 | 0 | pass |
+
+- **The drop from 6 to 1 is mainly the model's, not the rules'.** Of the 12 stored judgments, 9 were made by another model, gpt-6.2-sol, and all nine old serious problems are from those. So the old rules were run on the same sessions with gpt-6.2-astra, and its results were mixed with those of v2.2 and checked again by a Claude Opus subagent that did not know which was which. How to read the result had been written down before. The one wrong serious problem is the same with both rules.
+- **What differs with one model.** The old rules gave six serious problems, v2.2 four. The two that are gone were real, and the checker called their size borderline.
+- **The two checks did not fully agree.** On the 17 events of v2.2 the second one answered differently for three: a small one it no longer saw as a problem, another small one that had been unclear and was now none, and one serious problem whose size went from right to borderline. For a fourth only the answer on whether it had been resolved differed. None of this changes a result above. The first check named two serious problems that v2.2 had missed, the second one only one of them, which both rules missed.
+
+**What this does not show**
+- **That v2.2 gives fewer wrong serious problems with the Claude judge.** There were too few wrong ones to tell. With the Codex judge the evidence is six labelled events and five sessions judged with both rules, all among those used to write the wording. The 12 held-out sessions, judged with both rules by the same model, show no difference: one wrong with each.
+- **Results independent of the wording for the 46 checked sessions.** They, and the 28 Codex sessions among them, were used to write it. Only the public and the held-out sessions were not (the public ones had been judged once in the first round, and nothing was changed because of them), and 12 held-out sessions per tool are few.
+- **An independent reading.** The checkers are Claude Opus, the same model as the Claude judge. No person checked these results.
+- **That nothing is lost.** Recall on the public sessions is 4 episodes lower than with v2.1, within its interval.
 
 ## 2. Leak diagnosis (cost leaks)
 - **What it measures.** The leak diagnosis is mechanical and reads local logs only. It finds the following and prices each at API list price:
