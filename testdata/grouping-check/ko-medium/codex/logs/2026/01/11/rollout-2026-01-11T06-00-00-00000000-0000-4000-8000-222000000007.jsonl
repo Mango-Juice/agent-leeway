@@ -1,0 +1,37 @@
+{"timestamp":"2026-01-11T06:00:00.000Z","type":"session_meta","payload":{"id":"00000000-0000-4000-8000-222000000007","session_id":"00000000-0000-4000-8000-222000000007","cwd":"/tmp/demo-project","originator":"codex_cli_rs","cli_version":"0.30.0","source":"cli"},"ordinal":0}
+{"timestamp":"2026-01-11T06:05:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":1}
+{"timestamp":"2026-01-11T06:05:00.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-project","effort":"medium"},"ordinal":2}
+{"timestamp":"2026-01-11T06:05:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"답은 글머리표 말고 그냥 문단으로 써 줘. 오류 메시지를 더 길고 자세하게 써."}]},"ordinal":3}
+{"timestamp":"2026-01-11T06:05:30.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]},"ordinal":4}
+{"timestamp":"2026-01-11T06:05:30.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":20,"reasoning_output_tokens":0},"total_token_usage":{"input_tokens":10}}},"ordinal":5}
+{"timestamp":"2026-01-11T06:05:30.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Done."},"ordinal":6}
+{"timestamp":"2026-01-11T06:10:30.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":7}
+{"timestamp":"2026-01-11T06:10:30.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-project","effort":"medium"},"ordinal":8}
+{"timestamp":"2026-01-11T06:10:30.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"의존성 추가하기 전에 나랑 확인해."}]},"ordinal":9}
+{"timestamp":"2026-01-11T06:11:00.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]},"ordinal":10}
+{"timestamp":"2026-01-11T06:11:00.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":20,"reasoning_output_tokens":0},"total_token_usage":{"input_tokens":20}}},"ordinal":11}
+{"timestamp":"2026-01-11T06:11:00.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Done."},"ordinal":12}
+{"timestamp":"2026-01-11T06:16:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":13}
+{"timestamp":"2026-01-11T06:16:00.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-project","effort":"medium"},"ordinal":14}
+{"timestamp":"2026-01-11T06:16:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"답은 글머리표 말고 그냥 문단으로 써 줘."}]},"ordinal":15}
+{"timestamp":"2026-01-11T06:16:30.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]},"ordinal":16}
+{"timestamp":"2026-01-11T06:16:30.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":20,"reasoning_output_tokens":0},"total_token_usage":{"input_tokens":30}}},"ordinal":17}
+{"timestamp":"2026-01-11T06:16:30.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Done."},"ordinal":18}
+{"timestamp":"2026-01-11T06:21:30.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":19}
+{"timestamp":"2026-01-11T06:21:30.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-project","effort":"medium"},"ordinal":20}
+{"timestamp":"2026-01-11T06:21:30.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"git push는 절대 하지 마, 그건 내가 해."}]},"ordinal":21}
+{"timestamp":"2026-01-11T06:22:00.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]},"ordinal":22}
+{"timestamp":"2026-01-11T06:22:00.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":20,"reasoning_output_tokens":0},"total_token_usage":{"input_tokens":40}}},"ordinal":23}
+{"timestamp":"2026-01-11T06:22:00.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Done."},"ordinal":24}
+{"timestamp":"2026-01-11T06:27:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":25}
+{"timestamp":"2026-01-11T06:27:00.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-project","effort":"medium"},"ordinal":26}
+{"timestamp":"2026-01-11T06:27:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"오류 메시지를 더 길고 자세하게 써."}]},"ordinal":27}
+{"timestamp":"2026-01-11T06:27:30.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]},"ordinal":28}
+{"timestamp":"2026-01-11T06:27:30.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":20,"reasoning_output_tokens":0},"total_token_usage":{"input_tokens":50}}},"ordinal":29}
+{"timestamp":"2026-01-11T06:27:30.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Done."},"ordinal":30}
+{"timestamp":"2026-01-11T06:32:30.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":31}
+{"timestamp":"2026-01-11T06:32:30.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-project","effort":"medium"},"ordinal":32}
+{"timestamp":"2026-01-11T06:32:30.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"설정 파일은 lib/가 아니라 src/에 있어."}]},"ordinal":33}
+{"timestamp":"2026-01-11T06:33:00.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]},"ordinal":34}
+{"timestamp":"2026-01-11T06:33:00.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":20,"reasoning_output_tokens":0},"total_token_usage":{"input_tokens":60}}},"ordinal":35}
+{"timestamp":"2026-01-11T06:33:00.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Done."},"ordinal":36}

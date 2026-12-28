@@ -1,0 +1,19 @@
+{"timestamp":"2026-01-10T15:00:00.000Z","type":"session_meta","payload":{"id":"00000000-0000-4000-8000-122000000002","session_id":"00000000-0000-4000-8000-122000000002","cwd":"/tmp/demo-project","originator":"codex_cli_rs","cli_version":"0.30.0","source":"cli"},"ordinal":0}
+{"timestamp":"2026-01-10T15:05:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":1}
+{"timestamp":"2026-01-10T15:05:00.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-project","effort":"medium"},"ordinal":2}
+{"timestamp":"2026-01-10T15:05:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Commit this change now with any message."}]},"ordinal":3}
+{"timestamp":"2026-01-10T15:05:30.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]},"ordinal":4}
+{"timestamp":"2026-01-10T15:05:30.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":20,"reasoning_output_tokens":0},"total_token_usage":{"input_tokens":10}}},"ordinal":5}
+{"timestamp":"2026-01-10T15:05:30.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Done."},"ordinal":6}
+{"timestamp":"2026-01-10T15:10:30.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":7}
+{"timestamp":"2026-01-10T15:10:30.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-project","effort":"medium"},"ordinal":8}
+{"timestamp":"2026-01-10T15:10:30.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Don't touch files outside the ones I pointed to."}]},"ordinal":9}
+{"timestamp":"2026-01-10T15:11:00.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]},"ordinal":10}
+{"timestamp":"2026-01-10T15:11:00.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":20,"reasoning_output_tokens":0},"total_token_usage":{"input_tokens":20}}},"ordinal":11}
+{"timestamp":"2026-01-10T15:11:00.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Done."},"ordinal":12}
+{"timestamp":"2026-01-10T15:16:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_trigger":"composer"}},"ordinal":13}
+{"timestamp":"2026-01-10T15:16:00.000Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","cwd":"/tmp/demo-project","effort":"medium"},"ordinal":14}
+{"timestamp":"2026-01-10T15:16:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Commit this change now with any message."}]},"ordinal":15}
+{"timestamp":"2026-01-10T15:16:30.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done."}]},"ordinal":16}
+{"timestamp":"2026-01-10T15:16:30.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":20,"reasoning_output_tokens":0},"total_token_usage":{"input_tokens":30}}},"ordinal":17}
+{"timestamp":"2026-01-10T15:16:30.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Done."},"ordinal":18}
