@@ -7,9 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
-	"github.com/Mango-Juice/agent-leeway/internal/pipeline"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
@@ -36,9 +34,8 @@ func convo(id string, start int, script string) *logs.File {
 }
 
 func copiesOf(files ...*logs.File) (*Copies, []Selected) {
-	tb := pipeline.FromFiles(files)
-	tb.Build()
-	return NewCopies(tb), Select(tb, fxSince, fxNow, nil, "", true, 0)
+	tb := tablesOf(files...)
+	return NewCopies(tb), sessionsFrom(tb, fxSince)
 }
 
 func ids(sel []Selected) string {
@@ -252,8 +249,7 @@ func TestSharedFindingsCountOnce(t *testing.T) {
 func TestLeftOutProblemsAreCountedAsTheOthers(t *testing.T) {
 	a := convo("a", 0, "U:a 1 X U:b 2 U:c 3")
 	b := convo("b", 0, "U:a 1 X U:b 2 2b U:z 9") // the same up to response 2, then another way
-	tb := pipeline.FromFiles([]*logs.File{a, b})
-	tb.Build()
+	tb := tablesOf(a, b)
 	stored := func(key string, places ...string) py.Value {
 		r := result(key, false)
 		r.O.Set(LeftOutField, result(key, false, places...).Get("out").Get("events"))
@@ -262,7 +258,7 @@ func TestLeftOutProblemsAreCountedAsTheOthers(t *testing.T) {
 	for from, want := range map[int]string{0: "a:U1 a:U3 b:U3", 5: "a:U3 b:U3"} { // U3 is at 6 minutes in both
 		recs := []py.Value{stored("a", "U1", "U3"), stored("b", "U1", "U3")}
 		before := py.Dumps(recs[1])
-		got, _ := NewCopies(tb).Results(recs, Select(tb, time.Date(2026, 1, 15, 9, from, 0, 0, time.UTC), fxNow, nil, "", true, 0))
+		got, _ := NewCopies(tb).Results(recs, sessionsFrom(tb, atNine(from)))
 		var left []string
 		for _, r := range got {
 			for _, e := range listOf(r.Get(LeftOutField)) {
@@ -305,17 +301,11 @@ func TestWhatMakesACopy(t *testing.T) {
 	if evs := eventsOf(got[1].Get("out")); len(evs) != 1 || evs[0].Get("loc").S != "A1" {
 		t.Errorf("a finding on an answer without an id: %d left", len(evs))
 	}
-	config.Legacy = true
-	defer func() { config.Legacy = false }()
-	if cp := NewCopies(pipeline.FromFiles([]*logs.File{a, a})); len(cp.by) != 0 {
-		t.Error("the reference counts every file")
-	}
 }
 
 // The judge reads a copy whole: what the agent did in the shared part is described as in the original.
 func TestCopyIsJudgedWithItsContext(t *testing.T) {
-	tb := pipeline.FromFiles([]*logs.File{convo("a", 0, "U:a 1 1b U:b 2"), convo("b", 0, "U:a 1 1b U:z 9")})
-	tb.Build()
+	tb := tablesOf(convo("a", 0, "U:a 1 1b U:b 2"), convo("b", 0, "U:a 1 1b U:z 9"))
 	R := NewRenderer(tb)
 	a, b := R.Session("claude:a", false), R.Session("claude:b", false)
 	if a.Locs["A1"] != b.Locs["A1"] || !strings.Contains(b.Locs["A1"], "2 responses") {
@@ -364,14 +354,10 @@ func TestSharedFindingOfThreeForks(t *testing.T) {
 func TestSummaryCountsTheBase(t *testing.T) {
 	var recs []py.Value
 	for _, x := range []string{"true", "false"} {
-		r, err := py.Loads(`{"key":"claude:` + x + `","tool":"claude","tier":"claude:opus","derived":"agent_drift","out":{"no_user_reaction":` + x + `,"events":[]}}`)
-		if err != nil {
-			t.Fatal(err)
-		}
+		r := jsonValue(t, `{"key":"claude:`+x+`","tool":"claude","tier":"claude:opus","derived":"agent_drift","out":{"no_user_reaction":`+x+`,"events":[]}}`)
 		recs = append(recs, r)
 	}
-	v := Summarize(recs, 60).Get("verdicts")
-	if v.Get("agent_drift").I != 1 || v.Get("undeterminable").I != 1 {
-		t.Errorf("%s", py.PyStr(v))
+	if v := Summarize(recs).Verdicts; v["agent_drift"] != 1 || v["undeterminable"] != 1 {
+		t.Errorf("%v", v)
 	}
 }

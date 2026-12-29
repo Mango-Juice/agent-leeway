@@ -2,13 +2,13 @@ package cli
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -98,8 +98,8 @@ func selfUpdateEnv(t *testing.T, method, goos string) string {
 		"LEEWAY_NOW": "2026-12-01T09:00:00Z", "HOMEBREW_CELLAR": "", "SCOOP": "", "SCOOP_GLOBAL": ""} {
 		t.Setenv(k, v)
 	}
-	oldV, oldExe, oldOS := meta.Version, executablePath, hostOS
-	t.Cleanup(func() { meta.Version, executablePath, hostOS = oldV, oldExe, oldOS })
+	version, path, system := meta.Version, executablePath, hostOS
+	t.Cleanup(func() { meta.Version, executablePath, hostOS = version, path, system })
 	meta.Version, hostOS = "0.1.3", goos
 	t.Setenv("HOME", "/home/u")        // privacy-ok: made-up paths
 	t.Setenv("USERPROFILE", "/home/u") // os.UserHomeDir on Windows privacy-ok: made-up paths
@@ -152,6 +152,9 @@ func TestSelfUpdateCheckText(t *testing.T) {
 		all.WriteString("## failure, " + lang + " (stderr, exit 1)\n" + errs + "\n")
 	}
 	golden(t, "self-update.txt", all.String())
+	if out, _ := mustRun(t, "--version"); out != "agent-leeway 0.1.3\n" { // what the skill reads after an update
+		t.Errorf("--version: %q", out)
+	}
 }
 
 // --json: exactly {current, latest, newer, method, command, url}.
@@ -164,14 +167,8 @@ func TestSelfUpdateJSON(t *testing.T) {
 	if rc != 0 || json.Unmarshal([]byte(out), &m) != nil {
 		t.Fatalf("rc %d %s", rc, out)
 	}
-	var keys []string
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	if strings.Join(keys, ",") != "command,current,latest,method,newer,url" || m["current"] != "0.1.3" || m["latest"] != "0.1.6" ||
-		m["newer"] != true || m["method"] != "homebrew" || m["command"] != "brew update && brew upgrade agent-leeway && agent-leeway install-skills" ||
-		m["url"] != "https://github.com/Mango-Juice/agent-leeway/releases/tag/v0.1.6" {
+	if !maps.Equal(m, map[string]any{"current": "0.1.3", "latest": "0.1.6", "newer": true, "method": "homebrew", "command": "brew update && brew upgrade agent-leeway && agent-leeway install-skills",
+		"url": "https://github.com/Mango-Juice/agent-leeway/releases/tag/v0.1.6"}) {
 		t.Errorf("%s", out)
 	}
 }
@@ -186,26 +183,19 @@ func TestKoreanVersionParticle(t *testing.T) {
 // No version request outside an explicit `self-update --check`: the skill's report flow never runs it, and
 // `report` and `drift --dry-run` open no connection to the release API.
 func TestNoVersionCheckInTheReportFlow(t *testing.T) {
-	b, err := os.ReadFile(repo("internal", "assets", "skill", "SKILL.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(b)
-	i := strings.Index(s, "## When the user asks for a report")
-	j := strings.Index(s, "## When the user asks to update")
-	if i < 0 || j < 0 || j < i {
+	_, s, ok := strings.Cut(readFile(t, repo("internal", "assets", "skill", "SKILL.md")), "## When the user asks for a report")
+	s, _, ok2 := strings.Cut(s, "## When the user asks to update")
+	if !ok || !ok2 {
 		t.Fatal("skill sections not found")
 	}
-	if strings.Contains(s[i:j], "self-update") {
+	if strings.Contains(s, "self-update") {
 		t.Error("the report section of the skill mentions self-update")
 	}
 	fixtureEnv(t)
 	tag := "v9.9.9"
 	n := releaseServer(t, &tag)
 	for _, args := range [][]string{{"report"}, {"drift", "--include-auto", "--no-current-instructions", "--dry-run"}, {"leak"}} {
-		if _, errs, rc := run(t, args...); rc != 0 {
-			t.Fatalf("%v: rc %d %s", args, rc, errs)
-		}
+		mustRun(t, args...)
 	}
 	if *n != 0 {
 		t.Errorf("%d version requests during report, drift --dry-run and leak", *n)
@@ -265,16 +255,24 @@ func TestWindowsInstallerLineQuoting(t *testing.T) {
 	}
 	dir := t.TempDir()
 	argsFile := filepath.Join(dir, "args")
-	_ = os.WriteFile(filepath.Join(dir, "powershell"), []byte("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \""+argsFile+"\"\n"), 0o755)
+	if err := os.WriteFile(filepath.Join(dir, "powershell"), []byte("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \""+argsFile+"\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("sh", "-c", updateCommand(methodInstaller, "windows"))
 	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
-	b, _ := os.ReadFile(argsFile)
-	got := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
-	want := []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", meta.InstallPs1()}
-	if strings.Join(got, "|") != strings.Join(want, "|") {
+	got, want := readFile(t, argsFile), "-NoProfile\n-ExecutionPolicy\nBypass\n-Command\n"+meta.InstallPs1()+"\n"
+	if got != want {
 		t.Errorf("arguments %q, want %q", got, want)
+	}
+}
+
+func TestSelfUpdateVersionOrder(t *testing.T) {
+	// a release build reports the tag without its "v"; a build without ldflags reports 0.1.0-dev
+	if !newer("v0.1.0", "0.1.0-dev") || newer("v0.1.0", "0.1.0") || newer("v0.0.9", "0.1.0-dev") ||
+		!newer("v0.2.0", "0.2.0-dev") || newer("v0.1.9", "0.2.0-dev") || newer("v0.2.0", "v0.2.0") || !newer("1.2.3.4", "1.2.3") {
+		t.Error("version order")
 	}
 }

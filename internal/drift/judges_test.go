@@ -35,10 +35,7 @@ func TestEstimateNamesItsBasis(t *testing.T) {
 		}
 	}
 	tb := fixtureTables(t)
-	rb, err := LoadRubric("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	rb := loadRubric(t, "")
 	sel := Select(tb, fxSince, fxNow, []string{"claude"}, "", true, 1)
 	for tier, want := range map[string]bool{"claude:claude-opus-5-5-20261101": true, "claude:claude-opus-5-6": false} {
 		it := Prepare(NewRenderer(tb), sel, rb, map[string]string{"claude": tier}, false)
@@ -104,7 +101,8 @@ func TestJudgeCandidates(t *testing.T) {
 	if c = Candidates("claude", nil, "", all); len(c) != 0 {
 		t.Errorf("all refused: %+v", c)
 	}
-	for in, want := range map[string]string{"codex:gpt-6.2-astra": "GPT-6.2 Astra", "claude:opus": "Claude Opus 5.5", "claude-opus-5-6": "Claude Opus 5.6"} {
+	for in, want := range map[string]string{"codex:gpt-6.2-astra": "GPT-6.2 Astra", "claude:opus": "Claude Opus 5.5", "claude-opus-5-6": "Claude Opus 5.6",
+		"claude-opus-5-6-": "Claude Opus 5.6", "claude--opus-5": "Claude Opus 5", "gpt-6.2-": "GPT-6.2"} { // a stored result may name any model
 		if got := ModelName(in); got != want {
 			t.Errorf("ModelName(%s) = %q, want %q", in, got, want)
 		}
@@ -117,16 +115,10 @@ func TestJudgeCandidates(t *testing.T) {
 // A model the CLI refuses (recorded wording) stops the run: nothing is recorded and no other model judges.
 func TestRefusedModelStopsTheRun(t *testing.T) {
 	items, rb := fixtureItems(t)
-	var codex []Item
-	for _, it := range items {
-		if it.Tool == "codex" {
-			codex = append(codex, it)
-		}
-	}
+	codex := slices.DeleteFunc(items, func(it Item) bool { return it.Tool != "codex" })
 	fakeCLI(t, "codex-cli")
-	ResetPreflight()
 	t.Setenv("LEEWAY_FAKE_CODEX", "refuse")
-	_, _, _, err := Call(context.Background(), "codex:gpt-6.2-astra", "s", "p", time.Minute)
+	_, err := Call(context.Background(), "codex:gpt-6.2-astra", "s", "p", time.Minute)
 	if me, ok := IsErrModel(err); !ok || me.Tier != "codex:gpt-6.2-astra" {
 		t.Fatalf("refusal not recognised: %v", err)
 	}
@@ -144,28 +136,9 @@ func TestRefusedModelStopsTheRun(t *testing.T) {
 	}
 	// an unrelated failure of a dot-less, unchecked model id is a normal failure, not a model refusal
 	t.Setenv("LEEWAY_FAKE_CODEX", "unauthorized-dotless")
-	_, _, _, err = Call(context.Background(), "codex:gpt-7-astra", "s", "p", time.Minute)
+	_, err = Call(context.Background(), "codex:gpt-7-astra", "s", "p", time.Minute)
 	if _, ok := IsErrModel(err); ok || err == nil || !strings.Contains(err.Error(), "401") {
 		t.Errorf("an unrelated 401 was taken for a model refusal: %v", err)
-	}
-	// the metadata notice of an older CLI is not a refusal
-	t.Setenv("LEEWAY_FAKE_CODEX", "notice-ok")
-	if _, _, _, err := Call(context.Background(), "codex:gpt-6.2-astra", "s", "p", time.Minute); err != nil {
-		t.Errorf("metadata notice treated as an error: %v", err)
-	}
-}
-
-// An alias tier records the model that answered (the main one, never a helper); an exact tier that is answered
-// by another model is a model change, not a recorded switch.
-func TestAliasTierRecordsTheMainModel(t *testing.T) {
-	out := `{"result":"{}","num_turns":1,"usage":{"input_tokens":10,"output_tokens":5},"modelUsage":{"claude-haiku-5-5":{"inputTokens":50,"outputTokens":20},"claude-opus-5-6":{"inputTokens":900,"outputTokens":500}}}`
-	_, u, err := parseClaude(procResultOut(0, out), "opus@latest")
-	if err != nil || u.Model != "claude-opus-5-6" || !u.Fallback || len(u.Extra) != 1 || u.Extra[0].Model != "claude-haiku-5-5" {
-		t.Errorf("alias: %+v %v", u, err)
-	}
-	_, _, err = parseClaude(procResultOut(0, `{"result":"{}","num_turns":1,"usage":{},"modelUsage":{"claude-sonnet-5-5":{"outputTokens":5}}}`), "claude-opus-5-5")
-	if _, ok := IsErrModel(err); !ok {
-		t.Errorf("exact model answered by another: %v", err)
 	}
 }
 
@@ -218,14 +191,5 @@ func TestCodexCatalogAndUnpriced(t *testing.T) {
 	l := strings.Join(PlanLines(10, 10, 50, []Item{{Key: "a", Tier: "codex:default"}}, 0), "\n")
 	if !strings.Contains(l, "no list price for this model") || strings.Contains(l, "$") {
 		t.Errorf("unpriced plan line: %s", l)
-	}
-}
-
-// A stored result may name any model: a name with an empty part is shown, not a crash.
-func TestModelNameWithEmptyParts(t *testing.T) {
-	for in, want := range map[string]string{"claude-opus-5-6-": "Claude Opus 5.6", "claude--opus-5": "Claude Opus 5", "gpt-6.2-": "GPT-6.2"} {
-		if got := ModelName(in); got != want {
-			t.Errorf("%s: %q, want %q", in, got, want)
-		}
 	}
 }

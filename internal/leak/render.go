@@ -1,7 +1,8 @@
 package leak
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,21 +12,16 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
-// F fills a message template.
-func F(tmpl string, kv ...any) string {
-	m := map[string]any{}
-	for i := 0; i+1 < len(kv); i += 2 {
-		m[kv[i].(string)] = kv[i+1]
-	}
-	return py.Format(tmpl, m)
-}
+// page is a text output, line by line.
+type page struct{ lines []string }
 
-func toolName(t string) string {
-	if n, ok := messages.Tool[t]; ok {
-		return n
-	}
-	return t
-}
+func (p *page) add(lines ...string)         { p.lines = append(p.lines, lines...) }
+func (p *page) line(tmpl string, kv ...any) { p.add(py.Fill(tmpl, kv...)) }
+func (p *page) String() string              { return strings.Join(p.lines, "\n") }
+
+func toolName(t string) string { return cmp.Or(messages.Tool[t], t) }
+
+func dollars(x any) string { return " $" + py.FormatValue(x, ",.2f") }
 
 func pct(X *Report) float64 {
 	if X.TotalUSD != 0 {
@@ -44,7 +40,7 @@ func when(s SessionLeak, loc *time.Location) string {
 		rng = f + ".." + l
 	}
 	if s.StartedBefore && s.Start != logs.NaT {
-		return F(messages.Leak["started_before"], "rng", rng, "start", date(s.Start, loc))
+		return py.Fill(messages.Leak["started_before"], "rng", rng, "start", date(s.Start, loc))
 	}
 	return rng
 }
@@ -52,128 +48,140 @@ func when(s SessionLeak, loc *time.Location) string {
 // Render is the terminal text of the leak check. P, H, A, PH, PA may be nil (no previous window / no split).
 func Render(R *Report, top int, P, H, A, PH, PA *Report, now time.Time, loc *time.Location) string {
 	T := messages.Leak
-	since := R.WindowStart.In(loc)
+	var p page
+	p.head(R, now, loc)
+	p.spend(R, P)
+	if H != nil && A != nil {
+		p.line(T["origin_line"], "name", T["origin_human"], "total", H.TotalUSD, "leak", H.LeakUSD, "pct", pct(H))
+		p.line(T["origin_line"], "name", T["origin_auto"], "total", A.TotalUSD, "leak", A.LeakUSD, "pct", pct(A))
+		p.add(T["origin_note"])
+	}
+	if H != nil {
+		p.add("", T["habits_title"])
+		p.habits(H, PH)
+	} else {
+		p.add("", T["habits_title_all"])
+		p.habits(R, P)
+	}
+	if A != nil && len(A.AutomationFixes) > 0 {
+		p.add("", T["auto_title"])
+		for _, f := range A.AutomationFixes {
+			p.line(T["auto_line"], "label", f.Label, "cost", f.Cost, "leak", f.Leak)
+			for _, tip := range f.Tips {
+				p.add("      - " + tip)
+			}
+		}
+	}
+	p.causes(R, H, A)
+	p.info(R)
+	p.sessions(R, top, loc)
+	p.add("", T["keys_note"])
+	return p.String()
+}
+
+func (p *page) head(R *Report, now time.Time, loc *time.Location) {
 	until := R.WindowEnd
 	if now.Before(until) {
 		until = now
 	}
-	until = until.In(loc)
-	title := F(T["title"], "since", since.Format("2006-01-02 15:04"), "until", until.Format("2006-01-02 15:04 -0700"))
+	title := py.Fill(messages.Leak["title"], "since", R.WindowStart.In(loc).Format("2006-01-02 15:04"), "until", until.In(loc).Format("2006-01-02 15:04 -0700"))
 	if R.Tool != "all" {
-		title += F(T["only_tool"], "tool", messages.Tool[R.Tool])
+		title += py.Fill(messages.Leak["only_tool"], "tool", messages.Tool[R.Tool])
 	}
-	out := []string{title, messages.Money(config.Prices().Read), messages.WindowNote}
-	if note := config.StalePricesNote(now); note != "" && !config.Legacy {
-		out = append(out, note)
+	p.add(title, messages.Money(config.Prices().Read), messages.WindowNote)
+	if note := config.StalePricesNote(now); note != "" {
+		p.add(note)
 	}
-	var bt []string
+}
+
+func (p *page) spend(R, P *Report) {
+	T := messages.Leak
+	var tools []string
 	for _, x := range R.ByTool {
-		bt = append(bt, toolName(x[0].(string))+" $"+py.FormatValue(x[1], ",.2f"))
+		tools = append(tools, toolName(x[0].(string))+dollars(x[1]))
 	}
-	if len(bt) == 0 {
-		out = append(out, T["spend_none"])
+	if len(tools) == 0 {
+		p.add(T["spend_none"])
 	} else {
-		out = append(out, F(T["spend"], "total", R.TotalUSD, "by_tool", strings.Join(bt, " · "), "leak", R.LeakUSD, "pct", pct(R)))
+		p.line(T["spend"], "total", R.TotalUSD, "by_tool", strings.Join(tools, " · "), "leak", R.LeakUSD, "pct", pct(R))
 	}
 	if P != nil && P.TotalUSD != 0 {
-		out = append(out, F(T["prev"], "total", P.TotalUSD, "leak", P.LeakUSD, "pct", pct(P), "a", 100*pct(P), "b", 100*pct(R)))
+		p.line(T["prev"], "total", P.TotalUSD, "leak", P.LeakUSD, "pct", pct(P), "a", 100*pct(P), "b", 100*pct(R))
 	}
-	if H != nil && A != nil {
-		for _, x := range []struct {
-			name string
-			X    *Report
-		}{{T["origin_human"], H}, {T["origin_auto"], A}} {
-			out = append(out, F(T["origin_line"], "name", x.name, "total", x.X.TotalUSD, "leak", x.X.LeakUSD, "pct", pct(x.X)))
-		}
-		note := T["origin_note"]
-		if config.Legacy {
-			note = messages.LegacyText["origin_note"]
-		}
-		out = append(out, note)
-	}
-	HB, HP := R, P
-	titleKey := "habits_title_all"
-	if H != nil {
-		HB, HP, titleKey = H, PH, "habits_title"
-	}
-	out = append(out, "", T[titleKey])
-	prev := map[string]Habit{}
-	if HP != nil {
-		for _, h := range HP.Habits {
-			prev[h.Habit] = h
+}
+
+// habits lists the habits by amount, each with its rate in the previous window (P may be nil).
+func (p *page) habits(R, P *Report) {
+	T := messages.Leak
+	before := map[string]string{}
+	if P != nil && P.TotalUSD != 0 {
+		for _, h := range P.Habits {
+			before[h.Habit] = py.Fill(T["habit_prev"], "v", h.Per100)
 		}
 	}
-	hs := append([]Habit(nil), HB.Habits...)
-	sort.SliceStable(hs, func(a, b int) bool { return hs[a].USD > hs[b].USD })
-	for _, h := range hs {
+	habits := slices.Clone(R.Habits)
+	slices.SortStableFunc(habits, func(a, b Habit) int { return cmp.Compare(b.USD, a.USD) })
+	for _, h := range habits {
 		if h.Count == 0 {
 			continue
 		}
-		pv := ""
-		if p, ok := prev[h.Habit]; ok && HP.TotalUSD != 0 {
-			pv = F(T["habit_prev"], "v", p.Per100)
-		}
-		out = append(out, F(T["habit_line"], "label", h.Label, "n", h.Count, "usd", h.USD, "per100", h.Per100, "prev", pv))
+		p.line(T["habit_line"], "label", h.Label, "n", h.Count, "usd", h.USD, "per100", h.Per100, "prev", before[h.Habit])
 		if len(h.Where) > 0 {
-			w := h.Where
-			out = append(out, F(T["habit_where"], "wd", w["weekday"].Top, "wds", w["weekday"].Share, "tb", w["time"].Top, "tbs", w["time"].Share,
-				"pj", w["project"].Top, "pjs", w["project"].Share))
+			day, hour, project := h.Where["weekday"], h.Where["time"], h.Where["project"]
+			p.line(T["habit_where"], "wd", day.Top, "wds", day.Share, "tb", hour.Top, "tbs", hour.Share, "pj", project.Top, "pjs", project.Share)
 		}
-		out = append(out, F(T["habit_change"], "tip", h.Tip))
+		p.line(T["habit_change"], "tip", h.Tip)
 	}
-	if A != nil && len(A.AutomationFixes) > 0 {
-		out = append(out, "", T["auto_title"])
-		for _, f := range A.AutomationFixes {
-			out = append(out, F(T["auto_line"], "label", f.Label, "cost", f.Cost, "leak", f.Leak))
-			for _, tip := range f.Tips {
-				out = append(out, "      - "+tip)
+}
+
+// causes lists the causes, split into direct (H) and automated (A) sessions when these are given.
+func (p *page) causes(R, H, A *Report) {
+	T := messages.Leak
+	split := map[string]string{}
+	title := T["causes_title"]
+	if H != nil {
+		title += T["causes_split"]
+		for i, h := range H.Causes { // every report has the same causes
+			var a Cause
+			if A != nil {
+				a = A.Causes[i]
 			}
+			split[h.Cause] = py.Fill(T["cause_split"], "hu", h.USD, "hn", h.Count, "au", a.USD, "an", a.Count)
 		}
 	}
-	split := ""
-	if H != nil {
-		split = T["causes_split"]
-	}
-	out = append(out, "", T["causes_title"]+split)
-	hc, ac := map[string]Cause{}, map[string]Cause{}
-	if H != nil {
-		for _, c := range H.Causes {
-			hc[c.Cause] = c
-		}
-	}
-	if A != nil {
-		for _, c := range A.Causes {
-			ac[c.Cause] = c
-		}
-	}
+	p.add("", title)
 	for _, c := range R.Causes {
-		extra := ""
-		if len(hc) > 0 {
-			extra = F(T["cause_split"], "hu", hc[c.Cause].USD, "hn", hc[c.Cause].Count, "au", ac[c.Cause].USD, "an", ac[c.Cause].Count)
-		}
-		out = append(out, F(T["cause_line"], "usd", c.USD, "n", c.Count, "label", c.Label, "extra", extra))
+		p.line(T["cause_line"], "usd", c.USD, "n", c.Count, "label", c.Label, "extra", split[c.Cause])
 	}
 	for _, c := range R.Causes {
 		if c.Cause == "reset_unknown" && c.Count != 0 {
-			out = append(out, F(T["unknown_note"], "usd", c.USD))
+			p.line(T["unknown_note"], "usd", c.USD)
 		}
 	}
-	out = append(out, "", T["info_title"])
+}
+
+func (p *page) info(R *Report) {
+	T := messages.Leak
+	p.add("", T["info_title"])
 	if R.TotalUSD != 0 {
-		out = append(out, F(T["info_subagent"], "usd", R.Info.Subagent, "share", R.Info.Subagent/R.TotalUSD))
+		p.line(T["info_subagent"], "usd", R.Info.Subagent, "share", R.Info.Subagent/R.TotalUSD)
 	}
-	out = append(out, F(T["info_partial"], "usd", R.Info.PartialMiss, "n", R.Info.PartialCount))
-	if len(R.AgyGaps) == 3 {
-		g := R.AgyGaps
-		out = append(out, F(T["info_agy_gaps"], "a", g[0].USD, "na", g[0].Count, "b", g[1].USD, "nb", g[1].Count, "c", g[2].USD, "nc", g[2].Count))
+	p.line(T["info_partial"], "usd", R.Info.PartialMiss, "n", R.Info.PartialCount)
+	if g := R.AgyGaps; len(g) == 3 {
+		p.line(T["info_agy_gaps"], "a", g[0].USD, "na", g[0].Count, "b", g[1].USD, "nb", g[1].Count, "c", g[2].USD, "nc", g[2].Count)
 	}
 	if R.Info.Uncertain > 0 {
-		out = append(out, F(T["info_uncertain"], "n", R.Info.Uncertain, "usd", R.Info.UncertainUSD))
+		p.line(T["info_uncertain"], "n", R.Info.Uncertain, "usd", R.Info.UncertainUSD)
 	}
 	for _, a := range R.Info.Assumed {
-		out = append(out, F(T["info_assumed"], "n", a.Responses, "share", a.TokenShare, "model", a.Model, "fallback", a.PricedLike()))
+		p.line(T["info_assumed"], "n", a.Responses, "share", a.TokenShare, "model", a.Model, "fallback", a.PricedLike())
 	}
-	out = append(out, "", T["sessions_title"])
+}
+
+// sessions lists the sessions with the largest leak, at most top of them, each with its three largest causes.
+func (p *page) sessions(R *Report, top int, loc *time.Location) {
+	T := messages.Leak
+	p.add("", T["sessions_title"])
 	n := 0
 	for _, s := range R.Sessions {
 		if s.Leak < 0.01 {
@@ -183,35 +191,19 @@ func Render(R *Report, top int, P, H, A, PH, PA *Report, now time.Time, loc *tim
 			break
 		}
 		n++
-		type part struct {
-			name string
-			v    float64
-		}
-		var parts []part
-		for _, k := range causeKeys() {
-			if s.ByCause[k] >= 0.01 {
-				parts = append(parts, part{messages.ShortCause[k], s.ByCause[k]})
-			}
-		}
-		sort.SliceStable(parts, func(a, b int) bool { return parts[a].v > parts[b].v })
-		if len(parts) > 3 {
-			parts = parts[:3]
-		}
-		var ps []string
-		for _, p := range parts {
-			ps = append(ps, p.name+" $"+py.FormatValue(p.v, ",.2f"))
+		causes := pick(CauseKeys, func(k string) bool { return s.ByCause[k] >= 0.01 })
+		slices.SortStableFunc(causes, func(a, b string) int { return cmp.Compare(s.ByCause[b], s.ByCause[a]) })
+		var parts []string
+		for _, k := range causes[:min(3, len(causes))] {
+			parts = append(parts, messages.ShortCause[k]+dollars(s.ByCause[k]))
 		}
 		tag := ""
-		if s.AutoShare != 0 {
-			if s.AutoShare > 0.5 {
-				tag = T["tag_auto"]
-			} else {
-				tag = F(T["tag_mixed"], "share", s.AutoShare)
-			}
+		if s.AutoShare > 0.5 {
+			tag = T["tag_auto"]
+		} else if s.AutoShare != 0 {
+			tag = py.Fill(T["tag_mixed"], "share", s.AutoShare)
 		}
-		out = append(out, F(T["session_line"], "when", when(s, loc), "tag", tag, "tool", toolName(s.Tool), "project", s.Project,
-			"leak", s.Leak, "cost", s.Cost, "parts", strings.Join(ps, ", ")))
+		p.line(T["session_line"], "when", when(s, loc), "tag", tag, "tool", toolName(s.Tool), "project", s.Project,
+			"leak", s.Leak, "cost", s.Cost, "parts", strings.Join(parts, ", "))
 	}
-	out = append(out, "", T["keys_note"])
-	return strings.Join(out, "\n")
 }

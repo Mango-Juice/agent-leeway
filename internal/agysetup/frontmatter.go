@@ -27,10 +27,7 @@ type Verdict struct {
 	BodyAt  int    // Loaded: where the body starts, after the closing "---" line
 }
 
-// Judge says Dropped in two cases only, and Loaded in one; everything else is Unknown. A file is judged only when
-// its shape is fully understood: a missed note is cheap, a wrong one is not.
-//
-// Said (Dropped), and nothing else:
+// Judge says Dropped in two cases only, and Loaded in one; everything else is Unknown. Dropped:
 //
 //	(a) No frontmatter: the first line with text starts with a letter, a digit or "#" (a title or prose), in a
 //	    file with no byte order mark. The docs' own case: a rule that "omits frontmatter".
@@ -50,36 +47,26 @@ func Judge(b []byte) Verdict {
 	if s == "---" || strings.HasPrefix(s, "---\n") {
 		return simplest(s)
 	}
-	for _, l := range strings.Split(s, "\n") {
-		t := strings.TrimSpace(l)
-		if t == "" {
-			continue
-		}
-		r, _ := utf8.DecodeRuneInString(t)
-		if r == '#' || r < utf8.RuneSelf && (unicode.IsLetter(r) || unicode.IsDigit(r)) || r >= utf8.RuneSelf && unicode.IsLetter(r) {
-			return Verdict{Kind: Dropped} // (a)
-		}
-		return Verdict{}
+	r, _ := utf8.DecodeRuneInString(strings.TrimSpace(s)) // of the first line with text
+	if r == '#' || unicode.IsLetter(r) || r < utf8.RuneSelf && unicode.IsDigit(r) {
+		return Verdict{Kind: Dropped} // (a)
 	}
 	return Verdict{}
 }
 
 // simplest is (b): s starts with "---\n".
 func simplest(s string) Verdict {
-	lines := strings.Split(s, "\n")
 	seen := map[string]bool{}
 	trigger := "" // no trigger key: "", not a value agy knows
-	for i := 1; i < len(lines); i++ {
-		l := lines[i]
+	at := len("---\n")
+	for l := range strings.Lines(s[min(at, len(s)):]) {
+		at += len(l)
+		l = strings.TrimSuffix(l, "\n")
 		if l == "---" {
-			body := len(strings.Join(lines[:i+1], "\n")) + 1
-			if body > len(s) {
-				body = len(s)
-			}
 			if !triggers[trigger] {
 				return Verdict{Kind: Dropped}
 			}
-			return Verdict{Kind: Loaded, Trigger: trigger, BodyAt: body}
+			return Verdict{Kind: Loaded, Trigger: trigger, BodyAt: at}
 		}
 		k, v, ok := pair(l)
 		if !ok || seen[k] {
@@ -95,8 +82,8 @@ func simplest(s string) Verdict {
 
 // pair is one "key: value" line of the simplest shape, the value with its trailing spaces taken off.
 func pair(l string) (k, v string, ok bool) {
-	k, v, ok = strings.Cut(l, ": ")
-	if !ok || k == "" {
+	k, v, _ = strings.Cut(l, ": ")
+	if k == "" || k[0] == '-' {
 		return "", "", false
 	}
 	for _, r := range k {
@@ -104,16 +91,12 @@ func pair(l string) (k, v string, ok bool) {
 			return "", "", false
 		}
 	}
-	if k[0] == '-' {
-		return "", "", false
-	}
-	v = strings.TrimLeft(v, " ")
-	v = strings.TrimRight(v, " ")
+	v = strings.Trim(v, " ")
 	if v == "" || strings.ContainsAny(v, "#:[{|>&*!%@`'\"\\\t\r") || strings.ContainsAny(v[:1], "-?]},") {
 		return "", "", false
 	}
 	for _, r := range v {
-		if unicode.IsControl(r) || !unicode.IsPrint(r) && r != ' ' {
+		if !unicode.IsPrint(r) {
 			return "", "", false
 		}
 	}

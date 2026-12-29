@@ -3,18 +3,19 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"flag"
 	"fmt"
-	"github.com/Mango-Juice/agent-leeway/internal/config"
-	"github.com/Mango-Juice/agent-leeway/internal/drift"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 	_ "time/tzdata"
 
+	"github.com/Mango-Juice/agent-leeway/internal/config"
+	"github.com/Mango-Juice/agent-leeway/internal/drift"
 	"github.com/Mango-Juice/agent-leeway/internal/testfake"
 )
 
@@ -55,69 +56,13 @@ func TestMain(m *testing.M) {
 	os.Exit(rc)
 }
 
-func repo(p ...string) string {
-	a, _ := filepath.Abs(filepath.Join(append([]string{"..", ".."}, p...)...))
-	return a
-}
+// fixedJudge is the Claude judge of the stored outputs, so that a newer preferred model does not change them.
+const fixedJudge = "claude=claude-opus-5-5"
 
-// fixtureEnv points every location at the fixtures and temporary folders, with the reference's clock and zone.
-func fixtureEnv(t *testing.T) string {
-	t.Helper()
-	loc, err := time.LoadLocation("Asia/Seoul")
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := time.Local
-	time.Local = loc
-	t.Cleanup(func() { time.Local = old })
-	tmp := t.TempDir()
-	for k, v := range map[string]string{"LEEWAY_NOW": "2026-01-20T00:00:00Z", "LEEWAY_CLAUDE_DIR": repo("testdata", "logs", "claude"),
-		"LEEWAY_CODEX_DIR": repo("testdata", "logs", "codex"), "LEEWAY_CONFIG": filepath.Join(tmp, "config"), "LEEWAY_CACHE": filepath.Join(tmp, "cache"),
-		"CLAUDE_CONFIG_DIR": filepath.Join(tmp, "claude-home"), "LEEWAY_RUBRIC": repo("testdata", "rubric-v2.1-b636272b.md"), "FIXTURE_JUDGE_DIR": repo("testdata", "judge"), "LEEWAY_FAKE_MODE": "ok"} {
-		t.Setenv(k, v)
-	}
-	exe, _ := os.Executable()
-	t.Setenv("LEEWAY_JUDGE_CMD", exe)
-	// a home of its own: the Antigravity CLI folder is read whenever it exists, and this computer's must not be
-	home := filepath.Join(tmp, "home")
-	_ = os.MkdirAll(home, 0o755)
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("AppData", filepath.Join(home, "AppData", "Roaming")) // and so for the agy homes of the Orca app
-	t.Setenv("XDG_CONFIG_HOME", "")
-	for _, v := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"} {
-		t.Setenv(v, "") // as from a terminal: no calling conversation, whatever runs the tests
-	}
-	return tmp
-}
-
-func run(t *testing.T, args ...string) (string, string, int) {
-	t.Helper()
-	var out, errb bytes.Buffer
-	rc := Main(args, &out, &errb)
-	return out.String(), errb.String(), rc
-}
-
-func expectedFile(t *testing.T, name string) string {
-	b, err := os.ReadFile(repo("testdata", "expected", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(b)
-	if strings.HasSuffix(name, ".html") {
-		return testfake.FromReferenceHTML(text, config.Prices().Read, htmlEscape)
-	}
-	return testfake.FromReference(text, config.Prices().Read)
-}
-
-// referenceJudge is the Claude judge of the Python reference, the only one its frozen prices know.
-const referenceJudge = "claude=claude-opus-5-5"
-
-func TestLeakCommandMatchesReference(t *testing.T) {
-	legacy(t) // the Python reference's prices
+func TestLeakCommand(t *testing.T) {
 	fixtureEnv(t)
 	out, errs, rc := run(t, "leak")
-	if rc != 0 || out != expectedFile(t, "leak.txt") {
+	if rc != 0 || !strings.HasPrefix(out, readFile(t, testfake.GoldenPath("leak_noprev.txt"))) {
 		t.Fatalf("rc %d, stderr %s\n%s", rc, errs, out)
 	}
 	// the cached second run gives the same text
@@ -131,27 +76,22 @@ func TestLeakCommandMatchesReference(t *testing.T) {
 }
 
 func TestDriftAndReportCommands(t *testing.T) {
-	legacy(t) // the Python reference's prices
 	tmp := fixtureEnv(t)
-	_, errs, rc := run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--dry-run")
-	if rc != 0 || !strings.Contains(errs, expectedFile(t, "drift_estimate.txt")[:40]) || !strings.Contains(errs, "--dry-run") {
+	_, errs, rc := run(t, "drift", "--model", fixedJudge, "--include-auto", "--no-current-instructions", "--dry-run")
+	if rc != 0 || !strings.Contains(errs, readFile(t, testfake.GoldenPath("drift_estimate.txt"))[:40]) || !strings.Contains(errs, "--dry-run") {
 		t.Fatalf("dry run: rc %d\n%s", rc, errs)
 	}
-	out, errs, rc := run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--yes", "--concurrency", "1")
+	out, errs, rc := run(t, "drift", "--model", fixedJudge, "--include-auto", "--no-current-instructions", "--yes", "--concurrency", "1")
 	if rc != 0 || !strings.Contains(errs, "9 checked") || !strings.Contains(out, "In-depth check: 9 sessions") {
 		t.Fatalf("drift: rc %d\n%s\n%s", rc, errs, out)
 	}
-	_, errs, _ = run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--dry-run")
+	_, errs, _ = run(t, "drift", "--model", fixedJudge, "--include-auto", "--no-current-instructions", "--dry-run")
 	if !strings.Contains(errs, "9 sessions already checked are skipped") {
 		t.Errorf("resume: %s", errs)
 	}
-	// The report text is checked against the Go golden files (testdata/expected-go/report.*), in both
-	// languages, with the product's own defaults; it is no longer compared with the reference's text. The judged records
-	// above stay as they are.
-	config.Legacy = false
 	for _, lang := range []string{"en", "ko"} {
 		// (rc is 1: the two sessions whose judgment did not parse are judged again and fail again)
-		out, _, _ := run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--yes", "--refresh", "--lang", lang)
+		out, _, _ := run(t, "drift", "--model", fixedJudge, "--include-auto", "--no-current-instructions", "--yes", "--refresh", "--lang", lang)
 		if i := strings.Index(out, "\n\n"); i < 0 {
 			t.Fatalf("drift summary: %s", out)
 		} else {
@@ -163,24 +103,7 @@ func TestDriftAndReportCommands(t *testing.T) {
 		} else {
 			golden(t, "leak-cards."+lang+".txt", out[i+2:])
 		}
-		dir := filepath.Join(tmp, "reports-"+lang)
-		out, errs, rc := run(t, "report", "--include-auto", "--lang", lang, "--out", dir)
-		if rc != 0 {
-			t.Fatalf("report: %d %s", rc, errs)
-		}
-		files, _ := filepath.Glob(filepath.Join(dir, "*.md"))
-		if len(files) != 1 {
-			t.Fatalf("report files %v", files)
-		}
-		b, _ := os.ReadFile(files[0])
-		golden(t, "report."+lang+".md", string(b))
-		h, _ := os.ReadFile(strings.TrimSuffix(files[0], ".md") + ".html")
-		golden(t, "report."+lang+".html", string(h))
-		term := strings.ReplaceAll(out, dir+string(filepath.Separator), "<reports>/")
-		golden(t, "report-terminal."+lang+".txt", term)
-		if !strings.Contains(term, "<reports>/report-") {
-			t.Errorf("terminal summary lacks the file paths:\n%s", out)
-		}
+		reportGolden(t, "report", lang, "--include-auto")
 	}
 	// the themed state: a stored grouping (hand-written, the shape drift.GroupAll stores) over the fixture sessions
 	themed := `{"tool": "claude", "tier": "claude:opus", "group_version": "` + drift.GroupVersion + `", "input_hash": "fixture", "n_events": 5, "error": null, "ts": 9e9,` +
@@ -188,96 +111,35 @@ func TestDriftAndReportCommands(t *testing.T) {
 		` "claude:00000000-0000-4000-8000-000000000102#0", "claude:00000000-0000-4000-8000-000000000103#0"], "sessions": [], "n_sessions": 3,` +
 		` "draft_rule": "Do not change or remove existing tables unless I ask you to edit them."}], "dropped": []}` + "\n"
 	gp := drift.GroupsPath(filepath.Join(tmp, "cache"))
-	f, err := os.OpenFile(gp, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.WriteString(themed)
-	f.Close()
+	writeFile(t, gp, readFile(t, gp)+themed)
 	for _, lang := range []string{"en", "ko"} {
-		dir := filepath.Join(tmp, "themed-"+lang)
-		// a tool whose grouping is turned off: its stored themes are not shown
-		offDir := filepath.Join(tmp, "themed-off-"+lang)
-		run(t, "report", "--include-auto", "--lang", lang, "--out", offDir, "--grouping", "claude=off")
-		if offs, _ := filepath.Glob(filepath.Join(offDir, "*.html")); len(offs) == 1 {
-			if b, _ := os.ReadFile(offs[0]); strings.Contains(string(b), `class="bq theme"`) {
-				t.Error("themes shown from a tool whose grouping is off")
-			}
-		}
-		out, errs, rc := run(t, "report", "--include-auto", "--lang", lang, "--out", dir)
-		if rc != 0 {
-			t.Fatalf("themed report: %d %s", rc, errs)
-		}
-		files, _ := filepath.Glob(filepath.Join(dir, "*.md"))
-		b, _ := os.ReadFile(files[0])
-		h, _ := os.ReadFile(strings.TrimSuffix(files[0], ".md") + ".html")
-		golden(t, "report-themed."+lang+".md", string(b))
-		golden(t, "report-themed."+lang+".html", string(h))
-		golden(t, "report-themed-terminal."+lang+".txt", strings.ReplaceAll(out, dir+string(filepath.Separator), "<reports>/"))
-		if !strings.Contains(string(h), `class="bq theme"`) {
+		const theme = `class="bq theme"`
+		if html := reportGolden(t, "report-themed", lang, "--include-auto"); !strings.Contains(html, theme) {
 			t.Error("the themed report shows no theme")
 		}
-	}
-}
-
-var update = flag.Bool("update", false, "rewrite testdata/expected-go (outputs of the Go product's own defaults)")
-
-// golden compares got with testdata/expected-go/name (rewritten with -update).
-func golden(t *testing.T, name, got string) {
-	t.Helper()
-	p := repo("testdata", "expected-go", name)
-	if *update {
-		if err := os.WriteFile(p, []byte(got), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(b) != got {
-		t.Errorf("%s differs (run go test -update to accept):\n%s", name, firstLineDiff(string(b), got))
-	}
-}
-
-func firstLineDiff(a, b string) string {
-	la, lb := strings.Split(a, "\n"), strings.Split(b, "\n")
-	for i := 0; i < len(la) || i < len(lb); i++ {
-		x, y := "", ""
-		if i < len(la) {
-			x = la[i]
-		}
-		if i < len(lb) {
-			y = lb[i]
-		}
-		if x != y {
-			return fmt.Sprintf("line %d\nwant: %s\ngot:  %s", i+1, x, y)
+		if _, html, _ := reportOf(t, "--include-auto", "--lang", lang, "--grouping", "claude=off"); strings.Contains(html, theme) {
+			t.Error("themes shown from a tool whose grouping is off")
 		}
 	}
-	return ""
 }
 
 func TestSinceAndModels(t *testing.T) {
 	now := time.Date(2026, 1, 20, 0, 0, 0, 0, time.UTC)
-	for in, want := range map[string]time.Duration{"30d": 720 * time.Hour, " 2w ": 336 * time.Hour, "12h": 12 * time.Hour} {
+	for in, want := range map[string]time.Duration{"30d": 720 * time.Hour, " 2w ": 336 * time.Hour, "12h": 12 * time.Hour, "36500d": 876000 * time.Hour} {
 		got, err := parseSince(in, now)
 		if err != nil || now.Sub(got) != want {
 			t.Errorf("parseSince(%q) = %v %v", in, got, err)
 		}
 	}
-	if _, err := parseSince("3m", now); err == nil {
-		t.Error("3m should be rejected")
+	for _, s := range []string{"3m", "0d", "200000d", "99999999999999999999d", "5300w"} { // the last ones would overflow into a future window
+		if got, err := parseSince(s, now); err == nil {
+			t.Errorf("%s accepted: %v", s, got)
+		}
 	}
 	m := parseModels("claude=sonnet, codex=codex:gpt-6-luna")
 	if m["claude"] != "claude:sonnet" || m["codex"] != "codex:gpt-6-luna" {
 		t.Errorf("parseModels = %v", m)
 	}
-}
-
-// htmlEscape is Python's html.escape, as the report uses it.
-func htmlEscape(s string) string {
-	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#x27;").Replace(s)
 }
 
 // Missing, mistyped or unreadable folders are errors; files outside the window get a hint.
@@ -314,26 +176,29 @@ func TestNothingFoundIsNotNothingLeaked(t *testing.T) {
 func TestRubricCopyDoesNotOverwrite(t *testing.T) {
 	fixtureEnv(t)
 	p := filepath.Join(t.TempDir(), "my.md")
-	if _, _, rc := run(t, "rubric", "--copy-to", p); rc != 0 {
-		t.Fatal("first copy failed")
-	}
-	_ = os.WriteFile(p, []byte("my edits"), 0o644)
+	mustRun(t, "rubric", "--copy-to", p)
+	writeFile(t, p, "my edits")
 	if _, errs, rc := run(t, "rubric", "--copy-to", p); rc == 0 || !strings.Contains(errs, "already exists") {
 		t.Errorf("second copy: rc %d %s", rc, errs)
 	}
-	if b, _ := os.ReadFile(p); string(b) != "my edits" {
+	if readFile(t, p) != "my edits" {
 		t.Fatal("edits lost")
 	}
-	if _, _, rc := run(t, "rubric", "--copy-to", p, "--force"); rc != 0 {
-		t.Fatal("--force failed")
+	mustRun(t, "rubric", "--copy-to", p, "--force")
+	if held := backups(t, p); !slices.Equal(held, []string{"my edits"}) {
+		t.Errorf("backups: %q", held)
 	}
-	baks, _ := filepath.Glob(p + ".bak-*")
-	if len(baks) != 1 {
-		t.Fatalf("no backup: %v", baks)
+}
+
+// backups are the contents of a file's backups, sorted.
+func backups(t *testing.T, p string) (held []string) {
+	t.Helper()
+	files, _ := filepath.Glob(p + ".bak-*")
+	for _, f := range files {
+		held = append(held, readFile(t, f))
 	}
-	if b, _ := os.ReadFile(baks[0]); string(b) != "my edits" {
-		t.Error("backup does not hold the edits")
-	}
+	slices.Sort(held)
+	return held
 }
 
 // A backup name that cannot be looked up (a file name near the 255-byte limit: the backup name is longer) does not
@@ -355,16 +220,12 @@ func TestRubricBackupNameEnds(t *testing.T) {
 		if !strings.Contains(errs, "rename") {
 			t.Errorf("rc 1 without the rename's error: %s", errs)
 		}
-		if b, _ := os.ReadFile(p); string(b) != "my edits" {
+		if b := readFile(t, p); b != "my edits" {
 			t.Errorf("the file was changed: %q", b)
 		}
 	case 0: // the system took the long name: the edits are in the backup
-		baks, _ := filepath.Glob(p + ".bak-*")
-		if len(baks) != 1 {
-			t.Fatalf("backups: %v", baks)
-		}
-		if b, _ := os.ReadFile(baks[0]); string(b) != "my edits" {
-			t.Errorf("the backup does not hold the edits: %q", b)
+		if held := backups(t, p); !slices.Equal(held, []string{"my edits"}) {
+			t.Errorf("backups: %q", held)
 		}
 	default:
 		t.Errorf("rc %d: %s", rc, errs)
@@ -372,9 +233,9 @@ func TestRubricBackupNameEnds(t *testing.T) {
 	q := filepath.Join(t.TempDir(), "my.md")
 	now := time.Date(2026, 11, 30, 1, 2, 3, 0, time.Local)
 	base := q + ".bak-" + now.Format("20060102-150405")
-	_ = os.WriteFile(base, []byte("taken"), 0o644)
+	writeFile(t, base, "taken")
 	for i := 2; i <= 1000; i++ {
-		_ = os.WriteFile(fmt.Sprintf("%s-%d", base, i), []byte("taken"), 0o644)
+		writeFile(t, fmt.Sprintf("%s-%d", base, i), "taken")
 	}
 	if name, err := backupName(q, now); err == nil {
 		t.Errorf("every name taken: %q, no error", name)
@@ -389,29 +250,21 @@ func TestRubricBackupNameEnds(t *testing.T) {
 func TestRubricBackupNameTaken(t *testing.T) {
 	fixtureEnv(t)
 	p := filepath.Join(t.TempDir(), "my.md")
-	taken := map[string]bool{}
-	for i, edits := range []string{"first edits", "second edits"} {
-		_ = os.WriteFile(p, []byte(edits), 0o644)
+	var taken []string
+	for _, edits := range []string{"first edits", "second edits"} {
+		writeFile(t, p, edits)
 		now := time.Now()
 		for _, d := range []time.Duration{0, time.Second} { // the names this run can take, already in use
 			n := p + ".bak-" + now.Add(d).Format("20060102-150405")
 			if _, err := os.Stat(n); err != nil {
-				_ = os.WriteFile(n, []byte("taken"), 0o644)
-				taken[n] = true
+				writeFile(t, n, "taken")
+				taken = append(taken, "taken")
 			}
 		}
-		if _, _, rc := run(t, "rubric", "--copy-to", p, "--force"); rc != 0 {
-			t.Fatalf("--force %d failed", i+1)
-		}
+		mustRun(t, "rubric", "--copy-to", p, "--force")
 	}
-	held := map[string]int{}
-	baks, _ := filepath.Glob(p + ".bak-*")
-	for _, b := range baks {
-		c, _ := os.ReadFile(b)
-		held[string(c)]++
-	}
-	if held["first edits"] != 1 || held["second edits"] != 1 || held["taken"] != len(taken) {
-		t.Errorf("backups: %v (%v)", held, baks)
+	if held := backups(t, p); !slices.Equal(held, append([]string{"first edits", "second edits"}, taken...)) {
+		t.Errorf("backups: %q", held)
 	}
 }
 
@@ -449,12 +302,11 @@ func TestDryRunShowsWhatWouldBeSent(t *testing.T) {
 	if len(files) != 11 {
 		t.Fatalf("%d input files", len(files))
 	}
-	sys, _ := os.ReadFile(filepath.Join(dir, "system-prompt.md"))
 	rb, err := drift.LoadRubric(os.Getenv("LEEWAY_RUBRIC"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(sys) != drift.BuildSystem(rb.Body, rb.Settings) {
+	if readFile(t, filepath.Join(dir, "system-prompt.md")) != drift.BuildSystem(rb.Body, rb.Settings) {
 		t.Error("system prompt written differs from the judge's")
 	}
 }
@@ -462,9 +314,8 @@ func TestDryRunShowsWhatWouldBeSent(t *testing.T) {
 // The drift check leads with session counts, judges the 50 most recent sessions unless --max-sessions says
 // otherwise, has no dollar limit unless --budget is given, and names the limit that cuts the run.
 func TestDriftDefaultsAndPlanMessage(t *testing.T) {
-	legacy(t)
 	fixtureEnv(t)
-	_, errs, rc := run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--dry-run")
+	_, errs, rc := run(t, "drift", "--model", fixedJudge, "--include-auto", "--no-current-instructions", "--dry-run")
 	if rc != 0 || !strings.Contains(errs, "11 sessions in the window; the 11 most recent not checked yet will be checked (one judge call per session)") ||
 		strings.Contains(errs, "--budget $") || strings.Contains(errs, "Only the") {
 		t.Fatalf("default run: rc %d\n%s", rc, errs)
@@ -472,17 +323,17 @@ func TestDriftDefaultsAndPlanMessage(t *testing.T) {
 	if !strings.Contains(errs, "upper estimates for the input") {
 		t.Errorf("the estimate is not labelled as an upper estimate:\n%s", errs)
 	}
-	_, errs, _ = run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--dry-run", "--max-sessions", "3")
+	_, errs, _ = run(t, "drift", "--model", fixedJudge, "--include-auto", "--no-current-instructions", "--dry-run", "--max-sessions", "3")
 	if !strings.Contains(errs, "the 3 most recent not checked yet will be checked") || !strings.Contains(errs, "Only the 3 most recent of the 11 sessions not checked yet are taken") || !strings.Contains(errs, "--max-sessions 0 for all 11") {
 		t.Errorf("--max-sessions line missing:\n%s", errs)
 	}
 	for _, n := range []string{"100", "0"} {
-		_, errs, _ = run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--dry-run", "--max-sessions", n)
+		_, errs, _ = run(t, "drift", "--model", fixedJudge, "--include-auto", "--no-current-instructions", "--dry-run", "--max-sessions", n)
 		if !strings.Contains(errs, "the 11 most recent not checked yet will be checked") || strings.Contains(errs, "Only the") {
 			t.Errorf("--max-sessions %s must take all 11:\n%s", n, errs)
 		}
 	}
-	_, errs, _ = run(t, "drift", "--model", referenceJudge, "--include-auto", "--no-current-instructions", "--dry-run", "--budget", "0.5")
+	_, errs, _ = run(t, "drift", "--model", fixedJudge, "--include-auto", "--no-current-instructions", "--dry-run", "--budget", "0.5")
 	if !strings.Contains(errs, "--budget $0.50 (API list-price equivalent) stops the run after about ") {
 		t.Errorf("budget line missing:\n%s", errs)
 	}
@@ -494,33 +345,43 @@ func TestDriftDefaultsAndPlanMessage(t *testing.T) {
 
 // --group-only judges nothing and runs the grouping step on stored results; --no-grouping makes no grouping call.
 func TestGroupingFlags(t *testing.T) {
-	tmp := fixtureEnv(t)
+	cache := filepath.Join(fixtureEnv(t), "cache")
 	if _, errs, rc := run(t, "drift", "--include-auto", "--no-current-instructions", "--yes", "--no-grouping"); rc != 1 && rc != 0 {
 		t.Fatalf("drift: %d %s", rc, errs)
 	}
-	gp := drift.GroupsPath(filepath.Join(tmp, "cache"))
-	if _, err := os.Stat(gp); err == nil {
+	if _, err := os.Stat(drift.GroupsPath(cache)); err == nil {
 		t.Fatal("--no-grouping made a grouping call")
 	}
-	n := len(drift.LoadResults(filepath.Join(tmp, "cache")))
-	_, errs, _ := run(t, "drift", "--include-auto", "--no-current-instructions", "--yes", "--group-only")
-	if len(drift.LoadResults(filepath.Join(tmp, "cache"))) != n {
-		t.Error("--group-only judged sessions")
-	}
-	// defaults: on for both tools, and the pre-run text says so
-	if g := drift.LoadGroups(filepath.Join(tmp, "cache")); len(g) != 2 || !strings.Contains(errs, "Claude Code on, Codex on") {
-		t.Errorf("--group-only with defaults: %d grouping records\n%s", len(g), errs)
-	}
-	before := len(drift.LoadGroups(filepath.Join(tmp, "cache")))
-	_, errs, _ = run(t, "drift", "--include-auto", "--no-current-instructions", "--yes", "--group-only", "--grouping", "claude=off")
-	claude := 0
-	for _, g := range drift.LoadGroups(filepath.Join(tmp, "cache"))[before:] {
-		if g.Get("tool").S == "claude" {
-			claude++
+	judged := len(drift.LoadResults(cache))
+	// from here on the stand-in judge answers every grouping call with an answer that can be read: no themes
+	answer := filepath.Join(t.TempDir(), "answer.json")
+	writeFile(t, answer, `{"themes": []}`)
+	t.Setenv("LEEWAY_FAKE_MODE", "text")
+	t.Setenv("LEEWAY_FAKE_TEXT", answer)
+	groupOnly := func(args ...string) (errs string, grouped []string) {
+		t.Helper()
+		_, errs, rc := run(t, append([]string{"drift", "--include-auto", "--no-current-instructions", "--group-only"}, args...)...)
+		if rc != 0 {
+			t.Errorf("--group-only %v: rc %d\n%s", args, rc, errs)
 		}
+		for _, g := range drift.LoadGroups(cache) {
+			grouped = append(grouped, g.Get("tool").S)
+		}
+		return errs, grouped
 	}
-	if claude != 0 || !strings.Contains(errs, "Claude Code off, Codex on") {
-		t.Errorf("--grouping claude=off: %d new Claude grouping records\n%s", claude, errs)
+	if errs, grouped := groupOnly("--yes", "--grouping", "claude=off"); !slices.Equal(grouped, []string{"codex"}) || !strings.Contains(errs, "Claude Code off, Codex on") {
+		t.Errorf("--grouping claude=off: grouped %v\n%s", grouped, errs)
+	}
+	// defaults: on for both tools, and the pre-run text says so; the Codex problems are grouped already
+	if errs, grouped := groupOnly("--yes"); !slices.Equal(grouped, []string{"codex", "claude"}) || !strings.Contains(errs, "Claude Code on, Codex on") {
+		t.Errorf("--group-only with defaults: grouped %v\n%s", grouped, errs)
+	}
+	// unchanged input: the next run makes no call and asks nothing (without --yes and a terminal, a question ends it with rc 2)
+	if errs, grouped := groupOnly(); len(grouped) != 2 || strings.Contains(errs, "Confirmation needed") {
+		t.Errorf("second run: grouped %v\n%s", grouped, errs)
+	}
+	if n := len(drift.LoadResults(cache)); n != judged {
+		t.Errorf("--group-only judged %d sessions", n-judged)
 	}
 	if _, errs, rc := run(t, "drift", "--group-only", "--yes", "--grouping", "all=off"); rc != 0 || !strings.Contains(errs, "Grouping is off for every judged tool") {
 		t.Errorf("all off: %d %s", rc, errs)
@@ -528,13 +389,8 @@ func TestGroupingFlags(t *testing.T) {
 	if _, errs, rc := run(t, "drift", "--dry-run", "--grouping", "claude=maybe"); rc != 2 || !strings.Contains(errs, "--grouping") {
 		t.Errorf("bad --grouping value: %d %s", rc, errs)
 	}
-	// unchanged input: the next run makes no call and asks nothing
-	_, errs, _ = run(t, "drift", "--include-auto", "--no-current-instructions", "--group-only")
-	if strings.Contains(errs, "need --yes") && len(drift.LoadGroups(filepath.Join(tmp, "cache"))) != 2 {
-		t.Errorf("second run: %s", errs)
-	}
 	// with --tool claude only Claude Code's problems are grouped, and the left-out Codex sessions are named
-	_, errs, _ = run(t, "drift", "--include-auto", "--no-current-instructions", "--yes", "--tool", "claude", "--no-grouping", "--dry-run")
+	_, errs, _ := run(t, "drift", "--include-auto", "--no-current-instructions", "--yes", "--tool", "claude", "--no-grouping", "--dry-run")
 	if !strings.Contains(errs, "Codex session(s) in the window are not judged") || !strings.Contains(errs, "--tool all") || !strings.Contains(errs, "Sessions in the window: Claude Code") {
 		t.Errorf("--tool claude pre-run text:\n%s", errs)
 	}
@@ -605,7 +461,6 @@ func TestDryRunEndsWithScopeLine(t *testing.T) {
 // counts per tool so an agent can tell "nothing judged" from "judged".
 func TestReportSaysWhatIsNotJudged(t *testing.T) {
 	fixtureEnv(t)
-	config.Legacy = false
 	// 3 sessions sent; the fixture judge's answer for one of them does not parse, so 2 are judged (rc 1)
 	run(t, "drift", "--include-auto", "--no-current-instructions", "--yes", "--tool", "claude", "--max-sessions", "3")
 	for _, lang := range []string{"en", "ko"} {
@@ -664,25 +519,6 @@ func TestMaxSessionsContinuesWithOlder(t *testing.T) {
 	}
 }
 
-// fakeCodexOnPath puts a copy of the test binary named codex first on PATH, speaking the real CLI protocol.
-func fakeCodexOnPath(t *testing.T) {
-	t.Helper()
-	exe, _ := os.Executable()
-	bin := filepath.Join(t.TempDir(), "bin")
-	_ = os.MkdirAll(bin, 0o755)
-	name := "codex"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	src, _ := os.ReadFile(exe)
-	if err := os.WriteFile(filepath.Join(bin, name), src, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("LEEWAY_JUDGE_CMD", "")
-	t.Setenv("LEEWAY_FAKE_MODE", "codex-cli")
-}
-
 // The dry run names the model expected to judge, name only; a missing entry in the account's list is only a
 // hint (the checked model is still tried first); an older CLI keeps the checked model and says what updating
 // gives; a model refused after approval stops with exit code 4 and the dry-run command for the next model, with
@@ -690,7 +526,7 @@ func fakeCodexOnPath(t *testing.T) {
 // candidate is refused the dry run says so and exits non-zero.
 func TestExpectedJudgingModel(t *testing.T) {
 	tmp := fixtureEnv(t)
-	fakeCodexOnPath(t)
+	fakeCLIs(t, "codex")
 	dry := func(extra ...string) (string, int) {
 		drift.ResetPreflight()
 		_, errs, rc := run(t, append([]string{"drift", "--dry-run", "--tool", "codex", "--include-auto", "--no-current-instructions"}, extra...)...)
@@ -726,9 +562,108 @@ func TestExpectedJudgingModel(t *testing.T) {
 		t.Errorf("all refused: rc %d\n%s", rc, e)
 	}
 	// a judge chosen in settings.json is kept, with its own stored results
-	_ = os.MkdirAll(filepath.Join(tmp, "config"), 0o755)
-	_ = os.WriteFile(filepath.Join(tmp, "config", "settings.json"), []byte(`{"judge": {"codex": "codex:gpt-6.1-terra"}}`), 0o644)
+	writeSettings(t, `{"judge": {"codex": "codex:gpt-6.1-terra"}}`)
 	if e, rc := dry(); rc != 0 || !strings.Contains(e, "Expected judging model: GPT-6.1 Terra") || !strings.Contains(e, "codex:gpt-6.1-terra:") {
 		t.Errorf("settings.json judge not kept: rc %d\n%s", rc, e)
+	}
+}
+
+// privacy follows the language like the other commands: --lang, then settings.json, then LC_ALL / LANG.
+func TestPrivacyFollowsLanguage(t *testing.T) {
+	fixtureEnv(t)
+	t.Setenv("LC_ALL", "")
+	for _, c := range []struct {
+		lang string
+		args []string
+		ko   bool
+	}{
+		{"", nil, false},
+		{"ko_KR.UTF-8", nil, true},
+		{"ko_KR.UTF-8", []string{"--lang", "en"}, false},
+		{"", []string{"--lang", "ko"}, true},
+	} {
+		t.Setenv("LANG", c.lang)
+		out, _ := mustRun(t, append([]string{"privacy"}, c.args...)...)
+		if ko := strings.HasPrefix(out, "개인정보:") && strings.Contains(out, "\n캐시: "); ko != c.ko {
+			t.Errorf("LANG=%q %v: Korean %v\n%.200s", c.lang, c.args, ko, out)
+		}
+	}
+	if _, _, rc := run(t, "privacy", "--lang", "fr"); rc != 2 {
+		t.Errorf("--lang fr: rc %d", rc)
+	}
+}
+
+// A prices.json that cannot be read is said in the user's language, the built-in table used. The table is read
+// once per process, so each run is a child process.
+func TestPricesWarningInLanguage(t *testing.T) {
+	fixtureEnv(t)
+	p := config.PricesPath()
+	writeFile(t, p, "{not json")
+	exe, _ := os.Executable()
+	for lang, want := range map[string]string{"en_US.UTF-8": "Warning: " + p + " could not be read (", "ko_KR.UTF-8": "경고: " + p + "를 읽지 못했습니다("} {
+		c := exec.Command(exe)
+		c.Env = append(os.Environ(), "LEEWAY_CLI_ARGS=prices", "LC_ALL="+lang, "LEEWAY_FAKE_MODE=")
+		var out, errs bytes.Buffer
+		c.Stdout, c.Stderr = &out, &errs
+		if err := c.Run(); err != nil || !strings.Contains(errs.String(), want) || !strings.Contains(out.String(), "Price table (built in)") {
+			t.Errorf("%s: %v\n%s", lang, err, errs.String())
+		}
+	}
+}
+
+// LEEWAY_JUDGE_CMD of only spaces counts as unset: the run looks for the judge CLIs as usual (none here, so it
+// says so and exits 1) instead of panicking in a judge call. The CLI runs as a child process so a panic would
+// end only that.
+func TestBlankJudgeCmdIsUnset(t *testing.T) {
+	fixtureEnv(t)
+	t.Setenv("PATH", "")
+	exe, _ := os.Executable()
+	c := exec.Command(exe)
+	c.Env = append(os.Environ(), "LEEWAY_CLI_ARGS=drift --since 30d --yes --max-sessions 1 --concurrency 1", "LEEWAY_JUDGE_CMD=   ", "LEEWAY_FAKE_MODE=")
+	out, err := c.CombinedOutput()
+	code := 0
+	if e, ok := err.(*exec.ExitError); ok {
+		code = e.ExitCode()
+	}
+	if strings.Contains(string(out), "panic") || code != 1 || !strings.Contains(string(out), "No judge CLI is available") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+}
+
+// The command printed to run again quotes every argument a shell would read as more than text: a project name with
+// $(...) is not run when the command is pasted, in a POSIX shell or in PowerShell (where a comma also splits).
+func TestFollowUpQuotesArguments(t *testing.T) {
+	for _, c := range []struct{ in, posix, ps string }{
+		{"30d", "30d", "30d"},
+		{"claude=opus,codex=gpt-6.2-astra", "claude=opus,codex=gpt-6.2-astra", "'claude=opus,codex=gpt-6.2-astra'"},
+		{"$(touch pwned)", "'$(touch pwned)'", "'$(touch pwned)'"},
+		{"`id`", "'`id`'", "'`id`'"},
+		{"a;b|c&d", "'a;b|c&d'", "'a;b|c&d'"},
+		{"*", "'*'", "'*'"},
+		{"my project", "'my project'", "'my project'"},
+		{"it's", `'it'\''s'`, "'it''s'"},
+		{"~/x", "'~/x'", "'~/x'"},
+		{"C:/Users/Bob\u2019s/x", "'C:/Users/Bob\u2019s/x'", "'C:/Users/Bob\u2019\u2019s/x'"},
+		{"\u2018a\u201Ab\u201B", "'\u2018a\u201Ab\u201B'", "'\u2018\u2018a\u201A\u201Ab\u201B\u201B'"},
+	} {
+		if got := argQuote(c.in, "darwin"); got != c.posix {
+			t.Errorf("POSIX %q: %s, want %s", c.in, got, c.posix)
+		}
+		if got := argQuote(c.in, "windows"); got != c.ps {
+			t.Errorf("PowerShell %q: %s, want %s", c.in, got, c.ps)
+		}
+	}
+	o := &driftOpts{setFlags: [][2]string{{"project", "$(touch pwned)"}, {"since", "30d"}, {"yes", ""}, {"recheck", ""}}}
+	got := followUp(o, "codex=gpt-6.2-sol")
+	if !strings.Contains(got, "--project '$(touch pwned)' --since 30d --recheck --model codex=gpt-6.2-sol") || strings.Contains(got, "--yes") {
+		t.Errorf("follow-up: %s", got)
+	}
+	o.setFlags = append(o.setFlags, [2]string{"group-only", ""}, [2]string{"model", "claude=opus"}, [2]string{"rubric", "/x/my rules.md"})
+	o.model = "claude=opus"
+	if got := recheckCmd(o); got != "agent-leeway drift --dry-run --project '$(touch pwned)' --since 30d --rubric '/x/my rules.md' --model claude=opus --recheck" {
+		t.Errorf("the command that judges again: %s", got)
+	}
+	if got := followUp(o, ""); strings.Contains(got, "--model") {
+		t.Errorf("no model to name: %s", got)
 	}
 }

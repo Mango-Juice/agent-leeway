@@ -33,7 +33,6 @@ func (s *Story) agyGapBlock() string {
 	return b.String()
 }
 
-// agyGapMD is the same block in Markdown.
 func (s *Story) agyGapMD() []string {
 	rows := s.agyGapRows()
 	if len(rows) == 0 {
@@ -44,14 +43,4 @@ func (s *Story) agyGapMD() []string {
 		md = append(md, "| "+r[0]+" | "+mq(r[1])+" |")
 	}
 	return append(md, "")
-}
-
-// agyJudged says whether any Antigravity CLI session in the report was judged.
-func agyJudged(m *Model) bool {
-	for _, v := range m.Verdicts {
-		if v.Tool == "agy" {
-			return true
-		}
-	}
-	return false
 }

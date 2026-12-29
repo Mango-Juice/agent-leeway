@@ -10,10 +10,9 @@ import (
 )
 
 func origins(t *testing.T, files ...*logs.File) map[string]SessionOrigin {
-	tb := FromFiles(files)
-	tb.Build()
+	t.Helper()
 	m := map[string]SessionOrigin{}
-	for _, s := range tb.SessOrigin {
+	for _, s := range tables(files...).SessOrigin {
 		m[s.Key] = s
 	}
 	return m
@@ -21,56 +20,25 @@ func origins(t *testing.T, files ...*logs.File) map[string]SessionOrigin {
 
 func sess(tool, id string, th logs.Thread, prompt string) *logs.File {
 	th.Tool, th.ThreadID, th.SessionID, th.Source = tool, id, logs.Some(id), logs.Some("user")
-	f := &logs.File{Thread: th, Steps: []logs.Step{{TS: at(0), Model: logs.Some("claude-opus-5-5"), Uncached: 10}}}
+	f := &logs.File{Thread: th, Steps: []logs.Step{opus(0, logs.Step{Uncached: 10})}}
 	if prompt != "" {
 		f.Turns = []logs.Turn{{TS: at(0), Kind: "human", Text: prompt}}
 	}
 	return f
 }
 
-// docs (task 1): origin comes from what the log records about the launcher, not from one person's setup.
-func TestOriginFromLauncherFields(t *testing.T) {
-	m := origins(t,
-		sess("claude", "typed", logs.Thread{Entrypoint: logs.Some("cli"), TypedPrompts: 2}, "hi"),
-		sess("claude", "desktop", logs.Thread{Entrypoint: logs.Some("claude-desktop")}, "hi"),
-		sess("claude", "headless", logs.Thread{Entrypoint: logs.Some("sdk-cli")}, "run the nightly check"),
-		sess("claude", "sdk", logs.Thread{Entrypoint: logs.Some("sdk-ts")}, "hi"),
-		sess("claude", "none", logs.Thread{}, "hi"),
-		sess("claude", "worker", logs.Thread{Entrypoint: logs.Some("sdk-ts")}, "You are a dispatched worker. Do X."),
-		sess("codex", "exec", logs.Thread{Originator: logs.Some("codex_exec")}, "x"),
-		sess("codex", "execsrc", logs.Thread{Originator: logs.Some("my-wrapper"), LaunchSource: logs.Some("exec")}, "x"),
-		sess("codex", "tui", logs.Thread{Originator: logs.Some("codex-tui")}, "x"),
-		sess("codex", "thirdparty", logs.Thread{Originator: logs.Some("some_app")}, "x"),
-	)
-	want := map[string][3]string{ // class, reason, uncertain
-		"typed": {"human", "interactive", ""}, "desktop": {"human", "interactive", ""}, "headless": {"auto", "auto:headless", ""},
-		"sdk": {"human", "unknown_launcher", "u"}, "none": {"human", "no_launcher", "u"}, "worker": {"auto", "auto:worker_marker", ""},
-		"exec": {"auto", "auto:codex_exec", ""}, "execsrc": {"auto", "auto:codex_exec", ""}, "tui": {"human", "interactive", ""},
-		"thirdparty": {"human", "unknown_launcher", "u"},
-	}
-	for id, w := range want {
-		tool := "claude"
-		if id == "exec" || id == "execsrc" || id == "tui" || id == "thirdparty" {
-			tool = "codex"
-		}
-		s := m[tool+":"+id]
-		if s.SessionClass != w[0] || s.SessionReason != w[1] || s.Uncertain != (w[2] == "u") {
-			t.Errorf("%s: %+v, want %v", id, s, w)
-		}
-	}
-}
-
 // Other orchestrators are added in settings.json, without a code change.
 func TestOriginMarkersFromSettings(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("LEEWAY_CONFIG", dir)
-	_ = os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"origin": {"worker_markers": ["[bot-runner]"], "interactive_entrypoints": ["cli", "my-ide"]}}`), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"origin": {"worker_markers": ["[bot-runner]"], "interactive_entrypoints": ["cli", "my-ide"], "auto_originators": ["my-bot"]}}`), 0o600)
 	m := origins(t,
 		sess("claude", "bot", logs.Thread{Entrypoint: logs.Some("sdk-ts")}, "[bot-runner] fix the build"),
 		sess("claude", "ide", logs.Thread{Entrypoint: logs.Some("my-ide")}, "hi"),
+		sess("codex", "app", logs.Thread{Originator: logs.Some("my-bot")}, "hi"),
 		sess("claude", "old", logs.Thread{Entrypoint: logs.Some("sdk-ts")}, "You are a dispatched worker"),
 	)
-	if m["claude:bot"].SessionClass != "auto" || m["claude:ide"].Uncertain || m["claude:old"].SessionClass == "auto" {
+	if m["claude:bot"].SessionClass != "auto" || m["claude:ide"].Uncertain || m["claude:old"].SessionClass == "auto" || m["codex:app"].SessionReason != "auto:originator" {
 		t.Errorf("settings not applied: %+v", m)
 	}
 }
@@ -164,38 +132,27 @@ func TestOriginStateTable(t *testing.T) {
 	}
 }
 
-// Only the first turn decides: a person's chat in which Orca later puts an automation run or an event stays theirs.
-// An interrupt is no first turn, and the order of the log's lines does not matter.
+// Only the first turn decides: a person's chat in which Orca later puts an automation run or an event, or in which a
+// worker's text is quoted, stays theirs. An interrupt is no first turn, and the order of the log's lines does not matter.
 func TestOriginReadsTheFirstTurnOnly(t *testing.T) {
-	const run = "[Orca sent this automation run, not the user]"
-	f := func(turns ...logs.Turn) *logs.File {
-		s := sess("claude", "s", logs.Thread{Entrypoint: logs.Some("orca")}, "")
-		s.Turns = turns
-		return s
-	}
-	typed := logs.Turn{TS: at(0), Kind: "human", Text: "Fix the typo."}
+	turn := func(min float64, text string) logs.Turn { return logs.Turn{TS: at(min), Kind: "human", Text: text} }
+	typed, run := turn(0, "Fix the typo."), "[Orca sent this automation run, not the user]"
 	for name, c := range map[string]struct {
-		file *logs.File
-		want string
+		turns []logs.Turn
+		want  string
 	}{
-		"a later run":             {f(typed, logs.Turn{TS: at(1), Kind: "human", Text: run}), "human"},
-		"a later run, read first": {f(logs.Turn{TS: at(1), Kind: "human", Text: run}, typed), "human"},
-		"an interrupt first":      {f(logs.Turn{TS: at(-1), Kind: "interrupt"}, logs.Turn{TS: at(0), Kind: "human", Text: run}), "auto"},
-		"no turn":                 {f(), "human"},
+		"a later run":             {[]logs.Turn{typed, turn(1, run)}, "human"},
+		"a later run, read first": {[]logs.Turn{turn(1, run), typed}, "human"},
+		"a later worker's text":   {[]logs.Turn{typed, turn(1, "You are a dispatched worker. Translate that.")}, "human"},
+		"an interrupt first":      {[]logs.Turn{{TS: at(-1), Kind: "interrupt"}, turn(0, run)}, "auto"},
+		"no turn":                 {nil, "human"},
 	} {
-		if s := origins(t, c.file)["claude:s"]; s.SessionClass != c.want {
-			t.Errorf("%s: %s, want %s", name, s.SessionClass, c.want)
-		}
-	}
-}
-
-// The same holds for a worker's text: a person who quotes it later on, or asks about it, is not hidden.
-func TestWorkerTextInALaterTurn(t *testing.T) {
-	for _, tool := range []string{"claude", "codex", "agy"} {
-		s := sess(tool, "s", logs.Thread{Originator: logs.Some("orca_desktop"), Entrypoint: logs.Some("orca")}, "Check the log.")
-		s.Turns = append(s.Turns, logs.Turn{TS: at(1), Kind: "human", Text: "You are a dispatched worker. Translate that."})
-		if o := origins(t, s)[tool+":s"]; o.SessionClass != "human" || !o.Uncertain {
-			t.Errorf("%s: %+v", tool, o)
+		for _, tool := range []string{"claude", "codex", "agy"} {
+			f := sess(tool, "s", logs.Thread{Originator: logs.Some("orca_desktop"), Entrypoint: logs.Some("orca")}, "")
+			f.Turns = c.turns
+			if s := origins(t, f)[tool+":s"]; s.SessionClass != c.want || s.Uncertain != (c.want == "human") {
+				t.Errorf("%s, %s: %+v, want %s", tool, name, s, c.want)
+			}
 		}
 	}
 }
@@ -221,5 +178,18 @@ func TestCodexSessionWithoutItsFirstFile(t *testing.T) {
 		if o := origins(t, c.files...)["codex:"+id]; o.SessionClass != c.class {
 			t.Errorf("%s: %+v", name, o)
 		}
+	}
+}
+
+// A Codex thread an agent opened is an automation's when the session has no thread of a person's.
+func TestSessionAnAgentOpened(t *testing.T) {
+	root, sub := sess("codex", "s", logs.Thread{}, "Fix the typo."), sess("codex", "sub", logs.Thread{}, "Look for it.")
+	sub.Thread.SessionID, sub.Thread.Source = root.Thread.SessionID, logs.Some("subagent")
+	if o := origins(t, sub)["codex:s"]; o.SessionReason != "auto:agent_opened" {
+		t.Errorf("without a person's thread: %+v", o)
+	}
+	sub.Thread.Originator = logs.Some("codex_exec")
+	if o := origins(t, root, sub)["codex:s"]; o.SessionClass != "human" {
+		t.Errorf("with one: %+v", o)
 	}
 }

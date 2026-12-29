@@ -1,11 +1,11 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -29,60 +29,36 @@ func TestClaudeRouteAndCallStartedRecords(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		var out bytes.Buffer
-		for _, line := range bytes.SplitAfter(b, []byte("\n")) {
+		out := ""
+		for line := range strings.Lines(string(b)) {
 			var o struct {
-				Type      string `json:"type"`
-				SessionID string `json:"sessionId"`
-				Timestamp string `json:"timestamp"`
-				Message   struct {
-					Content json.RawMessage `json:"content"`
-				} `json:"message"`
+				Type, SessionID, Timestamp string
+				Message                    struct{ Content json.RawMessage }
 			}
 			var calls []struct {
-				Type  string          `json:"type"`
-				ID    string          `json:"id"`
-				Name  string          `json:"name"`
-				Input json.RawMessage `json:"input"`
+				Type, ID, Name string
+				Input          json.RawMessage
 			}
-			if json.Unmarshal(line, &o) == nil && o.Type == "assistant" {
-				route, _ := json.Marshal(map[string]string{"type": "api-request-route", "provider": "anthropic", "credential": "login", "sessionId": o.SessionID, "timestamp": o.Timestamp})
-				out.Write(append(route, '\n'))
+			if json.Unmarshal([]byte(line), &o) == nil && o.Type == "assistant" {
+				out += quoted(map[string]string{"type": "api-request-route", "provider": "anthropic", "credential": "login", "sessionId": o.SessionID, "timestamp": o.Timestamp}) + "\n"
 				routes++
 				_ = json.Unmarshal(o.Message.Content, &calls) // a string content has no tool calls
 			}
-			out.Write(line)
-			needNL := len(line) > 0 && line[len(line)-1] != '\n' // the file's last line, without a newline
+			out += line
 			for _, c := range calls {
-				if c.Type != "tool_use" {
-					continue
+				if c.Type == "tool_use" {
+					out = strings.TrimSuffix(out, "\n") + "\n" + quoted(map[string]any{"type": "call-started", "sessionId": o.SessionID, "timestamp": o.Timestamp,
+						"toolUseId": c.ID, "name": c.Name, "input": c.Input, "promptUuid": "p", "lastRowUuid": "r"}) + "\n"
+					starts++
 				}
-				if needNL {
-					out.WriteByte('\n')
-					needNL = false
-				}
-				cs, _ := json.Marshal(map[string]any{"type": "call-started", "sessionId": o.SessionID, "timestamp": o.Timestamp,
-					"toolUseId": c.ID, "name": c.Name, "input": c.Input, "promptUuid": "p", "lastRowUuid": "r"})
-				out.Write(append(cs, '\n'))
-				starts++
 			}
 		}
 		info, err := d.Info()
 		if err != nil {
 			return err
 		}
-		for dir, body := range map[string][]byte{plain: b, with: out.Bytes()} {
-			q := filepath.Join(dir, rel)
-			if err := os.MkdirAll(filepath.Dir(q), 0o700); err != nil {
-				return err
-			}
-			if err := os.WriteFile(q, body, 0o600); err != nil {
-				return err
-			}
-			if err := os.Chtimes(q, info.ModTime(), info.ModTime()); err != nil { // both copies keep the testdata's file times, which reports also read
-				return err
-			}
-		}
+		writeFile(t, filepath.Join(plain, rel), string(b), info.ModTime()) // reports also read the file times
+		writeFile(t, filepath.Join(with, rel), out, info.ModTime())
 		return nil
 	})
 	if err != nil {
@@ -92,35 +68,19 @@ func TestClaudeRouteAndCallStartedRecords(t *testing.T) {
 		t.Fatalf("added %d api-request-route and %d call-started records; the testdata should give both", routes, starts)
 	}
 	leak := func(dir string) (string, string) {
-		out, errs, rc := run(t, "leak", "--json", "--lang", "en", "--tool", "claude", "--since", "3650d", "--claude-dir", dir, "--cache", filepath.Join(t.TempDir(), "c"))
-		if rc != 0 {
-			t.Fatalf("%s: rc %d\n%s", dir, rc, errs)
-		}
-		return out, errs
-	}
-	// the Claude Code testdata must have no unknown kinds of its own, or the check on the run with the records added
-	// could not tell them apart
-	const unknownNote = "of a type this version does not know"
-	unknownClaude := func(errs string) bool {
-		for _, l := range strings.Split(errs, "\n") {
-			if strings.Contains(l, unknownNote) && strings.Contains(l, "claude:") {
-				return true
-			}
-		}
-		return false
+		return mustRun(t, "leak", "--json", "--lang", "en", "--tool", "claude", "--since", "3650d", "--claude-dir", dir, "--cache", filepath.Join(t.TempDir(), "c"))
 	}
 	want, plainErrs := leak(plain)
 	got, errs := leak(with)
-	if !strings.Contains(plainErrs, unknownNote) { // the testdata's one codex record
-		t.Fatalf("no note on unknown records at all, so the check below would pass on any wording:\n%s", plainErrs)
-	}
-	if unknownClaude(plainErrs) {
-		t.Fatalf("the Claude Code testdata has records of an unknown type, so the note cannot be checked:\n%s", plainErrs)
+	const unknownNote = "of a type this version does not know"
+	unknownClaude := regexp.MustCompile("(?m)^.*" + unknownNote + ".*claude:")
+	if !strings.Contains(plainErrs, unknownNote) || unknownClaude.MatchString(plainErrs) { // it is said, of the testdata's one codex record only
+		t.Fatalf("the check below would pass on any wording, or fail without the records added:\n%s", plainErrs)
 	}
 	if got != want {
 		t.Errorf("leak --json differs with the records added:\n%s", firstLineDiff(want, got))
 	}
-	if unknownClaude(errs) {
+	if unknownClaude.MatchString(errs) {
 		t.Errorf("unknown-record note for known types:\n%s", errs)
 	}
 }

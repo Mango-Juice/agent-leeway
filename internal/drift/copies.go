@@ -8,16 +8,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
 	"github.com/Mango-Juice/agent-leeway/internal/pipeline"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
 // Copies knows which Claude Code sessions of the logs are copies (forks) of another: they start with the same user
-// turns, at the same times, and with the same responses (by message id). It is the one answer to two questions:
-// which sessions are not judged or counted for themselves (Sessions), and which findings of stored results are
-// another session's (Results).
+// turns, at the same times, and with the same responses (by message id). It answers which sessions are not judged or
+// counted for themselves (Sessions), and which findings of stored results are another session's (Results).
 type Copies struct {
 	by    map[string]*conversation
 	alike map[*conversation][]*conversation // the sessions that start with the same turn, itself included
@@ -34,71 +32,57 @@ type conversation struct {
 	root  logs.Thread        // the main thread
 	turns []pipeline.TurnRow // what the user did, in the order the judge input numbers it
 	main  []pipeline.StepRow // the main thread's responses
-	ids   map[string]bool    // their message ids
-	noID  bool               // one of them has no id: it may be its own
+	ids   map[string]bool    // their message ids ("" when one has none: it may be its own)
 }
 
 // NewCopies compares the sessions of the tables.
 func NewCopies(t *pipeline.Tables) *Copies {
-	c := &Copies{by: map[string]*conversation{}, alike: map[*conversation][]*conversation{}}
-	if config.Legacy { // the reference judges and counts every file
-		return c
-	}
-	c.turns = sessionTurns(t)
-	c.notes = sessionNotes(t, c.turns)
-	c.firstWork, c.changed = firstWork(t, c.turns), inputChanges(t, c.turns, c.notes)
-	mainThread := map[string]bool{}
-	for _, x := range t.Threads {
-		if x.Tool != "claude" || !x.SessionID.Truthy() || x.Source.S != "user" {
-			continue
-		}
-		mainThread[x.ThreadID] = true
-		k := x.Tool + ":" + x.SessionID.S
-		v := c.by[k]
-		if v == nil {
-			c.by[k] = &conversation{key: k, root: x, ids: map[string]bool{}}
-		} else if pipeline.StartsBefore(x, v.root) {
-			v.root = x
-		}
-	}
-	for k, v := range c.by {
-		v.turns = c.turns[k]
-	}
-	for _, s := range t.Steps {
-		v := c.by[s.Key.S]
-		if v == nil || !mainThread[s.ThreadID] {
-			continue
-		}
-		v.main = append(v.main, s)
-		if s.MsgID == "" {
-			v.noID = true
-		} else {
-			v.ids[s.MsgID] = true
-		}
-	}
+	turns := sessionTurns(t)
+	notes := sessionNotes(t, turns)
+	c := &Copies{by: conversations(t, turns), alike: map[*conversation][]*conversation{},
+		turns: turns, notes: notes, firstWork: firstWork(t, turns), changed: inputChanges(t, turns, notes)}
 	type first struct {
 		ts         int64
 		kind, text string
 	}
 	groups := map[first][]*conversation{}
 	for _, v := range c.by {
-		if len(v.turns) == 0 {
-			continue
-		}
-		if u := v.turns[0]; u.TS != pipeline.NaT {
+		if len(v.turns) > 0 && v.turns[0].TS != pipeline.NaT {
+			u := v.turns[0]
 			f := first{u.TS, u.Kind, u.Text}
 			groups[f] = append(groups[f], v)
 		}
 	}
 	for _, g := range groups {
-		if len(g) < 2 {
-			continue
-		}
 		for _, v := range g {
 			c.alike[v] = g
 		}
 	}
 	return c
+}
+
+// conversations are the Claude Code sessions, by key.
+func conversations(t *pipeline.Tables, turns map[string][]pipeline.TurnRow) map[string]*conversation {
+	by, mainThread := map[string]*conversation{}, map[string]bool{}
+	for _, x := range t.Threads {
+		if x.Tool != "claude" || !x.SessionID.Truthy() || x.Source.S != "user" {
+			continue
+		}
+		mainThread[x.ThreadID] = true
+		k := x.Tool + ":" + x.SessionID.S
+		if v := by[k]; v == nil {
+			by[k] = &conversation{key: k, root: x, turns: turns[k], ids: map[string]bool{}}
+		} else if pipeline.StartsBefore(x, v.root) {
+			v.root = x
+		}
+	}
+	for _, s := range t.Steps {
+		if v := by[s.Key.S]; v != nil && mainThread[s.ThreadID] {
+			v.main = append(v.main, s)
+			v.ids[s.MsgID] = true
+		}
+	}
+	return by
 }
 
 // before is the order of owners, the same as for the cost of a copied response when neither holds the other.
@@ -120,7 +104,7 @@ func (v *conversation) sharedTurns(w *conversation) int {
 // holds says whether v has the whole conversation of w with the person: w's turns are the first of v's, and every
 // response to them is one of v's. What w's sub-agents did besides is no conversation of its own (their cost counts).
 func (v *conversation) holds(w *conversation) bool {
-	if v == w || w.noID || w.sharedTurns(v) < len(w.turns) {
+	if v == w || w.ids[""] || w.sharedTurns(v) < len(w.turns) {
 		return false
 	}
 	for id := range w.ids {
@@ -136,11 +120,14 @@ func (v *conversation) holds(w *conversation) bool {
 // one that holds it has a result that read as much, so no result drops out of the reports before there is another for
 // the same words. Of two that hold each other the one whose result read more stays, else the owner (before).
 func (c *Copies) Sessions(sel []Selected, read func(key string) int) []Selected {
+	return c.without(sel, sel, read)
+}
+
+// without is sel without the sessions one of by stands for.
+func (c *Copies) without(sel, by []Selected, read func(key string) int) []Selected {
 	in := map[*conversation]bool{}
-	for _, s := range sel {
-		if v := c.by[s.Key]; v != nil {
-			in[v] = true
-		}
+	for _, s := range by {
+		in[c.by[s.Key]] = true
 	}
 	return slices.DeleteFunc(slices.Clone(sel), func(s Selected) bool {
 		v := c.by[s.Key]
@@ -161,18 +148,12 @@ func (w *conversation) standsFor(v *conversation, read func(key string) int) boo
 // WithoutCopiesOf is sel without the sessions a result of one of by stands for (Sessions). by are not judged now, as
 // the conversation running the command: without a result they stand for nothing.
 func (c *Copies) WithoutCopiesOf(sel, by []Selected, read func(key string) int) []Selected {
-	return slices.DeleteFunc(slices.Clone(sel), func(s Selected) bool {
-		v := c.by[s.Key]
-		return v != nil && slices.ContainsFunc(by, func(b Selected) bool {
-			w := c.by[b.Key]
-			return w != nil && read(b.Key) > 0 && w.standsFor(v, read)
-		})
-	})
+	return c.without(sel, slices.DeleteFunc(slices.Clone(by), func(b Selected) bool { return read(b.Key) == 0 }), read)
 }
 
 // Read says, for a session key, how many of its numbered turns the result shown for it (Latest) has read: 0 without a
-// result; all it had at the time; only the first when the judge read it with its middle left out. The log may have
-// grown since. A record that does not say is taken to have read everything.
+// result; only the first when the judge read it with its middle left out. The log may have grown since. A record that
+// does not say is taken to have read everything.
 func Read(records []py.Value) func(key string) int {
 	turns := map[string]int{}
 	for _, r := range Latest(records) {
@@ -203,56 +184,27 @@ func Read(records []py.Value) func(key string) int {
 func (c *Copies) Results(records []py.Value, sel []Selected) (out []py.Value, unplaced int) {
 	read := Read(records)
 	records = ResultsOf(records, c.Sessions(sel, read))
-	in := map[*conversation]*judgment{}
-	var order []*conversation
-	for _, r := range Latest(records) {
-		if v := c.by[r.Get("key").S]; v != nil {
-			in[v] = &judgment{of: v, result: r, read: read(v.key)}
-			order = append(order, v)
-		}
-	}
-	without := func(v *conversation, r py.Value) (py.Value, map[place]bool, map[int]bool) {
-		var owners []judgment
-		for _, w := range c.alike[v] {
-			if j, ok := in[w]; ok && w.before(v) {
-				o := *j
-				if !standsBeside(o.result, r) {
-					o.read = 0
-				}
-				owners = append(owners, o)
-			}
-		}
-		if len(owners) == 0 || r.Get("out").K != py.Obj {
-			return r, nil, nil
-		}
-		return v.withoutShared(r, owners)
-	}
-	// the owners first: what one lost to an earlier owner it cannot take from a later copy
-	sort.Slice(order, func(a, b int) bool { return order[a].before(order[b]) })
-	for _, v := range order {
-		r, lost, _ := without(v, in[v].result)
-		in[v].named, in[v].lost = v.named(r), lost
-	}
+	judged := c.judgments(records, read)
 	window := map[string]Selected{}
 	for _, s := range sel {
 		window[s.Key] = s
 	}
-	for _, r := range records {
-		if !GivenUp(r) { // it is shown nowhere, and without some finding it might not look given up any more
-			v, stored, w := c.by[r.Get("key").S], r.O, window[r.Get("key").S]
-			var noPlace map[int]bool
-			apart := r.Get(LeftOutField)
-			r, _, noPlace = without(v, r)
-			r = c.forReport(c.inWindow(r, w))
-			if apart.K == py.Arr {
-				a, _, _ := without(v, withField(r, "out", withField(py.Value{K: py.Obj, O: &py.Object{}}, "events", apart)))
-				r = withField(r, LeftOutField, c.inWindow(a, w).Get("out").Get("events"))
-			}
-			if v != nil && in[v] != nil && in[v].result.O == stored {
-				for i, e := range eventsOf(r.Get("out")) {
-					if noPlace[EventIdx(e, i)] {
-						unplaced++
-					}
+	for _, stored := range records {
+		if GivenUp(stored) { // it is shown nowhere, and without some finding it might not look given up any more
+			out = append(out, stored)
+			continue
+		}
+		w := window[stored.Get("key").S]
+		own, _, noPlace := c.withoutCopied(stored, judged)
+		r := c.forReport(c.inWindow(own, w))
+		if apart := stored.Get(LeftOutField); apart.K == py.Arr {
+			a, _, _ := c.withoutCopied(withField(r, "out", py.NewObject("events", apart)), judged)
+			r = withField(r, LeftOutField, c.inWindow(a, w).Get("out").Get("events"))
+		}
+		if j := judged[c.by[w.Key]]; j != nil && j.result.O == stored.O {
+			for i, e := range eventsOf(r.Get("out")) {
+				if noPlace[EventIdx(e, i)] {
+					unplaced++
 				}
 			}
 		}
@@ -261,16 +213,42 @@ func (c *Copies) Results(records []py.Value, sel []Selected) (out []py.Value, un
 	return out, unplaced
 }
 
-// itemIdx is the field that keeps an event's place in the stored record once events before it were taken out: a
-// stored grouping names its members by it (ThemeValue).
-const itemIdx = "stored_idx"
-
-// EventIdx is the place of an event in the stored record: i, its place in the list, unless events were taken out.
-func EventIdx(e py.Value, i int) int {
-	if v := e.Get(itemIdx); v.K == py.Int {
-		return int(v.I)
+// judgments are what the shown results of records have looked at, per conversation.
+func (c *Copies) judgments(records []py.Value, read func(key string) int) map[*conversation]*judgment {
+	judged := map[*conversation]*judgment{}
+	var order []*conversation
+	for _, r := range Latest(records) {
+		if v := c.by[r.Get("key").S]; v != nil {
+			judged[v] = &judgment{of: v, result: r, read: read(v.key)}
+			order = append(order, v)
+		}
 	}
-	return i
+	// the owners first: what one lost to an earlier owner it cannot take from a later copy
+	sort.Slice(order, func(a, b int) bool { return order[a].before(order[b]) })
+	for _, v := range order {
+		r, lost, _ := c.withoutCopied(judged[v].result, judged)
+		judged[v].named, judged[v].lost = v.named(r), lost
+	}
+	return judged
+}
+
+// withoutCopied is a record without the findings an earlier owner of its conversation has judged (withoutShared).
+func (c *Copies) withoutCopied(r py.Value, judged map[*conversation]*judgment) (_ py.Value, lost map[place]bool, unplaced map[int]bool) {
+	v := c.by[r.Get("key").S]
+	var owners []judgment
+	for _, w := range c.alike[v] {
+		if j := judged[w]; j != nil && w.before(v) {
+			o := *j
+			if !standsBeside(o.result, r) {
+				o.read = 0
+			}
+			owners = append(owners, o)
+		}
+	}
+	if len(owners) == 0 || r.Get("out").K != py.Obj {
+		return r, nil, nil
+	}
+	return v.withoutShared(r, owners)
 }
 
 // judgment is what a session's shown result has looked at: its first numbered turns, and the places it names.
@@ -313,11 +291,7 @@ var findingLists = []string{"events", "defect_reports", "weak_signals", "intent_
 
 // withDerived is the record with another answer and the verdict that follows from it.
 func withDerived(r, out py.Value) py.Value {
-	var st Settings
-	if r.Get("settings").Truthy() {
-		st = SettingsFromValue(r.Get("settings"))
-	}
-	return withField(withField(r, "out", out), "derived", py.String(DerivedVerdict(out, st)))
+	return withField(withField(r, "out", out), "derived", DerivedVerdict(out, SettingsFromValue(r.Get("settings"))))
 }
 
 // withoutShared is the record without the findings that lie wholly in what v shares with one of the owners and that
@@ -339,12 +313,12 @@ func (v *conversation) withoutShared(r py.Value, owners []judgment) (_ py.Value,
 				continue
 			}
 			if list == "events" {
-				e = withField(e, itemIdx, py.Value{K: py.Int, I: int64(i)})
+				e = withField(e, itemIdx, i)
 			}
 			keep = append(keep, e)
 		}
 		if len(keep) < len(items) {
-			out = withField(out, list, arrOf(keep))
+			out = withField(out, list, keep)
 		}
 	}
 	if len(lost) == 0 {
@@ -371,41 +345,18 @@ func (v *conversation) places(e py.Value) ([]place, bool) {
 		if l.S == "" || strings.HasPrefix(l.S, "I") {
 			continue
 		}
-		n, err := strconv.Atoi(l.S[1:])
-		i := turnAt(v.turns, n)
-		if err != nil || i < 0 || !UserLoc(l.S) && l.S[0] != 'A' {
+		i := turnOf(l.S, v.turns)
+		if i < 0 {
 			return nil, false
 		}
-		out = append(out, place{i, l.S[0] == 'A'})
+		out = append(out, place{i, !UserLoc(l.S)})
 	}
 	return out, len(out) > 0
 }
 
-// numberedTurn says whether the judge input numbers a turn (U1, U2, ...): all but an interrupt.
-func numberedTurn(u pipeline.TurnRow) bool { return u.Kind != "interrupt" }
-
 // numbered is how many of the first n turns have a number in the judge input.
 func (v *conversation) numbered(n int) int {
-	k := 0
-	for _, u := range v.turns[:n] {
-		if numberedTurn(u) {
-			k++
-		}
-	}
-	return k
-}
-
-// turnAt is the index of the n-th numbered turn (U1 is the first), -1 when there is none.
-func turnAt(turns []pipeline.TurnRow, n int) int {
-	for i, u := range turns {
-		if !numberedTurn(u) {
-			continue
-		}
-		if n--; n == 0 {
-			return i
-		}
-	}
-	return -1
+	return len(slices.DeleteFunc(slices.Clone(v.turns[:n]), func(u pipeline.TurnRow) bool { return !numberedTurn(u) }))
 }
 
 // allShared says whether w has every one of the spots too. After a turn both have, the agent's part is shared only
@@ -428,7 +379,7 @@ func (v *conversation) responses(turn int) map[string]bool {
 		if stepSpot(s).in(lo, hi) {
 			id := s.MsgID
 			if id == "" { // may be its own: equal to no other
-				id = s.ThreadID + "#" + itoa(s.Seq)
+				id = s.ThreadID + "#" + strconv.Itoa(s.Seq)
 			}
 			ids[id] = true
 		}

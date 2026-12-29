@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"encoding/json"
-	"fmt"
-	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -23,19 +21,13 @@ func TestReportNamesEachJudgingVersion(t *testing.T) {
 		{"claude:claude-opus-5-7", "claude-opus-5-7", "Claude Opus 5.7 (accuracy not measured yet)"},
 		{"claude:opus", "claude-opus-5-7", "Claude Opus 5.7 (accuracy not measured yet)"},
 	} {
-		w := newWorld(t)
+		w := newWorld(t, 0)
 		w.sessions(day0, 30, 12, "app")
 		w.check(day0, every(2), visitOpts{most: 5})
 		w.check(day0.Add(time.Hour), every(2), visitOpts{most: 7, tier: c.tier, model: c.model})
 		_, md, _ := w.report(day0.Add(2 * time.Hour))
-		var lines []string
-		for _, l := range strings.Split(md, "\n") {
-			if strings.HasPrefix(strings.TrimSpace(l), "- ") && strings.Contains(l, "Claude Opus 5.") {
-				lines = append(lines, l)
-			}
-		}
-		got := "\n" + strings.Join(lines, "\n")
-		if strings.Contains(got, "judged by") || strings.Count(got, "Claude Opus 5.") != 2 || strings.Count(got, "\n  - Claude Opus 5.5:") != 1 || strings.Count(got, "\n  - "+c.name+":") != 1 {
+		got := strings.Join(regexp.MustCompile(`(?m)^ *- .*Claude Opus 5\..*$`).FindAllString(md, -1), "\n")
+		if strings.Contains(got, "judged by") || strings.Count(got, "Claude Opus 5.") != 2 || strings.Count(got, "  - Claude Opus 5.5:") != 1 || strings.Count(got, "  - "+c.name+":") != 1 {
 			t.Errorf("%s stored under %s:\n%s", c.model, c.tier, got)
 		}
 	}
@@ -51,10 +43,8 @@ func TestCheckRecordsUnderOtherSpellings(t *testing.T) {
 		{"claude:opus", "opus", "claude:opus", "claude-opus-5-5"},
 		{"claude:claude-opus-5-5", "claude-opus-5-5", "claude:opus", "claude-opus-5-5"},
 	} {
-		w := newWorld(t)
-		claudeSettings(t, w.tmp, `{"cleanupPeriodDays": 120}`, day0.AddDate(0, 0, -200))
-		w.sessions(day0, 30, 24, "app")
-		keys := w.check(day0, every(2), visitOpts{tier: c.tier, model: c.model})
+		w := newWorld(t, 120)
+		keys := w.visit(day0, 24, every(2), visitOpts{tier: c.tier, model: c.model})
 		if n := len(loadChecks(w.cache)); n != 1 {
 			t.Errorf("%s: %d check records, want 1", c.tier, n)
 			continue
@@ -62,16 +52,15 @@ func TestCheckRecordsUnderOtherSpellings(t *testing.T) {
 		// as an earlier version wrote it
 		src := loadChecks(w.cache)[0]
 		src.Tier, src.Model, src.Family = c.tier, c.model, "claude:old"
-		b, _ := json.Marshal(src)
-		_ = os.WriteFile(checksPath(w.cache), append(b, '\n'), 0o600)
+		writeFile(t, checksPath(w.cache), quoted(src)+"\n")
 		// that report still finds the record its own sessions came from
 		recs, _ := report.Records(drift.LoadResults(w.cache), 0)
-		if cur, why, _ := currentCheck("claude", src.Source, recs, loadChecks(w.cache), nil, nil, src.WindowHours, len(keys), src.Scope); cur == nil || cur.Checked != 24 {
+		now := &comparison{src: map[string]string{"claude": src.Source}, hours: src.WindowHours, inWin: map[string]int{"claude": len(keys)}, scope: src.Scope}
+		if cur, why, _ := now.currentCheck("claude", recs, loadChecks(w.cache), nil); cur == nil || cur.Checked != 24 {
 			t.Errorf("%s: the record does not match its results: %+v %q", c.tier, cur, why)
 		}
 		d1 := day0.AddDate(0, 0, 30)
-		w.sessions(d1, 30, 24, "app")
-		w.check(d1, every(6), visitOpts{tier: c.nowTier, model: c.nowModel})
+		w.visit(d1, 24, every(6), visitOpts{tier: c.nowTier, model: c.nowModel})
 		if h, _, _ := w.report(d1); !hasCheckCard(h) {
 			t.Errorf("%s (%s), then %s: no comparison: %v", c.tier, c.model, c.nowModel, pills(h))
 		}
@@ -101,23 +90,20 @@ func TestNormalizeJudge(t *testing.T) {
 // "opus@latest" moved to a new version between two checks of one window: the second check counts sessions of both, so
 // it is not saved, and the first does not stand for the report.
 func TestCheckByTwoVersionsIsNotSaved(t *testing.T) {
-	w := newWorld(t)
-	claudeSettings(t, w.tmp, `{"cleanupPeriodDays": 120}`, day0.AddDate(0, 0, -200))
-	w.sessions(day0, 30, 48, "app")
+	w := newWorld(t, 120)
 	latest := func(v string) visitOpts {
 		return visitOpts{tier: "claude:claude-opus-" + v, asked: "claude:opus@latest", model: "claude-opus-" + v}
 	}
-	w.check(day0, every(2), latest("5-6"))
+	w.visit(day0, 48, every(2), latest("5-6"))
 	d1 := day0.AddDate(0, 0, 32)
-	w.sessions(d1, 30, 48, "app")
-	w.check(d1, every(6), latest("5-6"))
+	w.visit(d1, 48, every(6), latest("5-6"))
 	d2 := d1.AddDate(0, 0, 5)
 	w.sessions(d2, 4, 15, "app")
 	w.check(d2, every(1), latest("5-7"))
 	if recs := loadChecks(w.cache); len(recs) != 2 || recs[1].Model != "claude-opus-5-6" || recs[1].Checked != 48 {
 		t.Fatalf("records: %+v", recs)
 	}
-	if h, _, _ := w.report(d2); hasCheckCard(h) || !strings.Contains(h, "checked with more than one judging model") {
+	if h, _, _ := w.report(d2); hasCheckCard(h) || !strings.Contains(h, mixedJudges) {
 		t.Errorf("compared as one model: %v", pills(h))
 	}
 }
@@ -167,13 +153,28 @@ func TestJudgeModelsLine(t *testing.T) {
 	var recs []py.Value
 	for i, r := range [][3]string{{"claude", "claude:opus", "claude-opus-5-5"}, {"claude", "claude:opus", "claude-opus-5-5[1m]"}, {"claude", "claude:opus", ""},
 		{"codex", "codex:default", ""}, {"claude", "claude:default", ""}} {
-		v, err := py.Loads(fmt.Sprintf(`{"key": "k%d", "tool": %q, "tier": %q, "model": %q, "out": {"verdict": "as_intended"}}`, i, r[0], r[1], r[2]))
-		if err != nil {
-			t.Fatal(err)
-		}
-		recs = append(recs, v)
+		recs = append(recs, pyValue(t, `{"key": "k%d", "tool": %q, "tier": %q, "model": %q, "out": {"verdict": "as_intended"}}`, i, r[0], r[1], r[2]))
 	}
-	if got, want := judgeModels(recs, drift.Summarize(recs, 80)), "claude-opus-5-5, claude:default, codex:default"; got != want {
+	if got, want := judgeModels(recs, drift.Summarize(recs).Models), "claude-opus-5-5, claude:default, codex:default"; got != want {
 		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// The drift summary line lists verdicts in the rubric's order (R11) whatever order the records came in, and the
+// judging models by tool, then name; a model that judges two tools goes with the first of them.
+func TestSummaryLineOrder(t *testing.T) {
+	verdicts := map[string]int{"undeterminable": 2, "as_intended": 1, "minor_drift": 3, "agent_drift": 4}
+	models := map[string]int{"opus": 1, "gpt-6.2-astra": 1, "gemini-4-neon-high": 1}
+	var want []string
+	for _, v := range []string{"agent_drift", "minor_drift", "as_intended", "undeterminable"} {
+		want = append(want, verdictCounts(map[string]int{v: verdicts[v]}))
+	}
+	if got := verdictCounts(verdicts); got != strings.Join(want, ", ") {
+		t.Errorf("verdicts %q, want %q", got, want)
+	}
+	// an Antigravity CLI session judged by opus comes first in the records, then the Codex one and the Claude Code one
+	recs := pyValue(t, `[{"tool": "agy", "model": "opus"}, {"tool": "agy", "model": "gemini-4-neon-high"}, {"tool": "codex", "model": "gpt-6.2-astra"}, {"tool": "claude", "model": "opus"}]`)
+	if m := judgeModels(recs.A, models); m != "opus, gpt-6.2-astra, gemini-4-neon-high" {
+		t.Errorf("models: %s", m)
 	}
 }

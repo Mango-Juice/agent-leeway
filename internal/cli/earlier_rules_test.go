@@ -3,13 +3,11 @@ package cli
 import (
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Mango-Juice/agent-leeway/internal/assets"
 	"github.com/Mango-Juice/agent-leeway/internal/drift"
@@ -18,42 +16,25 @@ import (
 
 const earlierRules = "v2.1-cf92779d+t3"
 
+var (
+	everySession = []string{"drift", "--include-auto", "--no-current-instructions"}
+	updateCheck  = slices.Concat(everySession, []string{"--yes", "--lang", "en"})
+	updatePlan   = slices.Concat(everySession, []string{"--dry-run", "--lang", "en"})
+)
+
 // afterUpdate is a computer whose sessions were judged and grouped with the earlier rules just before Leeway came
 // with the ones in use: a real check, its results then marked with the earlier version.
 func afterUpdate(t *testing.T) (cache string) {
 	t.Helper()
-	return afterUpdateOf(t, "", drift.CurrentRules, earlierRules)
-}
-
-// afterUpdateOf is the same with the rubric file at path ("" = the bundled rules), which is version now after the update
-// and was version before.
-func afterUpdateOf(t *testing.T, path, now, before string) (cache string) {
-	t.Helper()
-	tmp := fixtureEnv(t)
-	t.Setenv("LEEWAY_RUBRIC", path)
-	if _, errs, rc := run(t, updateCheck...); rc != 0 && rc != 1 {
-		t.Fatalf("the check before the update: rc %d\n%s", rc, errs)
-	}
-	cache = filepath.Join(tmp, "cache")
+	cache = filepath.Join(fixtureEnv(t), "cache")
+	t.Setenv("LEEWAY_RUBRIC", "")
+	mustCheck(t, updateCheck...)
 	b := readFile(t, drift.ResultsPath(cache))
-	if !strings.Contains(b, now) || readFile(t, drift.GroupsPath(cache)) == "" {
+	if !strings.Contains(b, drift.CurrentRules) || readFile(t, drift.GroupsPath(cache)) == "" {
 		t.Fatal("the check before the update left no result or no grouping")
 	}
-	if err := os.WriteFile(drift.ResultsPath(cache), []byte(strings.ReplaceAll(b, now, before)), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, drift.ResultsPath(cache), strings.ReplaceAll(b, drift.CurrentRules, earlierRules))
 	return cache
-}
-
-var updateCheck = []string{"drift", "--include-auto", "--no-current-instructions", "--yes", "--lang", "en"}
-
-func readFile(t *testing.T, p string) string {
-	t.Helper()
-	b, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
 }
 
 // An update of the rules alone makes no grouping call: the stored grouping has the same findings. The control is the
@@ -67,17 +48,12 @@ func TestUpdateOfTheRulesGroupsNothingAgain(t *testing.T) {
 		if b == c {
 			t.Fatalf("no %s in the groupings", from)
 		}
-		if err := os.WriteFile(drift.GroupsPath(cache), []byte(c), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeFile(t, drift.GroupsPath(cache), c)
 	}
 	set(`"error": ?"[^"]*"`, `"error": null, "themes": []`) // the stand-in judge answers no grouping: these are made good ones
-	codex := append(append([]string{}, updateCheck...), "--tool", "codex")
 	calls := func() int {
 		n := len(drift.LoadGroups(cache))
-		if _, errs, rc := run(t, codex...); rc != 0 && rc != 1 {
-			t.Fatalf("rc %d\n%s", rc, errs)
-		}
+		mustCheck(t, slices.Concat(updateCheck, []string{"--tool", "codex"})...)
 		return len(drift.LoadGroups(cache)) - n
 	}
 	if n := calls(); n != 0 {
@@ -86,50 +62,6 @@ func TestUpdateOfTheRulesGroupsNothingAgain(t *testing.T) {
 	set(`"input_hash": ?"[^"]*"`, `"input_hash": "other"`)
 	if n := calls(); n != 1 {
 		t.Errorf("%d grouping calls for other findings, want 1: the check above shows nothing", n)
-	}
-}
-
-// Right after an update a check with --yes, which asks nothing, pays for no session judged before.
-func TestUpdateOfTheRulesJudgesNothingAgain(t *testing.T) {
-	judgesNothingAgain(t, afterUpdate(t), earlierRules)
-}
-
-// The same with a rubric file of the user's own, whose text the update does not change. Another text is judged again.
-func TestUpdateWithAnEditedRubricJudgesNothingAgain(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "rubric.md")
-	write := func(more string) string {
-		t.Helper()
-		if err := os.WriteFile(p, append(slices.Clone(assets.Rubric), more...), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		rb, err := drift.LoadRubric(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return rb.Version
-	}
-	now := write("\nMy own note.\n")
-	before := strings.TrimSuffix(now, drift.TaskRevision) + "t3"
-	cache := afterUpdateOf(t, p, now, before)
-	judgesNothingAgain(t, cache, before)
-	other := write("\nAnother note.\n")
-	if _, errs, rc := run(t, updateCheck...); rc != 0 && rc != 1 {
-		t.Fatalf("rc %d\n%s", rc, errs)
-	}
-	judgedOnce(t, cache, other)
-}
-
-func judgesNothingAgain(t *testing.T, cache, before string) {
-	t.Helper()
-	good := judgedOnce(t, cache, before)
-	_, errs, rc := run(t, updateCheck...)
-	if rc != 0 && rc != 1 {
-		t.Fatalf("rc %d\n%s", rc, errs)
-	}
-	for _, r := range drift.LoadResults(cache) { // a session whose judgment failed is tried again, as before the update
-		if k := r.Get("key").S; good[k] && r.Get("rubric_version").S != before {
-			t.Errorf("%s was judged again", k)
-		}
 	}
 }
 
@@ -155,14 +87,12 @@ func judgedOnce(t *testing.T, cache, ver string) map[string]bool {
 func TestRecheckAfterAnUpdate(t *testing.T) {
 	cache := afterUpdate(t)
 	before := judgedOnce(t, cache, earlierRules)
-	recheck := append(append([]string{}, updateCheck...), "--recheck", "--no-grouping")
-	if _, errs, rc := run(t, append(append([]string{}, recheck...), "--dry-run")...); rc != 0 || strings.Contains(errs, "earlier rules") {
+	recheck := slices.Concat(updateCheck, []string{"--recheck", "--no-grouping"})
+	if _, errs, rc := run(t, append(slices.Clone(recheck), "--dry-run")...); rc != 0 || strings.Contains(errs, "earlier rules") {
 		t.Errorf("the plan of --recheck judges them all, so none stays with the earlier rules: rc %d\n%s", rc, errs)
 	}
 	for range 2 {
-		if _, errs, rc := run(t, recheck...); rc != 0 && rc != 1 {
-			t.Fatalf("rc %d\n%s", rc, errs)
-		}
+		mustCheck(t, recheck...)
 		if now := judgedOnce(t, cache, drift.CurrentRules); !maps.Equal(now, before) {
 			t.Errorf("judged by the rules in use: %v, want %v", now, before)
 		}
@@ -177,16 +107,10 @@ func TestRecheckAfterAnUpdate(t *testing.T) {
 // The plan says how many keep a judgment of the earlier rules when this run adds judgments of the ones in use.
 func TestPlanSaysHowManyKeepEarlierRules(t *testing.T) {
 	cache := afterUpdate(t)
-	lines := strings.SplitAfter(strings.TrimSpace(readFile(t, drift.ResultsPath(cache)))+"\n", "\n")
-	lines = lines[:len(lines)-1]
-	if len(lines) < 3 {
-		t.Fatalf("only %d results", len(lines))
-	}
-	if err := os.WriteFile(drift.ResultsPath(cache), []byte(strings.Join(lines[1:], "")), 0o600); err != nil { // one session is new
-		t.Fatal(err)
-	}
+	_, results, _ := strings.Cut(readFile(t, drift.ResultsPath(cache)), "\n")
+	writeFile(t, drift.ResultsPath(cache), results) // one session is new
 	for lang, want := range map[string]string{"en": `Of the (\d+) sessions already checked, (\d+) were judged with earlier rules \(v2\.1\)`, "ko": `이미 점검한 세션 (\d+)개 중 (\d+)개는 이전 규칙집\(v2\.1\)으로 판정했습니다`} {
-		_, errs, rc := run(t, "drift", "--include-auto", "--no-current-instructions", "--dry-run", "--lang", lang)
+		_, errs, rc := run(t, append(slices.Clone(updatePlan), "--lang", lang)...)
 		m := regexp.MustCompile(want).FindStringSubmatch(errs)
 		if rc != 0 || m == nil || m[1] != m[2] || m[1] == "0" || !strings.Contains(errs, "agent-leeway drift --dry-run --include-auto --lang "+lang+" --no-current-instructions --recheck") {
 			t.Errorf("%s: rc %d %v\n%s", lang, rc, m, errs)
@@ -194,99 +118,14 @@ func TestPlanSaysHowManyKeepEarlierRules(t *testing.T) {
 	}
 }
 
-// The report says it with the judge, and only when judgments of both are shown; the comparison is then left out with
-// that reason, and no check is recorded that a later one could be compared with.
-func TestReportOfMixedRules(t *testing.T) {
-	w := newWorld(t)
-	inUse, earlier := *w.rb, *w.rb
-	earlier.Version = earlierRules
-	w.rb = &earlier
-	w.sessions(day0, 30, 44, "app")
-	w.check(day0, every(3), visitOpts{most: 24})
-	d1 := day0.AddDate(0, 0, 30)
-	const line, why = "judged with earlier rules (v2.1)", "This period&#39;s sessions were not all judged with the same rules"
-	w.sessions(d1, 30, 44, "app")
-	w.check(d1, every(4), visitOpts{most: 24})
-	term := ""
-	page := func() (string, string) {
-		_ = os.RemoveAll(filepath.Join(w.tmp, "out-"+d1.Format("0102150405"))) // the page of the report before
-		h, md, t := w.report(d1)
-		term = strings.Join(strings.Fields(t), " ")
-		return h, md
-	}
-	h, md := page()
-	if strings.Contains(h+md, "earlier rules") {
-		t.Error("all judged with the earlier rules, nothing mixed, and still said")
-	}
-	if p := strings.Join(pills(h), " | "); !strings.Contains(p, "1 Sep check: ") {
-		t.Errorf("both periods by the same earlier rules: not compared (%s)", p)
-	}
-	before := readFile(t, checksPath(w.cache))
-	w.rb = &inUse
-	w.check(d1, every(4), visitOpts{})
-	h, md = page()
-	if !strings.Contains(h, "24 of the 44 checked sessions were "+line) || !strings.Contains(md, "24 of the 44 checked sessions were "+line) || !strings.Contains(h, "agent-leeway drift --dry-run --lang en --tool claude --recheck") || !strings.Contains(term, line) {
-		t.Errorf("mixed, not said (HTML %v, Markdown %v)", strings.Contains(h, line), strings.Contains(md, line))
-	}
-	if !strings.Contains(h, why) && !strings.Contains(h, strings.ReplaceAll(why, "&#39;", "'")) {
-		t.Errorf("no reason for the missing comparison: %v", pills(h))
-	}
-	if got := readFile(t, checksPath(w.cache)); got != before {
-		t.Errorf("a check of mixed rules was recorded:\n%s", strings.TrimPrefix(got, before))
-	}
-	w.check(d1, every(4), visitOpts{recheck: true})
-	if h, md = page(); strings.Contains(h+md, "earlier rules") {
-		t.Error("all judged with the rules in use, and still said")
-	}
-}
-
-// Sessions judged with a rubric the person edited and with the bundled one are not compared either, and two tools whose
-// sessions were judged with different rules are not added up.
-func TestOtherMixesAreNotCompared(t *testing.T) {
-	w := newWorld(t)
-	inUse, edited := *w.rb, *w.rb
-	edited.Version = "v2.1-12345678+t3"
-	w.sessions(day0, 30, 44, "app")
-	w.check(day0, every(2), visitOpts{most: 24})
-	d1 := day0.AddDate(0, 0, 30)
-	w.sessions(d1, 30, 44, "app")
-	w.rb = &edited
-	w.check(d1, every(4), visitOpts{most: 20})
-	w.rb = &inUse
-	w.check(d1, every(8), visitOpts{most: 24})
-	h, _, _ := w.report(d1)
-	if hasCheckCard(h) || !strings.Contains(h, "not all judged with the same rules") {
-		t.Errorf("an edited rubric and the bundled one: %v", pills(h))
-	}
-}
-
-// A --recheck that fails for some sessions leaves no record of the others: they are the part that worked, and a later
-// check would be compared with it.
-func TestPartlyFailedRecheckIsNoBaseline(t *testing.T) {
-	w := newWorld(t)
-	inUse, earlier := *w.rb, *w.rb
-	earlier.Version = earlierRules
-	w.rb = &earlier
-	w.sessions(day0, 30, 40, "app")
-	w.check(day0, every(2), visitOpts{})
-	n := len(loadChecks(w.cache))
-	w.rb = &inUse
-	w.check(day0.Add(time.Hour), every(2), visitOpts{recheck: true, most: 25, fail: 15})
-	if got := loadChecks(w.cache); len(got) != n {
-		t.Errorf("%d checks recorded, want %d: 15 sessions still count by the earlier rules", len(got), n)
-	}
-}
-
 // With other settings the sessions are judged again anyway, and none is said to keep its result.
 func TestPlanWithOtherSettings(t *testing.T) {
 	afterUpdate(t)
 	p := filepath.Join(t.TempDir(), "settings.json")
-	if err := os.WriteFile(p, []byte(`{"S1": "4"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, errs, rc := run(t, "drift", "--include-auto", "--no-current-instructions", "--dry-run", "--lang", "en", "--settings", p, "--max-sessions", "2")
-	if rc != 0 || strings.Contains(errs, "earlier rules") || !strings.Contains(errs, "2 most recent") {
-		t.Errorf("rc %d\n%s", rc, errs)
+	writeFile(t, p, `{"S1": "4"}`)
+	_, errs := mustRun(t, append(slices.Clone(updatePlan), "--settings", p, "--max-sessions", "2")...)
+	if strings.Contains(errs, "earlier rules") || !strings.Contains(errs, "2 most recent") {
+		t.Error(errs)
 	}
 }
 
@@ -295,16 +134,199 @@ func TestPlanWithOtherSettings(t *testing.T) {
 func TestRecheckOfAPart(t *testing.T) {
 	cache := afterUpdate(t)
 	n := len(drift.Latest(drift.LoadResults(cache)))
-	out, errs, _ := run(t, append(append([]string{}, updateCheck...), "--recheck", "--no-grouping", "--max-sessions", "10")...)
-	if !strings.Contains(errs, "1 was judged with earlier rules (v2.1). It keeps its result") {
+	out, errs := mustCheck(t, slices.Concat(updateCheck, []string{"--recheck", "--no-grouping", "--max-sessions", "10"})...)
+	if !strings.Contains(errs, "1 keeps its result of earlier rules (v2.1)") || strings.Contains(errs, "see the cost first") {
 		t.Errorf("the plan:\n%s", errs)
 	}
-	if s := strings.Join(strings.Fields(out), " "); !strings.Contains(s, fmt.Sprintf("1 of the %d checked sessions was judged with earlier rules (v2.1)", n)) {
+	if !strings.Contains(flat(out), fmt.Sprintf("1 of the %d checked sessions was judged with earlier rules (v2.1)", n)) {
 		t.Errorf("the summary:\n%s", out)
 	}
 	for _, r := range drift.LoadResults(cache) {
 		if r.Get("rubric_version").S == drift.CurrentRules && len(r.Get("out").Get("events").A) > 0 && !strings.Contains(py.Repr(r.Get("schema_problems")), "corrected_at") {
 			t.Errorf("%s: %s", r.Get("key").S, py.Repr(r.Get("schema_problems")))
 		}
+	}
+}
+
+// What is said of the rules, and what comes of it, for each rubric in use and the rules of the stored results. One more
+// session is new. "earlier" is the line that sends to --recheck, "copy" the one on an unedited copy of the old rubric.
+func TestNotesOnRules(t *testing.T) {
+	const old = "v2.1-cf92779d"
+	oldCopy := repo("testdata", "rubric-v2.1-cf92779d.md")
+	edited := filepath.Join(t.TempDir(), "rubric.md")
+	writeFile(t, edited, string(assets.Rubric)+"\nMy own note.\n")
+	rb, err := drift.LoadRubric(edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, _, _ := strings.Cut(rb.Version, "+")
+	const flag = "--rubric " // before a path: given with the option, else with LEEWAY_RUBRIC
+	for _, c := range []struct {
+		rubric       string
+		results      []string // the rules of the stored results, in turn
+		plan, report string
+		next         string // what the next check judges
+	}{
+		{"", []string{old + "+t2"}, "earlier", "", "new"},
+		{"", []string{old + "+t3"}, "earlier", "", "new"},
+		{"", []string{old + "+t4"}, "earlier", "", "new"},
+		{"", []string{old + "+t3", old + "+t4"}, "earlier", "", "new"},
+		{"", []string{old + "+t3", drift.CurrentRules}, "earlier", "earlier", "new"},
+		{"", []string{drift.CurrentRules}, "", "", "new"},
+
+		{oldCopy, []string{old + "+t2"}, "copy", "copy", "new"},
+		{oldCopy, []string{old + "+t3"}, "copy", "copy", "new"},
+		{oldCopy, []string{old + "+t4"}, "copy", "copy", "new"},
+		{oldCopy, []string{old + "+t3", old + "+t4"}, "copy", "copy", "new"},
+		{oldCopy, []string{old + "+t3", drift.CurrentRules}, "copy", "copy", "other text"},
+		{oldCopy, []string{drift.CurrentRules}, "copy", "copy", "other text"},
+
+		{edited, []string{own + "+t2"}, "earlier", "", "new"},
+		{edited, []string{own + "+t3"}, "earlier", "", "new"},
+		{edited, []string{own + "+t4"}, "", "", "new"},
+		{edited, []string{own + "+t3", own + "+t4"}, "earlier", "earlier", "new"},
+		{flag + edited, []string{own + "+t3", own + "+t4"}, "earlier", "earlier", "new"}, // the commands shown keep it
+		{edited, []string{own + "+t3", drift.CurrentRules}, "earlier", "earlier", "other text"},
+		{edited, []string{drift.CurrentRules}, "", "", "other text"},
+	} {
+		name := map[string]string{"": "bundled", oldCopy: "copy", edited: "edited", flag + edited: "edited --rubric"}[c.rubric]
+		t.Run(name+" "+strings.Join(c.results, " "), func(t *testing.T) { notesOnRules(t, c.rubric, c.results, c.plan, c.report, c.next) })
+	}
+}
+
+func notesOnRules(t *testing.T, rubric string, results []string, plan, report, next string) {
+	cache := filepath.Join(fixtureEnv(t), "cache")
+	rubric, byOption := strings.CutPrefix(rubric, "--rubric ")
+	t.Setenv("LEEWAY_RUBRIC", rubric)
+	var with []string
+	if byOption {
+		t.Setenv("LEEWAY_RUBRIC", "")
+		with = []string{"--rubric", rubric}
+	}
+	rb, err := drift.LoadRubric(rubric)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inUse := rb.Version
+	check, dry := slices.Concat(updateCheck, []string{"--no-grouping"}, with), slices.Concat(updatePlan, with)
+	// toTheEnd runs a check until nothing is left of it, and returns what the first run said: two answers in a row that
+	// the stand-in judge does not give stop a check, and the same command goes on with it
+	toTheEnd := func(args ...string) (first string) {
+		t.Helper()
+		for i := range 10 {
+			_, errs := mustCheck(t, args...)
+			if i == 0 {
+				first = errs
+			}
+			if !strings.Contains(errs, "Run the same command again to continue") {
+				break
+			}
+		}
+		return first
+	}
+	toTheEnd(check...)
+	var kept []string
+	was := map[string]string{} // session: the rules of its result
+	fresh := ""                // the session that is new
+	for l := range strings.Lines(readFile(t, drift.ResultsPath(cache))) {
+		key := regexp.MustCompile(`"key": ?"([^"]+)"`).FindStringSubmatch(l)[1]
+		switch {
+		case !regexp.MustCompile(`"error": ?null`).MatchString(l) || strings.Contains(l, `"R6c"`): // judged again in any case
+		case fresh == "":
+			fresh = key
+		default:
+			ver := results[len(was)%len(results)]
+			was[key] = ver
+			kept = append(kept, strings.ReplaceAll(l, inUse, ver))
+		}
+	}
+	if len(was) < 2 || fresh == "" {
+		t.Fatalf("%d results", len(was))
+	}
+	store := func() { writeFile(t, drift.ResultsPath(cache), strings.Join(kept, "")) }
+	// judged are the sessions with a new judgment, by the rules of it
+	judged := func() map[string]string {
+		out := map[string]string{}
+		for _, r := range drift.LoadResults(cache)[len(kept):] {
+			out[r.Get("key").S] = r.Get("rubric_version").S
+		}
+		return out
+	}
+	store()
+
+	cmdRE := regexp.MustCompile(`agent-leeway (drift [^\n]*--recheck)`)
+	said := func(where, s, want string) (cmd string) {
+		t.Helper()
+		earlier, copied := strings.Contains(s, "judged with earlier rules ("), strings.Contains(s, "unedited copy of the earlier bundled one (v2.1)")
+		if earlier != (want == "earlier") || copied != (want == "copy") {
+			t.Errorf("%s: the line on earlier rules %v, on the copy %v, want %q\n%s", where, earlier, copied, want, s)
+		}
+		m := cmdRE.FindStringSubmatch(s)
+		if (m != nil) != (want == "earlier") {
+			t.Fatalf("%s: the command shown: %v", where, m)
+		}
+		if m != nil {
+			cmd = m[1]
+		}
+		return cmd
+	}
+	_, errs := mustCheck(t, dry...)
+	cmds := map[string]string{"the plan": said("the plan", errs, plan)}
+	md, _, _ := reportOf(t, append([]string{"--include-auto", "--lang", "en"}, with...)...)
+	cmds["the report"] = said("the report", md, report)
+
+	// the next check, whose plan says the same before anything is judged
+	errs = toTheEnd(check...)
+	said("the plan of a real check", errs, plan)
+	got := judged()
+	if got[fresh] != inUse {
+		t.Errorf("the new session is judged by %q", got[fresh])
+	}
+	for k, ver := range was {
+		again := next == "other text" && ver == drift.CurrentRules
+		if _, ok := got[k]; ok != again {
+			t.Errorf("%s, judged with %s: judged again %v, want %v", k, ver, ok, again)
+		}
+	}
+
+	// the command shown judges with the rules in use what the line counted
+	for where, cmd := range cmds {
+		if cmd == "" {
+			continue
+		}
+		store()
+		args := strings.Fields(strings.Replace(cmd, "--dry-run", "--yes", 1))
+		for i := range args {
+			args[i] = strings.Trim(args[i], "'") // a Windows path can be quoted; none here has a space
+		}
+		toTheEnd(append(args, "--no-grouping", "--include-auto")...)
+		got := judged()
+		for k, ver := range was {
+			if ver != inUse && got[k] != inUse {
+				t.Errorf("%s: after %q %s, judged with %s, is judged by %q, want %s", where, cmd, k, ver, got[k], inUse)
+			}
+		}
+	}
+	if plan != "copy" {
+		return
+	}
+	// the setting the line names, taken out: the new session is judged with the current rules, the others keep theirs
+	store()
+	t.Setenv("LEEWAY_RUBRIC", "")
+	errs = toTheEnd(check...)
+	if got := judged(); got[fresh] != drift.CurrentRules || strings.Contains(errs, "unedited copy") {
+		t.Errorf("without the copy: %v\n%s", got, errs)
+	} else {
+		for k := range was {
+			if got[k] != "" {
+				t.Errorf("without the copy %s is judged again", k)
+			}
+		}
+	}
+	// and --recheck, which the plan now names, is what judges those
+	if earlier := fmt.Sprint(results); strings.Contains(earlier, "v2.1") {
+		store()
+		_, errs = mustCheck(t, dry...)
+		said("the plan without the copy", errs, "earlier")
 	}
 }

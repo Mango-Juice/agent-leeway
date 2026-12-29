@@ -2,7 +2,7 @@ package messages
 
 // Korean text of the drift and report commands (pre-run text, progress, results, folder notes, privacy).
 // SetLang("ko") switches the package tables to these; keys missing here stay English, and
-// TestKoreanCoversDriftAndCli fails unless the only English ones are those in KeepEnglish.
+// TestTranslations fails unless the only English ones are those in KeepEnglish.
 
 // KeepEnglish are Drift keys that are not shown as interface text: "truncated" is part of the judge input for long
 // sessions, and "instr_current_warning" is stored in each result. They stay English in every language.
@@ -31,6 +31,8 @@ var driftKO = map[string]string{
 	"cut_budget":             "--budget ${b:.2f}(API 정가 기준)에 따라 점검할 세션 {todo}개 중 최근 것부터 약 {m}개 뒤에 멈춥니다(같으면 세션 id 순). 늘리려면 --budget USD, 금액 상한을 없애려면 빼세요.",
 	"earlier_rules":          "이미 점검한 세션 {of}개 중 {n}개는 이전 규칙집({v})으로 판정했습니다. 결과는 그대로 두고 다시 판정하지 않습니다. 지금 규칙집으로 다시 판정하려면 먼저 비용을 확인하세요: {cmd}",
 	"earlier_rules.one":      "이미 점검한 세션 {of}개 중 {n}개는 이전 규칙집({v})으로 판정했습니다. 결과는 그대로 두고 다시 판정하지 않습니다. 지금 규칙집으로 다시 판정하려면 먼저 비용을 확인하세요: {cmd}",
+	"earlier_rules_left":     "이미 점검한 세션 {of}개 중 {n}개는 이번 실행에 들어가지 않아 이전 규칙집({v})의 결과가 그대로 남습니다. 이것도 다시 판정하려면 이 실행이 끝난 뒤 --recheck로 한 번 더 실행하세요.",
+	"earlier_rules_left.one": "이미 점검한 세션 {of}개 중 {n}개는 이번 실행에 들어가지 않아 이전 규칙집({v})의 결과가 그대로 남습니다. 이것도 다시 판정하려면 이 실행이 끝난 뒤 --recheck로 한 번 더 실행하세요.",
 	"plan_again":             "점검할 세션을 모두 합쳐 {n}개는 전에 점검했지만, 로그를 더 정확하게 읽게 되어 다시 점검해야 합니다.",
 	"plan_again.one":         "점검할 세션을 모두 합쳐 {n}개는 전에 점검했지만, 로그를 더 정확하게 읽게 되어 다시 점검해야 합니다.",
 	"includes_notes":         "프로그램이 대화에 넣은 메시지(작업 알림, 다른 에이전트가 보낸 글 등)의 앞부분도 발췌에 들어갑니다.",
@@ -107,7 +109,65 @@ var driftKO = map[string]string{
 	"result":                 "정밀 점검: 세션 {n}개 · {verdicts} · 버그 신고 {defects}건 · 판정 모델 {models}{extra}",
 	"result_partial":         " · {n}개는 너무 길어 가운데를 빼고 점검",
 	"result_custom":          " · 직접 고친 규칙집",
-	"see_report":             "자세한 내용은 `report` 명령이 쓰는 Markdown/HTML 파일에 있습니다.",
+
+	"stored_unreadable": "이전 점검 결과가 든 파일을 읽을 수 없습니다({msg}). 그대로 진행하면 이미 점검한 세션에 비용을 다시 쓸 수 있어 " +
+		"아무것도 점검하지 않았습니다. 파일 권한을 고치거나, 처음부터 다시 하려면 파일을 옮긴 뒤 다시 실행하세요.",
+	"stored_unreadable_report": "이전 정밀 점검 결과가 든 파일을 읽을 수 없어({msg}) 그 내용은 리포트에서 뺐습니다.",
+	"groups_unreadable": "이전에 문제를 묶은 결과가 든 파일을 읽을 수 없습니다({msg}). 그대로 진행하면 이미 한 묶기에 비용을 다시 쓸 수 있어 아무것도 점검하지 않았습니다. " +
+		"파일 권한을 고치거나, 다시 묶으려면 파일을 옮긴 뒤 다시 실행하세요. 묶지 않고 점검하려면 --no-grouping을 붙이세요.",
+	"groups_unreadable_dry": "이전에 문제를 묶은 결과가 든 파일을 읽을 수 없습니다({msg}). 실제로 실행하면 묶기에 비용을 다시 쓸 수 있어 점검하기 전에 멈춥니다. " +
+		"먼저 파일 권한을 고치거나 파일을 옮기세요. 묶지 않고 점검하려면 --no-grouping을 붙이세요.",
+	"groups_left_out": "이전에 문제를 묶은 결과는 뺐습니다. 파일을 읽을 수 없습니다({msg}).",
+
+	"agy_off":          "Antigravity CLI 세션 {n}개는 점검하지 않았습니다. agy 직접 판정은 기본으로 꺼져 있습니다(켜기: --model agy=agy).",
+	"agy_off_why":      "Antigravity CLI 세션의 정밀 점검은 기본으로 꺼져 있습니다. Leeway의 사용이 허용되는지는 Google이 판단합니다. 원하신다면 Claude Code나 Codex로 판정하거나(대화 발췌가 그 회사로 감), agy 직접 판정을 켤 수 있습니다.",
+	"agy_notice":       "확인: Leeway는 설치된 agy를 내 계정으로 실행합니다. 이 사용이 약관상 허용되는지는 Google이 판단합니다. https://antigravity.google/docs/faq",
+	"agy_untested":     "agy {v}는 판정 잠금을 확인한 버전({tested})이 아닙니다. 도구 차단이 다를 수 있습니다. 호출마다 여전히 확인하며, 도구가 실행되면 점검을 멈춥니다.",
+	"by_tool_agy":      "이 기간 세션: Claude Code {claude}개 · Codex {codex}개 · Antigravity CLI {agy}개",
+	"by_tool_agy_only": "이 기간 세션: Antigravity CLI {agy}개",
+	"agy_consent_agy": "Antigravity CLI 세션 {n}개는 agy가 직접 판정합니다. 내 agy 로그인으로 호출하니 agy 요금제 사용량을 씁니다. " +
+		"AI 크레딧은 끄도록 요청하고, 크레딧이나 한도 문구가 나오면 멈춥니다. 도구는 막도록 설정하고, 도구가 실행된 흔적이 있으면 " +
+		"그 결과를 버리고 멈춥니다. 판정 실행은 agy 대화 목록에 남으며, Leeway는 로그를 읽을 때 이를 건너뜁니다.",
+	"agy_consent_ext": "Antigravity CLI 세션 {n}개를 {provider}에 보냅니다: 판정을 위해 Gemini 대화의 발췌(내 요청, 에이전트의 마지막 답, " +
+		"실행한 명령 수와 고친 파일 이름)가 내 {cli} 로그인을 거쳐 {provider}에 가며, 그 회사의 약관을 따릅니다.",
+	"plan_line_agy": "이 기간 세션 {n}개 중 아직 점검하지 않은 최근 {m}개를 점검합니다(세션마다 점검 호출 한 번). " +
+		"agy 요금제 사용량을 쓰며, API 정가로 환산하면 약 ${usd:.2f}입니다.",
+	"plan_line_mixed": "이 기간 세션 {n}개 중 아직 점검하지 않은 최근 {m}개를 점검합니다(세션마다 점검 호출 한 번). " +
+		"{cli}로 점검하는 {k}개는 구독이면 요금제 사용량을 쓰고, API 키면 정가로 약 ${usd:.2f}입니다. " +
+		"agy가 점검하는 {a}개는 agy 요금제 사용량을 쓰며, API 정가로 환산하면 약 ${ausd:.2f}입니다.",
+	"est_total_mixed": "  예상 합계 ${usd:.2f}. {cli} 몫 ${a:.2f}(API 정가 기준)는 CLI에 로그인한 계정으로 청구되고(구독이면 요금제 사용량, API 키면 돈), " +
+		"agy 몫 ${b:.2f}(API 정가로 환산)는 내 agy 요금제 사용량으로 합니다(AI 크레딧은 끄도록 요청){budget}",
+	"cli_both":                  "Claude Code와 Codex",
+	"est_total_agy":             "  예상 합계 ${usd:.2f}(API 정가로 환산). agy 판정은 내 agy 요금제 사용량으로 합니다(AI 크레딧은 끄도록 요청){budget}",
+	"cut_agy":                   "Antigravity CLI 세션은 아직 점검하지 않은 {total}개 중 최근 {k}개만 점검합니다(agy의 기본값, 다른 개수는 --max-sessions N, 전부는 0).",
+	"includes_instructions_agy": "Antigravity CLI 발췌마다 ~/.gemini와 프로젝트 폴더의 현재 GEMINI.md, AGENTS.md를 붙입니다(--no-current-instructions로 끌 수 있음).",
+	"agy_blocked_tool":          "agy 판정을 하지 않습니다: {at}의 agy 판정 실행 {id}에서 도구가 실행됐을 수 있습니다(agy {v}). 원인을 확인한 뒤 --agy-unlock으로 다시 허용하기 전까지, 이 agy 버전에서는 계속 막습니다.",
+	"agy_blocked_cut":           "agy 판정을 하지 않습니다: agy 판정 실행 {id}가 끝날 때 확인되지 않았고(그 실행을 돌린 점검이 끝을 기록하지 못함. 예를 들어 Leeway가 실행 도중 종료됐거나 agy가 기록을 늦게 저장한 경우. {at} 뒤로는 더 돌 수 없음), 저장된 기록에 막혔다고 나오지 않은 도구 단계가 있습니다(agy {v}). 원인을 확인한 뒤 --agy-unlock으로 다시 허용하기 전까지, 이 agy 버전에서는 계속 막습니다.",
+	"agy_pending_tool":          "이번 실행에서는 agy 판정을 하지 않습니다: {at}에 시작한 agy 판정 실행이 다른 점검에서 아직 돌고 있을 수 있고, 그 기록에 막혔다고 나오지 않은 도구 단계가 이미 있습니다. 그 점검이 직접 기록합니다. 그 실행은 {deadline} 뒤로는 더 돌 수 없습니다. 그때까지 기록되지 않으면 그 뒤의 점검이 기록을 다시 읽고, 그래도 실행됐을 수 있는 단계가 있으면 agy 판정을 거부합니다. 그 점검이 끝난 뒤 다시 실행하세요.",
+	"agy_cut_unrecorded":        "끝난 Leeway가 확인하지 못하고 남긴 agy 판정 실행을 기록할 수 없어서 점검을 멈췄습니다(아무것도 판정하지 않음):",
+	"agy_blocked_perm":          "agy 판정을 하지 않습니다: {at}의 agy 판정 실행 {id}가 request-review가 아닌 \"{perm}\" 권한 모드로 돌았습니다(agy {v}). 원인을 확인한 뒤 --agy-unlock으로 다시 허용하기 전까지, 이 agy 버전에서는 계속 막습니다.",
+	"agy_unlocked":              "이 거부들에 대해 agy 판정을 다시 허용했습니다(이번 캐시와 기본 캐시의 판정 기록에 남김).",
+	"agy_unlock_dry":            "--agy-unlock은 어떤 거부를 풀었는지만 기록하고 아무것도 판정하지 않으므로 --dry-run과 함께 쓰지 않습니다. 따로 실행한 뒤 dry-run을 실행하세요.",
+	"agy_unlock_none":           "풀 것이 없습니다: 풀리지 않은 agy 판정 거부가 없습니다(아무것도 쓰지 않음).",
+	"agy_unlock_list":           "--agy-unlock이 다음 거부 {n}개를 판정 실행별로 풉니다:",
+	"agy_unlock_item":           "  {id}  {at}  {kind}  agy {v}",
+	"agy_unlock_unwritten":      "해제를 {path}에 쓰지 못했습니다: {msg}",
+	"agy_unlock_in_default":     "해제는 모든 점검이 읽는 기본 캐시의 판정 기록 {paths}에 기록됐으므로 모든 점검에서 풀렸습니다. 이번 캐시의 판정 기록에는 쓰지 못했습니다(위).",
+	"agy_unlock_partial":        "해제는 {paths}에만 기록됐고 기본 캐시의 판정 기록에는 없습니다. 다른 캐시를 쓰는 점검은 그곳에도 기록될 때까지 계속 거부합니다.",
+	"agy_refusal_tool":          "도구가 실행됐을 수 있음",
+	"agy_refusal_cut":           "끊김, 막혔다고 나오지 않은 도구 단계",
+	"agy_refusal_perm":          "다른 권한 모드",
+	"agy_log_unreadable":        "agy 판정을 하지 않습니다: 판정 기록을 읽을 수 없습니다({msg}). 그 안의 거부를 놓칠 수 있습니다. 권한을 고치거나 파일을 옮긴 뒤 다시 실행하세요.",
+	"timeout_positive":          "--timeout은 0보다 커야 합니다(판정 호출 하나의 시간 제한).",
+	"agy_no_effort":             "agy 판정 모델 {model}의 이름에 생각 단계가 없습니다. agy는 그 단계까지 붙은 이름으로 모델을 기록하고 청구합니다. 단계까지 적어 주세요. 예: --model agy=agy:{model}-medium",
+	"agy_model_not_taken":       "agy가 모델 {model}을 받지 않아서 점검을 멈췄습니다. 이미 점검한 세션 {done}개는 그대로 둡니다. 계속하려면 모델을 직접 고르고(--model agy=agy:<모델>, agy=claude 또는 agy=codex) dry-run을 다시 실행하세요.",
+	"agy_model_other":           "agy가 요청한 것과 다른 모델로 답해서 점검을 멈췄습니다. 이미 점검한 세션 {done}개는 그대로 둡니다. 계속하려면 모델을 직접 고르고(--model agy=agy:<모델>, agy=claude 또는 agy=codex) dry-run을 다시 실행하세요.",
+	"agy_no_judge_model":        "Antigravity CLI 세션 {n}개는 판정하지 않았습니다: --model agy=에 모델이 없고, agy의 기본 모델은 이름을 정하지 않으면 쓰지 않습니다. --model agy=agy(Gemini 4 Neon Medium), agy=agy:<모델>, agy=claude, agy=codex 중 하나로 고르세요.",
+	"grouping_agy":              "Antigravity CLI 세션은 뜻으로 묶기를 하지 않습니다. agy 묶기 설정은 무시합니다.",
+	"agy_shim":                  "찾은 agy 실행 파일이 .cmd나 .bat 형태({name})라 agy 판정을 실행할 수 없습니다: Leeway가 agy에 넘기는 인수(--settings JSON)에 cmd.exe가 해석하는 문자가 있습니다. agy의 실행 파일(.exe)을 PATH 앞에 두거나, --model agy=claude 또는 agy=codex로 agy 세션을 판정하세요",
+	"agy_perm_other":            "agy가 Leeway가 정한 {want}가 아닌 {perm} 권한 모드로 돌았습니다. agy 판정을 멈춥니다",
+	"agy_perm_none":             "agy가 이번 실행의 권한 모드를 알리지 않아 Leeway가 정한 {want}였는지 알 수 없습니다. agy 판정을 멈춥니다",
+	"agy_log_unwritten":         "agy 판정 기록을 쓰지 못했습니다({msg}). 다음 점검이 이 판정 실행이나 그 실행이 시도한 것을 모를 수 있습니다. agy로 다시 판정하기 전에 캐시 폴더를 확인하세요.",
 }
 
 var cliKO = map[string]string{
@@ -148,7 +208,7 @@ var cliKO = map[string]string{
 		"  - `report`는 지워진 로그와 사용하지 않은 기간을 구분하려고 Claude Code settings.json에서 설정 하나(cleanupPeriodDays, 대화 기록을 두는 기간)와 그 파일의 날짜를 읽습니다. 또 Claude Code가 로그를 지운 뒤에도 비교할 수 있도록 기간마다 비용을 숫자로만(사용액, 샌 비용, 습관별 금액, 세션 수. 글은 없음) 캐시의 compare/*.json에 저장합니다.\n" +
 		"  - 로그에 되풀이하거나 실패한 명령이 있으면 `leak`과 `report`는 그 도구의 사용자 지침 파일(Claude Code의 CLAUDE.md, Codex의 AGENTS.override.md나 AGENTS.md, ~/.gemini의 AGENTS.md와 GEMINI.md)을 지금 상태로 메모리에 읽어, 두 번 실패하면 멈추라는 규칙이 이미 있는지만 봅니다(있는지 없는지만 씀). 찾은 문제가 지침 파일의 규칙을 인용하면 `report`와 `drift`는 같은 파일을 읽어, 문장 중간에서 잘린 규칙을 문장 처음부터 이 컴퓨터의 리포트에 보여 줍니다. 파일 내용은 보내지 않습니다.\n" +
 		"  - \"내 설정\"을 위해 `report`는 Claude Code의 사용자, 프로젝트, 로컬 settings.json에서 skillOverrides만, Codex config.toml에서 project_doc_max_bytes 한 줄만 읽습니다. Antigravity CLI 줄을 위해서는 리포트를 만들 때 agy가 대화 데이터베이스에 저장한 프로젝트의 작업 폴더를 읽습니다(위와 같음). 거기서 저장소 뿌리까지와 ~/.gemini에서 AGENTS.md, GEMINI.md, rules/*.md를 통째로 메모리에 읽어 바이트 수를 세고 rules/ 안 파일의 맨 위 머리말을 보며, rules.json이 있는지 봅니다. 저장소 뿌리의 .gemini/config.json은 통째로 읽되 personal_customization_dir 한 값만 써서 사용자 이름을 채우고 그 폴더가 있는지 봅니다. 포함한 파일은 열지 않습니다. 남기는 것은 파일 이름, 바이트 수, 걸린 이유뿐이고 리포트에만 남습니다. 로그에서는 스킬 수, 설명 없이 실린 스킬 이름, 직접 부른 스킬의 이름과 횟수, CLAUDE.md 줄 수와 경로, AGENTS.md 크기와 마지막 줄바꿈 여부만 씁니다. Codex는 목록에 있는 스킬의 이름과 폴더, 그리고 도구 호출 입력에서 skills나 .system 폴더 다음의 폴더 이름과 SKILL.md나 scripts를 담은 폴더 이름(글자, 숫자, . _ - + @ 로만 된 이름만), 경로가 지나는 폴더마다의 해시와, 호출이 실행되는 폴더에 그 호출 속 상대 경로의 앞 최대 세 마디를 이은 해시(소금 없는 64비트 값)를 남깁니다. 해시는 스킬의 전체 경로를 알아보려고 두며, 알려진 경로라면 해시해서 맞춰 볼 수 있습니다. 명령과 그 밖의 글은 남기지 않습니다. 이 값은 로그 분석 캐시와 리포트에만 남고 비교 기록에는 넣지 않습니다.\n" +
-		"  - 정밀 점검을 할 때마다 drift는 도구별로 숫자만 담은 기록을 캐시의 compare/checks.jsonl에 덧붙입니다. 0.1.5/0.1.6에서 한 점검의 결과로 기록을 다시 만들 때는 report도 덧붙입니다. 기록에는 개수, 판정 모델과 규칙집, 기간, 세션을 고른 방식, 범위, 점검한 세션의 날짜와 세션 id가 들어갑니다(id는 그대로 저장하며, 결과 캐시에 이미 있는 것과 같습니다). 프로젝트 하나를 고른 범위는 설치마다 한 번 만드는 임의의 솔트(compare/salt)를 섞은 해시로만 저장하고, 이름은 저장하지 않습니다. 리포트도 비용을 숫자로만 compare/*.json에 저장합니다(가장 큰 세션 하나의 비중 포함). 글이나 경로는 없고, 400일보다 오래된 기록은 지웁니다.\n" +
+		"  - 정밀 점검을 할 때마다 drift는 도구별로 숫자만 담은 기록을 캐시의 compare/checks.jsonl에 덧붙입니다. 기록에는 개수, 판정 모델과 규칙집, 기간, 세션을 고른 방식, 범위, 점검한 세션의 날짜와 세션 id가 들어갑니다(id는 그대로 저장하며, 결과 캐시에 이미 있는 것과 같습니다). 프로젝트 하나를 고른 범위는 설치마다 한 번 만드는 임의의 솔트(compare/salt)를 섞은 해시로만 저장하고, 이름은 저장하지 않습니다. 리포트도 비용을 숫자로만 compare/*.json에 저장합니다(가장 큰 세션 하나의 비중 포함). 글이나 경로는 없고, 400일보다 오래된 기록은 지웁니다.\n" +
 		"  - LEEWAY_JUDGE_CMD를 설정하면 점검 CLI 대신 로컬 프로그램을 씁니다(drift가 알려 줌). LEEWAY_RELEASE_API는 `self-update --check`가 묻는 곳을 바꿉니다.\n" +
 		"  - 가격은 로컬 가격표({prices})에서 가져오며 아무것도 내려받지 않습니다.",
 	"privacy_agy_off":       "{dir}, {orca}(Orca 앱의 agy 홈) (읽지 않음: 이런 폴더가 없거나 settings.json에 \"agy\": false. --tool agy면 읽음)",

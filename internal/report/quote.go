@@ -12,9 +12,8 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/secrets"
 )
 
-// Which quote of a problem is shown, when it was said, and how it is written: quotation marks hold only words the
-// person wrote (or a rule of their own file), "then" stands only over a message that came after what the agent did,
-// and a rule starts where its sentence starts.
+// Quotation marks hold only words the person wrote (or a rule of their own file), "then" stands only over a message that
+// came after what the agent did, and a rule starts where its sentence starts.
 
 // cited is one quote of a judged problem with where it is from; notShown is drift.NotShownField.
 type cited struct {
@@ -43,11 +42,10 @@ const (
 	saidAfter
 )
 
-// orderOf tells it from the places the judge named. A correction (R2a) and a pasted review (R4) are the message at loc,
-// after the agent's part; a correction whose ignored request is also at loc (instr) is not: there loc is the request, as
-// in every other problem, which is about the answer to loc. No message up to the ignored request is after the agent's
-// part. Of a problem that came up more than once (locs) a message is after it only when what the agent did in the answer
-// right before it is quoted, or known as above: else the message may be of another time than the one described.
+// orderOf tells it from the places the judge named. A correction (R2a) or a pasted review (R4) is the message at loc,
+// after the agent's part, unless the ignored request is also at loc (instr); every other problem is about the answer to
+// loc. Of a problem that came up more than once (locs), a message is after it only when the answer right before it is
+// quoted: else it may be of another time than the one described.
 func orderOf(rule, loc, instr string, locs []string, cites []cited, q string) quoteOrder {
 	at, n, asked := msgNo(loc), msgNo(q), 0
 	if drift.UserLoc(instr) && instr != loc {
@@ -89,9 +87,8 @@ func orderOf(rule, loc, instr string, locs []string, cites []cited, q string) qu
 	return orderUnknown
 }
 
-// pickQuote is the quote to show for a problem: the first one of the person said after the agent's part (what they
-// objected to), else their first one from before it, else the first of another (-1: none); after says it is of the first
-// sort.
+// pickQuote is the quote to show: the first of the person's from after the agent's part (what they objected to), else
+// from before it, else the first of another (-1: none); after says it is of the first sort.
 func pickQuote(rule, loc, instr string, locs []string, cites []cited) (i int, after bool) {
 	before, other := -1, -1
 	for k, c := range cites {
@@ -119,8 +116,8 @@ func pickQuote(rule, loc, instr string, locs []string, cites []cited) (i int, af
 	return before, false
 }
 
-// saidWhen is the label over the event's quote when it is the person's: "What you said then" only for a message known to
-// be after the agent's part, and "a message you sent" for one that holds a pasted review, whose words may be another's.
+// saidWhen is the label over the person's quote: "What you said then" only when it is known to be after the agent's
+// part, "a message you sent" for a pasted review, whose words may be another's.
 func (s *Story) saidWhen(e *Event) string {
 	switch {
 	case e.Rule == "R4":
@@ -131,51 +128,46 @@ func (s *Story) saidWhen(e *Event) string {
 	return s.T("you_said")
 }
 
-// earlier says the person's message at loc is before the agent's part.
 func (e *Event) earlier(loc string) bool {
 	at, n := msgNo(e.Loc), msgNo(loc)
 	return n > 0 && (n < at || n == at && e.Rule != "R4")
 }
 
-// line6 is one line of a case: whose words it is, under which label.
 type line6 struct {
 	by          Speaker
 	label, text string
 }
 
-// talk is what is quoted in a case in the order it happened: before are the lines from before what the agent did, the
-// instruction and what else the person said, after the ones that follow it.
-func (s *Story) talk(e *Event) (before, after []line6) {
+// talk is a case in the order it happened: what was said before, what the agent did in the judge's words (cut to n
+// characters), and what followed.
+func (s *Story) talk(e *Event, n int) []line6 {
 	in := line6{e.InstrBy(), s.T("you_said"), e.InstrQuote}
 	if e.earlier(e.InstrLoc) {
 		in.label = s.T("you_before")
 	}
 	in.label = s.saidBy(in.by, e.Rec.Tool, in.label)
-	if in.text != "" {
-		before = append(before, in)
-	}
-	if e.Quote == "" || SameWords(e.Quote, e.InstrQuote) {
-		return before, nil
-	}
+	did := line6{ByJudge, s.T("agent_did"), ShortText(e.Summary, n)}
 	q := line6{e.QuoteBy, s.saidBy(e.QuoteBy, e.Rec.Tool, s.saidWhen(e)), e.Quote}
+	lines := []line6{in, q, did}
 	switch {
+	case SameWords(e.Quote, e.InstrQuote):
+		lines = []line6{in, did}
 	case q.by.notYours() || e.After: // a rule of a file was there before
-		return before, []line6{q}
+		lines = []line6{in, did, q}
 	case in.text != "" && in.by == ByUser && q.by == ByUser && e.earlier(e.InstrLoc) && e.earlier(e.QuoteLoc): // two from before it
-		q.label = in.label
+		lines[1].label = in.label
 		if msgNo(e.QuoteLoc) < msgNo(e.InstrLoc) {
-			return []line6{q, in}, nil
+			lines = []line6{lines[1], in, did}
 		}
 	}
-	return append(before, q), nil
+	return filter(lines, func(l line6) bool { return l.text != "" })
 }
 
-// fixedByYou says the problem was put right after the person pointed it out: it needs their correction (R2a).
+// fixedByYou needs a correction of the person (R2a).
 func (e *Event) fixedByYou() bool {
 	return e.Resolution == "resolved" && e.Rule == "R2a" && e.After && e.QuoteBy == ByUser
 }
 
-// fixedLine is how the problem ended. "After you pointed it out" needs a correction of the person (R2a).
 func (s *Story) fixedLine(e *Event) string {
 	switch e.Resolution {
 	case "resolved":
@@ -189,8 +181,6 @@ func (s *Story) fixedLine(e *Event) string {
 	return s.T("led.unknown")
 }
 
-// marked puts quotation marks around the person's words and their file's rules, never around the agent's, the
-// judging model's or an unconfirmed quote.
 func marked(text string, by Speaker) string {
 	if by == ByUser || by == ByFile {
 		return "“" + text + "”"
@@ -211,18 +201,15 @@ var (
 // noQuote says a cited text says nothing to a reader on its own, so another quote of the problem is shown, or none.
 func noQuote(q string) bool { return onlyCall.MatchString(q) || linkPiece.MatchString(q) }
 
-// ---------------------------------------------------------------- rules cut in mid-sentence
-
 var ruleSentenceEnd = regexp.MustCompile(`[.!?。！？]\s+`)
 
 // cutMin is how long a cut quote must be to be looked up (characters): a short one can be part of another rule, which
 // may say the opposite.
 const cutMin = 20
 
-// fromSentenceStart gives a rule quoted from the middle of a sentence its beginning, taken from the user-level
-// instruction files as they are now. The rule may be from another file, so only a long quote is looked up, one that
-// does not begin like a sentence (a capital letter), and only a single place counts. Otherwise a quote that plainly
-// starts in mid-sentence (a lower-case letter) is marked with "…".
+// fromSentenceStart gives a rule quoted from the middle of a sentence its beginning, from the user-level instruction
+// files as they are now. The rule may be from another file, so only a long quote is looked up and only a single place
+// counts; otherwise a quote that plainly starts in mid-sentence gets "…".
 func fromSentenceStart(quote string, files []string) string {
 	first, _ := utf8.DecodeRuneInString(quote)
 	if quote == "" || unicode.IsUpper(first) {
@@ -267,13 +254,10 @@ func sentenceStart(p string, i int) int {
 	return start
 }
 
-// ---------------------------------------------------------------- a theme's quotes
-
-// themeQuotes are up to n of the person's quotes in evs that say the theme's request, one per event. The grouping step
-// keeps an event only when words that state the request are found in it (drift.StatedIn), but does not store which. So
-// an event's only quote counts; of several, the one that shares the most words with the theme's label. When the event
-// also cites a rule of a file, that may be what was meant, and the quote must share two words. Any other is not shown.
-// Quotes that share two words come first. A pasted review (R4) may be another's words and is never used.
+// themeQuotes are up to n of the person's quotes that say the theme's request, one per event. Which words made the
+// grouping step keep an event is not stored (drift.StatedIn), so its only quote counts, or of several the one that
+// shares the most words with the label; two words when the event also cites a rule of a file, as that may be what was
+// meant. A pasted review (R4) may be another's words and is never used.
 func themeQuotes(label string, evs []*Event, n int) []string {
 	want := themeWords(label)
 	enough := min(2, len(want))
@@ -323,8 +307,7 @@ func (e *Event) said() []string {
 	return out
 }
 
-// themeWords are the different words of a text that can tell a request: two or more characters, four or more in Latin script
-// (so not "the" or "for").
+// themeWords are the different words of 2 or more characters, 4 or more in Latin script (so not "the" or "for").
 func themeWords(s string) []string {
 	var out []string
 	for _, w := range tokRe.FindAllString(Norm(s), -1) {
@@ -340,8 +323,8 @@ func isLatin(w string) bool {
 	return unicode.Is(unicode.Latin, r) || unicode.IsDigit(r)
 }
 
-// sharedWords counts the wanted words that have holds. Endings differ between a label and a sentence ("수정",
-// "수정하고"), so the same beginning counts: two characters, or four in Latin script.
+// sharedWords counts the wanted words that have holds, by their beginning: endings differ between a label and a
+// sentence ("수정", "수정하고").
 func sharedWords(want, have []string) int {
 	same := func(a, b string) bool {
 		k := 2
@@ -360,11 +343,8 @@ func sharedWords(want, have []string) int {
 	return hit
 }
 
-// ---------------------------------------------------------------- lines offered to copy
-
-// secretFile matches a line that looks like it is about files or values that hold secrets. Such a line is never offered
-// as a standing rule: an instruction to copy or print one would leak it again in every session. A harmless line it
-// takes for one ("save the tokens") only loses its draft.
+// secretFile matches a line about files or values that hold secrets. It is never offered as a standing rule: an
+// instruction to copy or print one would leak it again in every session. A harmless line only loses its draft.
 var secretFile = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	`(?:^|\W)\.(?:env|npmrc|netrc|pypirc)\b`, `\benv (?:file|파일)`, `\.(?:pem|p12)\b`, `\bid_(?:rsa|ed25519)`, `\bauth\.json`,
 	`credential`, `\bsecrets?\b`, `passw(?:or)?d`, `passphrase`, `\bjwt\b`, `\bkeychain\b`,
@@ -373,7 +353,6 @@ var secretFile = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	`service.?account`, `connection.?string`, `서비스 ?계정`, `연결 ?문자열`, `(?-i:\bPATs?\b)`, `계정 ?정보`, `비밀 ?(?:번호|값|키|파일|정보)`, `비번`, `패스워드`, `암호(?:[를은는가 ]|$)`, `시크릿`, `토큰 ?(?:[을를은이]|값|파일|키)`,
 	`(?:인증|개인|API|액세스|환경 ?변수) ?(?:정보|파일|키|토큰)`, `키 ?파일`, `자격 ?증명`}, "|"))
 
-// aboutSecrets says a line is about secret files or values.
 func aboutSecrets(s string) bool { return secretFile.MatchString(s) }
 
 // tempFolder matches the names of folders made for one task or chat: nothing the reader would know again. A word after

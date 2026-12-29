@@ -29,13 +29,11 @@ func TestTerminationEndsJudgesAndRecordsNothing(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		testfake.WaitFor(func() bool { b, err := os.ReadFile(pid); return err == nil && len(b) > 0 })
-		b, err := os.ReadFile(pid)
-		if err != nil {
+		if !testfake.WaitFor(func() bool { b, err := os.ReadFile(pid); return err == nil && len(b) > 0 }) {
 			_ = cmd.Process.Kill()
 			t.Fatal("the judge never started")
 		}
-		gpid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+		gpid, _ := strconv.Atoi(strings.TrimSpace(readFile(t, pid)))
 		_ = cmd.Process.Signal(sig)
 		done := make(chan error, 1)
 		go func() { done <- cmd.Wait() }()
@@ -45,9 +43,8 @@ func TestTerminationEndsJudgesAndRecordsNothing(t *testing.T) {
 			_ = cmd.Process.Kill()
 			t.Fatalf("%v: agent-leeway did not stop", sig)
 		}
-		ended := false // the killed child may stay in the process table until it is reaped
-		ended = testfake.WaitFor(func() bool { return syscall.Kill(gpid, 0) != nil })
-		if !ended {
+		// the killed child may stay in the process table until it is reaped
+		if !testfake.WaitFor(func() bool { return syscall.Kill(gpid, 0) != nil }) {
 			_ = syscall.Kill(gpid, syscall.SIGKILL)
 			t.Errorf("%v: the judge's child %d is still running", sig, gpid)
 		}

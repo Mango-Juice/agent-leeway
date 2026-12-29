@@ -11,23 +11,20 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
+// userHome is an empty home folder, with each tool's settings in their default places.
+func userHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	for k, v := range map[string]string{"HOME": home, "USERPROFILE": home, "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": filepath.Join(home, ".codex")} {
+		t.Setenv(k, v)
+	}
+	return home
+}
+
 // The rule is looked for in each tool's own user-level files, and only for a tool with repeated or failing commands.
 func TestStopRulesReadsUserFiles(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	t.Setenv("CODEX_HOME", filepath.Join(home, "codex-home"))
-	write := func(text string, p ...string) {
-		t.Helper()
-		f := filepath.Join(append([]string{home}, p...)...)
-		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(f, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	home := userHome(t)
+	write := func(text string, p ...string) { writeFile(t, filepath.Join(home, filepath.Join(p...)), text) }
 	const rule = "- Stop after two consecutive failures.\n"
 	sess := func(tool, cause string) leak.SessionLeak {
 		return leak.SessionLeak{Tool: tool, ByCause: map[string]float64{cause: 1}}
@@ -42,12 +39,12 @@ func TestStopRulesReadsUserFiles(t *testing.T) {
 	check("no files", all, false, false, false)
 	write(rule, ".claude", "CLAUDE.md")
 	check("Claude Code's file", all, true, false, false)
-	write(rule, "codex-home", "AGENTS.md")
+	write(rule, ".codex", "AGENTS.md")
 	write(rule, ".gemini", "GEMINI.md")
 	check("every file", all, true, true, true)
-	write("Be brief.\n", "codex-home", "AGENTS.override.md") // Codex reads this one instead
+	write("Be brief.\n", ".codex", "AGENTS.override.md") // Codex reads this one instead
 	check("an override without the rule", all, true, false, true)
-	write(" \n", "codex-home", "AGENTS.override.md")
+	write(" \n", ".codex", "AGENTS.override.md")
 	check("an empty override", all, true, true, true)
 	if got := stopRules(&leak.Report{Sessions: []leak.SessionLeak{sess("claude", "expiry")}}); len(got) != 0 {
 		t.Errorf("files read with no repeated command: %v", got)
@@ -59,68 +56,30 @@ func TestStopRulesReadsUserFiles(t *testing.T) {
 
 // End to end: `leak` and `report` ask for the rule until the tool's file has it.
 func TestStopRuleReachesTheOutput(t *testing.T) {
-	fixtureEnv(t)
-	t.Setenv("LEEWAY_AGY_DIR", repo("testdata", "logs", "agy", "brain"))
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	agyEnv(t)
 	const ask, there = "Add a standing rule that tells the agent to stop", "already has the rule to stop after two failures"
 	check := func(step string, kept bool) {
 		t.Helper()
-		out, errs, rc := run(t, "leak", "--tool", "agy", "--no-archived")
-		if out = strings.Join(strings.Fields(out), " "); rc != 0 || strings.Contains(out, ask) == kept || strings.Contains(out, there) != kept {
-			t.Errorf("%s: leak: %d %s", step, rc, errs)
+		out, _ := mustRun(t, "leak", "--tool", "agy", "--no-archived")
+		if out = flat(out); strings.Contains(out, ask) == kept || strings.Contains(out, there) != kept {
+			t.Errorf("%s: leak: %s", step, out)
 		}
-		dir := t.TempDir()
-		if _, errs, rc := run(t, "report", "--tool", "agy", "--no-archived", "--lang", "en", "--out", dir); rc != 0 {
-			t.Fatalf("%s: report: %d %s", step, rc, errs)
-		}
-		for _, ext := range []string{"md", "html"} {
-			fs, _ := filepath.Glob(filepath.Join(dir, "*."+ext))
-			if len(fs) != 1 {
-				t.Fatalf("%s: %v", step, fs)
-			}
-			b, err := os.ReadFile(fs[0])
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(string(b), there) != kept {
-				t.Errorf("%s: report %s", step, ext)
-			}
+		if md, html, _ := reportOf(t, "--tool", "agy", "--no-archived", "--lang", "en"); strings.Contains(md, there) != kept || strings.Contains(html, there) != kept {
+			t.Errorf("%s: report", step)
 		}
 	}
 	check("no rule", false)
-	if err := os.MkdirAll(filepath.Join(home, ".gemini"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, ".gemini", "GEMINI.md"), []byte("- Stop after two failures in a row.\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, filepath.Join(os.Getenv("HOME"), ".gemini", "GEMINI.md"), "- Stop after two failures in a row.\n")
 	check("rule in GEMINI.md", true)
 }
 
 // A rule cut in mid-sentence is looked up in the same files, and only of a tool with a problem that cites a rule.
 func TestRuleFilesOnlyWhenCited(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
-	for _, p := range []string{".claude/CLAUDE.md", ".codex/AGENTS.md"} {
-		f := filepath.Join(home, filepath.FromSlash(p))
-		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(f, []byte("- Ask first.\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	home := userHome(t)
+	writeFile(t, filepath.Join(home, ".claude", "CLAUDE.md"), "- Ask first.\n")
+	writeFile(t, filepath.Join(home, ".codex", "AGENTS.md"), "- Ask first.\n")
 	at := func(tool, loc string) py.Value {
-		r, err := py.Loads(`{"tool": "` + tool + `", "out": {"events": [{"instruction": {"loc": "` + loc + `", "quote": "first."}}]}}`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return r
+		return pyValue(t, `{"tool": %q, "out": {"events": [{"instruction": {"loc": %q, "quote": "first."}}]}}`, tool, loc)
 	}
 	got := ruleFiles([]py.Value{at("claude", "I1"), at("codex", "U2")})
 	if len(got["claude"]) != 1 || got["claude"][0] != "- Ask first.\n" || len(got["codex"]) != 0 {
@@ -133,20 +92,10 @@ func TestCodexFileIsReadGuarded(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symbolic links need a privilege on Windows")
 	}
-	home, other := t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
-	put := func(p, text string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	put(filepath.Join(home, "dotfiles", "in.md"), "inside home")
-	put(filepath.Join(other, "out.md"), "outside home")
-	put(filepath.Join(other, "codex", "real.md"), "inside CODEX_HOME")
+	home, other := userHome(t), t.TempDir()
+	writeFile(t, filepath.Join(home, "dotfiles", "in.md"), "inside home")
+	writeFile(t, filepath.Join(other, "out.md"), "outside home")
+	writeFile(t, filepath.Join(other, "codex", "real.md"), "inside CODEX_HOME")
 	for name, c := range map[string]struct{ dir, override, agents, want string }{
 		"a link inside home":                   {filepath.Join(home, ".codex"), "", "../dotfiles/in.md", "inside home"},
 		"a link out of home":                   {filepath.Join(home, ".codex"), "", filepath.Join(other, "out.md"), ""},
@@ -186,15 +135,15 @@ func TestCodexFileIsReadGuarded(t *testing.T) {
 			t.Errorf("home %s, CODEX_HOME below %s: %q", c[0], c[1], got)
 		}
 	}
-	put(filepath.Join(home, ".codex6", "AGENTS.override.md"), " \n")
-	put(filepath.Join(home, ".codex6", "AGENTS.md"), "below an empty one")
+	writeFile(t, filepath.Join(home, ".codex6", "AGENTS.override.md"), " \n")
+	writeFile(t, filepath.Join(home, ".codex6", "AGENTS.md"), "below an empty one")
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex6"))
 	if got := strings.Join(userInstructions("codex"), "|"); got != "below an empty one" {
 		t.Errorf("an empty override: %q", got)
 	}
 	t.Setenv("CODEX_HOME", filepath.Join(other, "codex")) // a plain file there
 	os.Remove(filepath.Join(other, "codex", "AGENTS.md"))
-	put(filepath.Join(other, "codex", "AGENTS.md"), "plain")
+	writeFile(t, filepath.Join(other, "codex", "AGENTS.md"), "plain")
 	if got := userInstructions("codex"); len(got) != 1 || got[0] != "plain" {
 		t.Errorf("a plain file outside home: %q", got)
 	}

@@ -1,15 +1,12 @@
 // Package pipeline turns parsed log files into the tables the leak and drift checks use: sessions, priced
 // responses, per-response waste, who started each response (owner or automation) and the cache-rewrite table.
-// It follows the Python reference implementation's sessions, waste, origin and cache-cause steps (not in this
-// repository), keeping pandas'
-// missing-value rules (NaN/NaT are skipped by sums and never equal anything).
+// A missing number is NaN and a missing time NaT: sums skip them, and they equal nothing.
 package pipeline
 
 import (
 	"math"
 	"time"
 
-	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
 )
 
@@ -22,16 +19,15 @@ var NaN = math.NaN()
 // StepRow is one model response with its thread and price.
 type StepRow struct {
 	logs.Step
-	Tool      string
-	ThreadID  string
-	SessionID logs.NS
-	Key       logs.NS
-	// priced (steps_priced). ThreadModel is the thread's first model (the reference prices by it);
-	// the product prices each response by Step.Model.
-	ThreadModel              logs.NS
-	PIn, PRead, PWrite, POut float64
-	WCost                    float64
-	// TTL is the cache lifetime that applies before this response (0 = the legacy per-tool lifetime).
+	Tool     string
+	ThreadID string
+	Key      logs.NS
+	// ThreadModel is the thread's first model,
+	// which prices a response only when Step.Model is empty.
+	ThreadModel        logs.NS
+	PIn, PRead, PWrite float64
+	WCost              float64
+	// TTL is the cache lifetime that applies before this response (0 = not known: no miss is called an expiry).
 	TTL time.Duration
 	// Assumed names the model when its price came from a fallback row ("" = priced from its own row).
 	Assumed string
@@ -43,19 +39,17 @@ type StepRow struct {
 // CallRow is one tool call with its thread.
 type CallRow struct {
 	logs.Call
-	Tool      string
-	ThreadID  string
-	SessionID logs.NS
-	Key       logs.NS
+	Tool     string
+	ThreadID string
+	Key      logs.NS
 }
 
 // TurnRow is one user turn with its thread.
 type TurnRow struct {
 	logs.Turn
-	Tool      string
-	ThreadID  string
-	SessionID logs.NS
-	Key       logs.NS
+	Tool     string
+	ThreadID string
+	Key      logs.NS
 }
 
 // NoteRow is one note (logs.Note) with its session.
@@ -65,31 +59,22 @@ type NoteRow struct {
 	Key      logs.NS
 }
 
-// CommitRow is one printed commit.
-type CommitRow struct {
-	logs.Commit
-	Tool      string
-	ThreadID  string
-	SessionID logs.NS
-}
-
 // SetupRow is what one log file says about the setup sent with every request.
 type SetupRow struct {
-	Tool, ThreadID string
-	Key            logs.NS // the session
-	Cwd            logs.NS
-	Start, End     int64
-	Setup          logs.Setup
+	Tool       string
+	Key        logs.NS // the session
+	Cwd        logs.NS
+	Start, End int64
+	Setup      logs.Setup
 }
 
 // ImageRow is one image a response read (logs.Image), with its thread.
 type ImageRow struct {
 	logs.Image
 	Tool, ThreadID string
-	Key            logs.NS
 }
 
-// Tables holds every table, in the reference's row order.
+// Tables holds every table, its rows in the order the files were found and, within a file, written.
 // Steps and Calls keep the rows a copied conversation repeats (StepRow.Copied; a call belongs to its response);
 // Sessions, Waste and what is made of them do not.
 type Tables struct {
@@ -105,8 +90,7 @@ type Tables struct {
 	Steps      []StepRow // steps (normalize order); priced fields filled by Sessions()
 	Calls      []CallRow
 	Turns      []TurnRow
-	Notes      []NoteRow // of the user threads, without the typed ones, which are turns
-	Commits    []CommitRow
+	Notes      []NoteRow               // of the user threads, without the typed ones, which are turns
 	Events     map[string][]logs.Event // per thread id
 	TurnsHuman []TurnRow
 	Sessions   []Session
@@ -118,10 +102,7 @@ type Tables struct {
 	Stats      logs.Stats
 	Setups     []SetupRow // files with setup facts, in discovery order
 	Images     []ImageRow // images the model received (size only)
-	Files      int
 	Skipped    int
-	// AgyJudgeSkipped counts Antigravity CLI conversations left out as Leeway's own judge runs (read, then dropped)
-	AgyJudgeSkipped int
 }
 
 func keyOf(tool string, sid logs.NS) logs.NS {
@@ -133,49 +114,42 @@ func keyOf(tool string, sid logs.NS) logs.NS {
 
 // FromFiles concatenates parsed files (in discovery order) into the base tables.
 func FromFiles(files []*logs.File) *Tables {
-	files, judged := logs.DropAgyJudge(files) // Leeway's own Antigravity CLI judge runs are no sessions of the user
-	logs.LinkAgy(files)                       // Antigravity CLI sub-agents are conversations of their own: join them to their parent
+	files = logs.DropAgyJudge(files) // Leeway's own Antigravity CLI judge runs are no sessions of the user
+	logs.LinkAgy(files)              // Antigravity CLI sub-agents are conversations of their own: join them to their parent
 	copies := copiedSteps(files)
-	t := &Tables{Events: map[string][]logs.Event{}, AgyJudgeSkipped: judged}
+	t := &Tables{Events: map[string][]logs.Event{}}
 	for _, f := range files {
 		th := f.Thread
 		t.Threads = append(t.Threads, th)
 		k := keyOf(th.Tool, th.SessionID)
 		copied := copies[f]
 		for _, s := range f.Steps {
-			t.Steps = append(t.Steps, StepRow{Step: s, Tool: th.Tool, ThreadID: th.ThreadID, SessionID: th.SessionID, Key: k, Copied: copied[s.Seq]})
+			t.Steps = append(t.Steps, StepRow{Step: s, Tool: th.Tool, ThreadID: th.ThreadID, Key: k, Copied: copied[s.Seq]})
 		}
 		for _, c := range f.Calls {
-			t.Calls = append(t.Calls, CallRow{Call: c, Tool: th.Tool, ThreadID: th.ThreadID, SessionID: th.SessionID, Key: k})
+			t.Calls = append(t.Calls, CallRow{Call: c, Tool: th.Tool, ThreadID: th.ThreadID, Key: k})
 		}
 		for _, u := range f.Turns {
-			t.Turns = append(t.Turns, TurnRow{Turn: u, Tool: th.Tool, ThreadID: th.ThreadID, SessionID: th.SessionID, Key: k})
+			t.Turns = append(t.Turns, TurnRow{Turn: u, Tool: th.Tool, ThreadID: th.ThreadID, Key: k})
 		}
-		if !config.Legacy && th.Source.S == "user" { // the reference reads no notes
+		if th.Source.S == "user" {
 			for _, n := range f.Notes {
 				if n.Kind == logs.NoteTyped {
-					t.Turns = append(t.Turns, TurnRow{Turn: logs.Turn{TS: n.TS, Line: n.Line, Kind: "human", Text: n.Text, Typed: true}, Tool: th.Tool, ThreadID: th.ThreadID, SessionID: th.SessionID, Key: k})
+					t.Turns = append(t.Turns, TurnRow{Turn: logs.Turn{TS: n.TS, Line: n.Line, Kind: "human", Text: n.Text, Typed: true}, Tool: th.Tool, ThreadID: th.ThreadID, Key: k})
 					continue
 				}
 				t.Notes = append(t.Notes, NoteRow{Note: n, ThreadID: th.ThreadID, Key: k})
 			}
 		}
-		for _, c := range f.Commits {
-			if copied[c.Step] {
-				continue // the owner's
-			}
-			t.Commits = append(t.Commits, CommitRow{Commit: c, Tool: th.Tool, ThreadID: th.ThreadID, SessionID: th.SessionID})
-		}
 		t.Events[th.ThreadID] = f.Events
 		for _, im := range f.Images {
-			t.Images = append(t.Images, ImageRow{Image: im, Tool: th.Tool, ThreadID: th.ThreadID, Key: k})
+			t.Images = append(t.Images, ImageRow{Image: im, Tool: th.Tool, ThreadID: th.ThreadID})
 		}
 		if f.Setup != nil {
-			t.Setups = append(t.Setups, SetupRow{Tool: th.Tool, ThreadID: th.ThreadID, Key: k, Cwd: th.Cwd, Start: th.Start, End: th.End, Setup: *f.Setup})
+			t.Setups = append(t.Setups, SetupRow{Tool: th.Tool, Key: k, Cwd: th.Cwd, Start: th.Start, End: th.End, Setup: *f.Setup})
 		}
 		t.Stats.Add(f.Stats)
 	}
-	t.Files = len(files)
 	return t
 }
 
@@ -187,15 +161,15 @@ func (t *Tables) Build() {
 	t.BuildResets()
 }
 
-// kahan is pandas' groupby sum (compensated summation; NaN skipped).
-type kahan struct{ sum, c float64 }
+// Sum adds with compensation for rounding and skips NaN. The stored amounts have its last digits.
+type Sum struct{ Total, c float64 }
 
-func (k *kahan) add(x float64) {
+func (k *Sum) Add(x float64) {
 	if math.IsNaN(x) {
 		return
 	}
 	y := x - k.c
-	t := k.sum + y
-	k.c = (t - k.sum) - y
-	k.sum = t
+	t := k.Total + y
+	k.c = (t - k.Total) - y
+	k.Total = t
 }

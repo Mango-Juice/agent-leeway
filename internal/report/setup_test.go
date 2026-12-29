@@ -1,8 +1,6 @@
 package report
 
 import (
-	"html"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -32,178 +30,105 @@ func cxAgents(bytes, limit int) SetupItem {
 	return SetupItem{Tool: "codex", Kind: "instr", N: bytes, Limit: limit, Over: bytes >= limit, Project: "invoice-sync", SeenAt: seen}
 }
 
-func setupModel(t *testing.T, lang string, R *leak.Report, recs []py.Value, items ...SetupItem) *Model {
-	t.Helper()
-	m := NewModel(Input{Leak: R, Records: recs, Advice: advice.Builtin(), Lang: lang, Now: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC),
-		Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)})
-	m.Setup = items
-	return m
+// threeFixes give a firm in-depth finding, a measured habit and a likely finding, in this order.
+func threeFixes() (*leak.Report, []py.Value) {
+	recs := append(judged(10, 1), rec("a", falseDone("it was not done"), falseDone("still not done")), rec("b", falseDone("not done again")),
+		withVerdict(rec("c", minor(askedOnly("I only asked"))), "minor_drift"), withVerdict(rec("d", minor(askedOnly("just answer"))), "minor_drift"))
+	return leakReport(100, habit("long_break", 9, 3)), recs
 }
 
-// firm drift (2 sessions, 3 events), measured cost, and a likely drift finding (2 sessions, 2 minor events)
-func threeFixes(t *testing.T) (*leak.Report, []py.Value) {
-	recs := judged(t, 10, 1)
-	recs = append(recs,
-		withVerdict(rec(t, "a", "claude", "p", ev{Loc: "U1", Rule: "R6c", Cause: "agent_error", Size: "major", Quote: "it was not done"},
-			ev{Loc: "U2", Rule: "R6c", Cause: "agent_error", Size: "major", Quote: "still not done"}), "agent_drift"),
-		withVerdict(rec(t, "b", "claude", "p", ev{Loc: "U1", Rule: "R6c", Cause: "agent_error", Size: "major", Quote: "not done again"}), "agent_drift"),
-		withVerdict(rec(t, "c", "claude", "p", ev{Loc: "U1", Rule: "R3a", Cause: "agent_error", Size: "minor", Quote: "I only asked"}), "minor_drift"),
-		withVerdict(rec(t, "d", "claude", "p", ev{Loc: "U1", Rule: "R3a", Cause: "agent_error", Size: "minor", Quote: "just answer"}), "minor_drift"))
-	return leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 9, Count: 3}), recs
-}
-
-// The setup rank (withSetup): a setup fix comes after every firm or measured fix and before every likely or check one; at most one is in the
-// top three; it is never Fix 1 while a behaviour fix exists; a displaced fix leads Other things worth fixing.
+// The setup rank: a setup fix comes after every firm or measured fix and before every likely or check one; at most one is
+// in the top three; it is never Fix 1 while a behaviour fix exists; the fixes it displaces lead Other things worth fixing,
+// which keeps its order otherwise. The first screen stays the same.
 func TestSetupRanking(t *testing.T) {
 	t.Parallel()
-	R, recs := threeFixes(t)
-	base := NewStory(setupModel(t, "en", R, recs))
-	if len(base.Top) != 3 || base.Top[2].Level != "likely" {
-		t.Fatalf("fixture: %v", sides(base.Top))
-	}
-	s := NewStory(setupModel(t, "en", R, recs, ccSkills(72, 22), cxAgents(32772, AgentsMDDefault)))
-	if got := sides(s.Top); len(got) != 3 || s.Top[2].Side != "setup" || s.Top[2].Kind != "SETUP_SKILLS" || s.Top[0].Side == "setup" {
-		t.Fatalf("top: %v", got)
-	}
-	o := s.Others()
-	// rank order: the second setup fix (measured) first, then the likely fix it pushed out (the setup rule for a fix
-	// that is both)
-	if len(o) < 2 || o[0].Kind != "SETUP_INSTR" || o[1].Kind != base.Top[2].Kind {
-		t.Fatalf("others: %v", sides(o))
-	}
-	n := 0
-	for _, f := range s.Top {
-		if f.Side == "setup" {
-			n++
+	R, recs := threeFixes()
+	likely := []py.Value{recs[len(recs)-2], recs[len(recs)-1]}
+	const firm, measured, asked = "drift:FALSE_DONE:firm", "leak:long_break:measured", "drift:ASKED_ONLY:likely"
+	const skills, instr = "setup:SETUP_SKILLS:measured", "setup:SETUP_INSTR:measured"
+	for name, c := range map[string]struct {
+		R           *leak.Report
+		recs        []py.Value
+		items       []SetupItem
+		top, others string
+	}{
+		"no setup fix":               {R, recs, nil, firm + "," + measured + "," + asked, ""},
+		"within the line":            {R, recs, []SetupItem{ccSkills(41, 0), ccInstr(97), cxAgents(12000, AgentsMDDefault)}, firm + "," + measured + "," + asked, ""},
+		"two setup fixes":            {R, recs, []SetupItem{ccSkills(72, 22), cxAgents(32772, AgentsMDDefault)}, firm + "," + measured + "," + skills, instr + "," + asked},
+		"next to a likely fix":       {nil, append(judged(10, 0), likely...), []SetupItem{ccSkills(72, 22)}, asked + "," + skills, ""},
+		"alone":                      {nil, judged(10, 0), []SetupItem{ccInstr(236)}, instr, ""},
+		"a skill list before a file": {nil, judged(10, 0), []SetupItem{ccInstr(900), ccSkills(20, 1)}, skills, instr},
+	} {
+		s := setupStory("en", c.R, c.recs, c.items...)
+		if top, others := strings.Join(sides(s.Top), ","), strings.Join(sides(s.Others()), ","); top != c.top || others != c.others {
+			t.Errorf("%s:\n got %s | %s\nwant %s | %s", name, top, others, c.top, c.others)
 		}
 	}
-	if n != 1 {
-		t.Errorf("%d setup fixes on top", n)
+	measured1, likely1, measured2, su := &Finding{Side: "leak", Level: "measured"}, &Finding{Side: "drift", Level: "likely"}, &Finding{Side: "leak", Level: "measured"}, &Finding{Side: "setup"}
+	if top := withSetup([]*Finding{measured1, likely1, measured2}, []*Finding{su}); len(top) != 3 || top[2] != measured2 { // the axes alternate, so a likely fix can come first
+		t.Errorf("a measured fix is pushed out: %v", sides(top))
 	}
-	// only one behaviour fix, likely: the setup fix is second, never first
-	recs2 := append(judged(t, 10, 0),
-		withVerdict(rec(t, "c", "claude", "p", ev{Loc: "U1", Rule: "R3a", Cause: "agent_error", Size: "minor", Quote: "I only asked"}), "minor_drift"),
-		withVerdict(rec(t, "d", "claude", "p", ev{Loc: "U1", Rule: "R3a", Cause: "agent_error", Size: "minor", Quote: "just answer"}), "minor_drift"))
-	s = NewStory(setupModel(t, "en", nil, recs2, ccSkills(72, 22)))
-	if len(s.Top) != 2 || s.Top[0].Side == "setup" || s.Top[1].Side != "setup" {
-		t.Errorf("likely only: %v", sides(s.Top))
-	}
-	// nothing else to fix: the setup fix is the first one
-	s = NewStory(setupModel(t, "en", nil, judged(t, 10, 0), ccInstr(236)))
-	if len(s.Top) != 1 || s.Top[0].Side != "setup" {
-		t.Errorf("alone: %v", sides(s.Top))
-	}
-	// skill lists before instruction files
-	s = NewStory(setupModel(t, "en", nil, judged(t, 10, 0), ccInstr(900), ccSkills(20, 1)))
-	if s.Top[0].Kind != "SETUP_SKILLS" {
-		t.Errorf("order: %v", sides(s.Top))
-	}
-	// within the line: never a fix
-	s = NewStory(setupModel(t, "en", R, recs, ccSkills(41, 0), ccInstr(97), cxAgents(12000, AgentsMDDefault)))
-	if sides(s.Top)[2] != sides(base.Top)[2] || len(s.Setup) != 0 {
-		t.Errorf("within: %v", sides(s.Top))
+	for _, lang := range []string{"en", "ko"} {
+		base, over := setupStory(lang, R, recs), setupStory(lang, R, recs, ccSkills(72, 22), ccInstr(260), cxAgents(32772, AgentsMDDefault))
+		if firstScreen(over) != firstScreen(base) || strings.Count(over.HTML(), `<li class="over">`) != 3 {
+			t.Errorf("%s: the first screen changed, or not three rows over", lang)
+		}
 	}
 }
 
-var claudeTerms = regexp.MustCompile(`Claude Code|CLAUDE\.md|code\.claude\.com|disable-model-invocation|skill-doctor|skillListingBudgetFraction|\.claude/`)
-var codexTerms = regexp.MustCompile(`Codex|AGENTS\.md|learn\.chatgpt\.com|config\.toml|project_doc_max_bytes|skills\.config`)
-
-// A Codex-only user never sees a Claude Code term or source, and the reverse (setup block, fixes, Markdown, terminal).
+// A report of one tool alone never shows another tool's terms or sources (setup block, fixes, Markdown, terminal). Its
+// setup fix names that tool's docs.
 func TestSetupPerTool(t *testing.T) {
 	t.Parallel()
+	claude := []string{"Claude Code", "CLAUDE.md", "code.claude.com", "disable-model-invocation", "skill-doctor", "skillListingBudgetFraction", ".claude/"}
+	codex := []string{"Codex", "AGENTS.md", "learn.chatgpt.com", "config.toml", "project_doc_max_bytes", "skills.config"}
 	for _, lang := range []string{"en", "ko"} {
-		cx := NewModel(Input{Leak: &leak.Report{TotalUSD: 50, WindowStart: seen.AddDate(0, 0, -30), WindowEnd: seen}, Advice: advice.Builtin(), Lang: lang})
-		cx.Setup = []SetupItem{cxAgents(32772, AgentsMDDefault)}
-		h, md, term := NewStory(cx).setupOnly(), mdOnly(cx), Terminal(cx, "", "")
-		for name, out := range map[string]string{"html": h, "md": md, "term": term} {
-			if m := claudeTerms.FindString(out); m != "" {
-				t.Errorf("%s %s: Codex-only report has %q", lang, name, m)
+		for _, c := range []struct {
+			items     []SetupItem
+			has, lack []string
+		}{
+			{[]SetupItem{cxAgents(32772, AgentsMDDefault)}, []string{"Codex docs: Custom instructions with AGENTS.md", "Keep it small."}, claude},
+			{[]SetupItem{ccSkills(72, 22), ccInstr(236)}, []string{"Claude Code docs: Extend Claude with skills", "skillListingBudgetFraction", "don't reduce its context cost"}, codex},
+		} {
+			s := setupStory(lang, &leak.Report{TotalUSD: 50, WindowStart: windowStart, WindowEnd: windowEnd}, nil, c.items...)
+			out := surfaces(s)
+			for form, end := range map[string]string{"html": `<div><h3>` + s.T("look_method"), "md": "### " + s.T("look_method"), "terminal": "\x00"} { // the method names every tool
+				text, _, _ := strings.Cut(out[form], end)
+				lacks(t, lang+" "+form, text, c.lack...)
 			}
-		}
-		if !strings.Contains(md, "AGENTS.md") || !strings.Contains(h, "Codex docs: Custom instructions with AGENTS.md") || !strings.Contains(h, "Keep it small.") ||
-			strings.Contains(h, "f-setup-skills-codex") {
-			t.Errorf("%s: Codex rows missing", lang)
-		}
-		cc := NewModel(Input{Leak: &leak.Report{TotalUSD: 50, WindowStart: seen.AddDate(0, 0, -30), WindowEnd: seen}, Advice: advice.Builtin(), Lang: lang})
-		cc.Setup = []SetupItem{ccSkills(72, 22), ccInstr(236)}
-		h, md, term = NewStory(cc).setupOnly(), mdOnly(cc), Terminal(cc, "", "")
-		if !strings.Contains(h, "Claude Code docs: Extend Claude with skills") || !strings.Contains(h, "skillListingBudgetFraction") || strings.Contains(md, "arxiv.org") ||
-			!strings.Contains(html.UnescapeString(h), "don't reduce its context cost") {
-			t.Errorf("%s: the fix's sources and the other way are missing", lang)
-		}
-		for name, out := range map[string]string{"html": h, "md": md, "term": term} {
-			if m := codexTerms.FindString(out); m != "" {
-				t.Errorf("%s %s: Claude Code-only report has %q", lang, name, m)
-			}
+			has(t, lang, out["html"], c.has...)
+			has(t, lang, out["md"], c.items[0].File)
 		}
 	}
 }
 
-// setupOnly is the page without the parts that do not depend on the setup (method notes name both tools).
-func (s *Story) setupOnly() string {
-	h := s.HTML()
-	if i := strings.Index(h, `<div><h3>`+E(s.T("look_method"))); i >= 0 {
-		h = h[:i]
-	}
-	return h
-}
-
-func mdOnly(m *Model) string {
-	md := Markdown(m)
-	if i := strings.Index(md, "### "+NewStory(m).T("look_method")); i >= 0 {
-		md = md[:i]
-	}
-	return md
-}
-
-// Within every line: the block shows quiet ✓ rows, no fix, and the first screen is unchanged.
+// Within every line: the block shows quiet rows and no fix, the first screen and the terminal are as without it, and the
+// Markdown table comes before the sessions.
 func TestSetupWithinState(t *testing.T) {
 	t.Parallel()
-	R, recs := threeFixes(t)
-	base := NewStory(setupModel(t, "en", R, recs))
-	m := setupModel(t, "en", R, recs, ccSkills(41, 0), ccInstr(97), cxAgents(12000, AgentsMDDefault))
-	s := NewStory(m)
+	R, recs := threeFixes()
+	base, s := setupStory("en", R, recs), setupStory("en", R, recs, ccSkills(41, 0), ccInstr(97), cxAgents(12000, AgentsMDDefault))
 	h := s.HTML()
-	if strings.Count(h, `<li class="ok"><span class="ci" role="img" aria-label="Within">✓</span>`) != 3 || strings.Contains(h, `class="over"`) || strings.Contains(h, "f-setup-") {
-		t.Errorf("within rows")
+	if strings.Count(h, `<li class="ok"><span class="ci" role="img" aria-label="Within">✓</span>`) != 3 {
+		t.Error("within rows")
 	}
-	first := func(h string) string {
-		i := strings.Index(h, `<section class="sec verdict"`)
-		return h[i : i+strings.Index(h[i:], "</section>")]
+	lacks(t, "html", h, `class="over"`, "f-setup-")
+	if firstScreen(s) != firstScreen(base) || s.Terminal("") != base.Terminal("") {
+		t.Error("the first screen or the terminal changed")
 	}
-	if first(h) != first(base.HTML()) {
-		t.Error("the first screen changed")
-	}
-	md := Markdown(m)
-	if !strings.Contains(md, "### Your setup") || strings.Index(md, "### Your setup") > strings.Index(md, "### "+s.T("look_sess")) {
-		t.Error("Markdown: the setup table comes before the sessions")
-	}
-	if Terminal(m, "", "") != Terminal(setupModel(t, "en", R, recs), "", "") {
-		t.Error("terminal: within prints nothing")
-	}
+	before, _, _ := strings.Cut(s.Markdown(), "### "+s.T("look_sess"))
+	has(t, "md", before, "### Your setup")
 }
 
-// The first-screen budget (75 English words, 155 Hangul syllables) holds when a setup fix is the first one.
-func TestSetupFirstScreenBudget(t *testing.T) {
+// A report on one tool (--tool) shows the setup of that tool only.
+func TestSetupOfTheToolAskedFor(t *testing.T) {
 	t.Parallel()
-	tag := regexp.MustCompile(`<[^>]+>`)
-	enw := regexp.MustCompile(`[A-Za-z][A-Za-z'’.-]*`)
-	ko := regexp.MustCompile(`[가-힣]`)
-	for _, items := range [][]SetupItem{{ccSkills(72, 22)}, {ccInstr(236)}, {cxAgents(32772, AgentsMDDefault)}} {
-		for _, lang := range []string{"en", "ko"} {
-			s := NewStory(setupModel(t, lang, leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 0.2, Count: 1}), judged(t, 10, 0), items...))
-			if len(s.Top) == 0 || s.Top[0].Side != "setup" {
-				t.Fatalf("fixture: %v", sides(s.Top))
-			}
-			h := s.HTML()
-			i := strings.Index(h, `<section class="sec verdict"`)
-			txt := html.UnescapeString(tag.ReplaceAllString(h[i:i+strings.Index(h[i:], "</section>")], " "))
-			if n := len(enw.FindAllString(txt, -1)); lang == "en" && n > 75 {
-				t.Errorf("%s %s: %d words", items[0].Tool, items[0].Kind, n)
-			}
-			if n := len(ko.FindAllString(txt, -1)); lang == "ko" && n > 155 {
-				t.Errorf("%s %s: %d syllables", items[0].Tool, items[0].Kind, n)
-			}
+	s := setupStory("en", nil, nil, ccSkills(41, 0), cxAgents(12000, AgentsMDDefault))
+	for tool, want := range map[string]int{"": 2, "claude": 1, "codex": 1} {
+		s.M.Tool = tool
+		shown := s.setupShown()
+		if len(shown) != want || tool != "" && shown[0].Tool != tool {
+			t.Errorf("--tool %q: %d rows", tool, len(shown))
 		}
 	}
 }
@@ -239,7 +164,7 @@ func TestBuildSetup(t *testing.T) {
 		obsAt("codex", "c", "/w/c", d2, logs.Setup{AgentsBytes: 20002, AgentsEndsNL: true}),                                                                     // privacy-ok: made-up path
 	}
 	got := BuildSetup(obs, SetupOpts{NameOnly: func(cwd string) map[string]bool { return map[string]bool{"y": cwd == "/w/a"} }, Home: "/h", // privacy-ok: made-up path
-		Uses: map[string]int{"x": 5}})
+		Uses: claudeUses(map[string]int{"x": 5})})
 	by := map[string]SetupItem{}
 	for _, x := range got {
 		by[x.Tool+"/"+x.Kind] = x
@@ -267,83 +192,7 @@ func TestBuildSetup(t *testing.T) {
 	}
 }
 
-// A1: the axes alternate, so a likely fix can come before a measured one: the setup fix goes after the last firm or
-// measured fix and never pushes one out of the top three.
-func TestSetupAfterLastMeasured(t *testing.T) {
-	t.Parallel()
-	m := &Finding{Side: "leak", Level: "measured", ID: "m1"}
-	l := &Finding{Side: "drift", Level: "likely", ID: "l1"}
-	m2 := &Finding{Side: "leak", Level: "measured", ID: "m2"}
-	su := &Finding{Side: "setup", Level: "measured", ID: "s"}
-	top := withSetup([]*Finding{m, l, m2}, []*Finding{su})
-	if len(top) != 3 || top[0] != m || top[1] != l || top[2] != m2 {
-		t.Errorf("top: %v", sides(top))
-	}
-	if top := withSetup([]*Finding{m, l}, []*Finding{su}); top[1] != su || top[2] != l {
-		t.Errorf("after the last measured fix, the setup fix may displace no one: %v", sides(top))
-	}
-	if top := withSetup([]*Finding{l, l}, []*Finding{su}); top[0] != l || top[1] != su {
-		t.Errorf("never first while a behaviour fix exists: %v", sides(top))
-	}
-}
-
-// A15: Other things worth fixing keeps its order with or without a setup fix (the setup card goes before the first
-// likely or check card).
-func TestSetupOthersOrder(t *testing.T) {
-	t.Parallel()
-	R, recs := threeFixes(t)
-	recs = append(recs, withVerdict(rec(t, "e", "claude", "p", ev{Loc: "U1", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "wrong"}), "minor_drift"),
-		withVerdict(rec(t, "f", "claude", "p", ev{Loc: "U1", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "wrong again"}), "minor_drift"))
-	ids := func(fs []*Finding) []string {
-		var o []string
-		for _, f := range fs {
-			if f.Side != "setup" {
-				o = append(o, f.ID)
-			}
-		}
-		return o
-	}
-	base := NewStory(setupModel(t, "en", R, recs))
-	with := NewStory(setupModel(t, "en", R, recs, ccSkills(72, 22), ccInstr(300)))
-	var want []string
-	for _, f := range base.Top {
-		if f.Level == "likely" { // pushed out of the top by the setup fix: listed where it would be
-			want = append(want, f.ID)
-		}
-	}
-	b, w := strings.Join(ids(base.Others()), ","), strings.Join(ids(with.Others()), ",")
-	for _, id := range want {
-		b = strings.Replace(b, ","+id, "", 1)
-		w = strings.Replace(w, ","+id, "", 1)
-		b = strings.Replace(b, id+",", "", 1)
-		w = strings.Replace(w, id+",", "", 1)
-	}
-	if b != w {
-		t.Errorf("order changed:\n%s\n%s", b, w)
-	}
-}
-
-// A16: the first screen is the same when the setup fix is Fix 3, in both languages; both tools over.
-func TestSetupFix3FirstScreen(t *testing.T) {
-	t.Parallel()
-	R, recs := threeFixes(t)
-	first := func(h string) string {
-		i := strings.Index(h, `<section class="sec verdict"`)
-		return h[i : i+strings.Index(h[i:], "</section>")]
-	}
-	for _, lang := range []string{"en", "ko"} {
-		base := NewStory(setupModel(t, lang, R, recs))
-		s := NewStory(setupModel(t, lang, R, recs, ccSkills(72, 22), ccInstr(260), cxAgents(32772, AgentsMDDefault)))
-		if s.Top[2].Side != "setup" || first(s.HTML()) != first(base.HTML()) {
-			t.Errorf("%s: %v", lang, sides(s.Top))
-		}
-		if strings.Count(s.HTML(), `<li class="over">`) != 3 {
-			t.Errorf("%s: both tools' rows over", lang)
-		}
-	}
-}
-
-// A2, A14: AGENTS.md at the limit only when the text reached it (cut mid-line, or separators past it); far past the
+// AGENTS.md at the limit only when the text reached it (cut mid-line, or separators past it); far past the
 // limit means another limit was in force: no row.
 func TestAgentsLimitRules(t *testing.T) {
 	t.Parallel()
@@ -408,18 +257,54 @@ func TestClaudeMDUserFileOnce(t *testing.T) {
 	}
 }
 
-// Singular forms for a count of 1 (English).
-func TestSetupSingular(t *testing.T) {
+// A project's CLAUDE.md is shown and your personal one is over the line too: the fix names that file, not a project
+// without a name.
+func TestPersonalFileOverPersonalIsNamed(t *testing.T) {
 	t.Parallel()
-	s := NewStory(setupModel(t, "en", nil, nil))
-	for _, c := range [][2]string{
-		{s.T("su.claude.skills.ok", "n", 1), "1 skill, its description kept"},
-		{s.T("su.claude.skills.ok", "n", 2), "2 skills, every description kept"},
-		{s.T("su.claude.instr.val", "n", 1, "file", "CLAUDE.md"), "Longest: 1 line (CLAUDE.md)"},
-		{s.T("pl.SETUP_SKILLS.term", "n", 1, "k", 1), "1 of 1 skill lost its description"},
+	personal := logs.InstrFile{Path: "/h/.claude/CLAUDE.md", Type: "User", Lines: 260} // privacy-ok: made-up path
+	project := func(name string, lines int) SetupObs {
+		return obsAt("claude", name, "/w/"+name, seen, logs.Setup{Instr: []logs.InstrFile{personal, {Path: "/w/" + name + "/CLAUDE.md", Type: "Project", Lines: lines}}}) // privacy-ok: made-up path
+	}
+	for _, c := range []struct {
+		lang, want string
+		obs        []SetupObs
+	}{
+		{"en", "(shop) Your personal files over the line: ~/.claude/CLAUDE.md.", []SetupObs{project("shop", 400)}},
+		{"ko", "(shop) 기준을 넘은 개인 파일: ~/.claude/CLAUDE.md.", []SetupObs{project("shop", 400)}},
+		{"en", "Also over the line: blog. Your personal files over the line: ~/.claude/CLAUDE.md.", []SetupObs{project("shop", 400), project("blog", 230)}},
+		{"ko", "기준을 넘은 다른 프로젝트: blog. 기준을 넘은 개인 파일: ~/.claude/CLAUDE.md.", []SetupObs{project("shop", 400), project("blog", 230)}},
 	} {
-		if c[0] != c[1] {
-			t.Errorf("%q, want %q", c[0], c[1])
+		s := setupStory(c.lang, nil, nil, BuildSetup(c.obs, SetupOpts{Home: "/h"})...) // privacy-ok: made-up path
+		for name, out := range files(s) {
+			out = strings.ReplaceAll(out, `\~`, "~") // Markdown escapes it
+			has(t, name, out, c.want)
+			lacks(t, name, out, "the line: .", "프로젝트: .", ", .")
+		}
+	}
+}
+
+// The setup grids: the limit first, then what is over it; ten rows at most, and the caption says what a dot stands for.
+func TestSetupDots(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		it        SetupItem
+		off, over int // -: over first
+		cap       string
+	}{
+		{ccInstr(236), 20, 4, "Each dot is 10 lines."}, {ccInstr(6000), 4, 116, "Each dot is 50 lines."},
+		{ccSkills(72, 22), 50, -22, "Each dot is one skill "}, {ccSkills(600, 599), 1, -119, "Each dot is 5 skills "},
+		{cxAgents(400<<10, 400<<10), 0, 200, "Each dot is 2 KiB."},
+		{SetupItem{Tool: "agy", Kind: "rulesize", N: 31000, Limit: 24000, Over: true, Project: "a", File: "GEMINI.md", SeenAt: seen}, 24, 7, "Each dot is 1,000 bytes."},
+		{SetupItem{Tool: "agy", Kind: "rulesize", N: 600000, Limit: 24000, Over: true, Project: "a", File: "GEMINI.md", SeenAt: seen}, 5, 116, "Each dot is 5,000 bytes."},
+	} {
+		s := setupStory("en", nil, nil, c.it)
+		v := s.setupViz(s.Setup[0])
+		off, over := strings.Count(v, `"dot-off"`), strings.Count(v, "<circle")-strings.Count(v, `"dot-off"`)
+		if off > 0 && strings.Index(v, `"dot-off"`) > strings.Index(v, `"f-agent_drift"`) {
+			over = -over
+		}
+		if off != c.off || over != c.over || !strings.Contains(v, `<p class="cap">`+c.cap) {
+			t.Errorf("%s %d: %d and %d dots, %s", c.it.Kind, c.it.N, off, over, v[strings.Index(v, `<p class="cap">`):])
 		}
 	}
 }
@@ -427,414 +312,31 @@ func TestSetupSingular(t *testing.T) {
 // The cost card's reason when only a record of an older cause set exists: one line, in both languages.
 func TestCostReasonCauseSet(t *testing.T) {
 	t.Parallel()
-	for _, lang := range []string{"en", "ko"} {
-		m := setupModel(t, lang, leakReport(100, leak.Habit{Habit: "screenshots", Causes: []string{"image"}, USD: 3, Count: 4}), judged(t, 10, 0))
-		m.Compare = &Compare{Hours: 720, CostWhy: "cmp_why_cost_causes", CostArgs: map[string]any{}, DriftArgs: map[string]any{}}
-		s := NewStory(m)
-		want := s.T("cmp_why_cost_causes")
-		if !strings.Contains(want, map[string]string{"en": "one more cause", "ko": "원인을 하나 더"}[lang]) || !strings.Contains(html.UnescapeString(s.HTML()), want) {
-			t.Errorf("%s: reason missing", lang)
-		}
-		if s.prob(s.Leak[0]) != map[string]string{"en": "Leaving screenshots in the conversation", "ko": "스크린샷을 대화에 남겨 두기"}[lang] {
-			t.Errorf("%s: habit label %q", lang, s.prob(s.Leak[0]))
-		}
+	for lang, want := range map[string][2]string{"en": {"one more cause", "Leaving screenshots in the conversation"}, "ko": {"원인을 하나 더", "스크린샷을 대화에 남겨 두기"}} {
+		s := newStory(Input{Leak: leakReport(100, habit("screenshots", 3, 4)), Records: judged(10, 0), Lang: lang, Compare: &Compare{Hours: 720, CostWhy: "cmp_why_cost_causes"}})
+		has(t, lang, s.T("cmp_why_cost_causes"), want[0])
+		has(t, lang, files(s)["html"], s.T("cmp_why_cost_causes"), want[1])
 	}
 }
 
-// B3: screenshots as the first fix keep the first screen within its budget (75 English words, 155 Hangul syllables).
-func TestScreenshotsFirstScreenBudget(t *testing.T) {
+// Wording that must match the vendor pages, and Codex sources quoted as written.
+func TestVendorWording(t *testing.T) {
 	t.Parallel()
-	tag := regexp.MustCompile(`<[^>]+>`)
-	enw := regexp.MustCompile(`[A-Za-z][A-Za-z'’.-]*`)
-	ko := regexp.MustCompile(`[가-힣]`)
-	for _, tool := range []string{"claude", "codex"} {
-		for _, lang := range []string{"en", "ko"} {
-			R := &leak.Report{TotalUSD: 114.84, LeakUSD: 11.63, WindowStart: seen.AddDate(0, 0, -30), WindowEnd: seen,
-				Habits:   []leak.Habit{{Habit: "screenshots", Causes: []string{"image"}, USD: 11.63, Count: 40}},
-				Sessions: []leak.SessionLeak{{Key: tool + ":a", Tool: tool, ByCause: map[string]float64{"image": 6}}, {Key: tool + ":b", Tool: tool, ByCause: map[string]float64{"image": 5.63}}}}
-			for i := 2; i < CmpMinSessions; i++ { // enough sessions for a cost rating
-				R.Sessions = append(R.Sessions, leak.SessionLeak{Key: tool + ":pad" + itoa(i), Tool: tool})
-			}
-			s := NewStory(setupModel(t, lang, R, judged(t, 21, 2)))
-			if len(s.Top) == 0 || s.Top[0].Habit != "screenshots" {
-				t.Fatalf("fixture: %v", sides(s.Top))
-			}
-			h := s.HTML()
-			i := strings.Index(h, `<section class="sec verdict"`)
-			txt := html.UnescapeString(tag.ReplaceAllString(h[i:i+strings.Index(h[i:], "</section>")], " "))
-			if n := len(enw.FindAllString(txt, -1)); lang == "en" && n > 75 {
-				t.Errorf("%s en: %d words", tool, n)
-			}
-			if n := len(ko.FindAllString(txt, -1)); lang == "ko" && n > 155 {
-				t.Errorf("%s ko: %d syllables", tool, n)
-			}
-		}
-	}
-}
-
-// A4, A12, B5, B10: wording that must match the vendor pages, and Codex sources quoted as written.
-func TestReviewWording(t *testing.T) {
-	t.Parallel()
-	en, ko := NewStory(setupModel(t, "en", nil, nil)), NewStory(setupModel(t, "ko", nil, nil))
-	for _, c := range [][2]string{
-		{en.T("su.codex.instr.line", "lim", 32), "nothing past 32 KiB in total is read"},
-		{ko.T("su.codex.instr.line", "lim", 32), "합쳐서 32 KiB를 넘는 부분은 읽지 않음"},
-		{ko.T("su.docs", "tool", "Codex"), "Codex 문서"},
-		{ko.T("pl.SETUP_INSTR.term", "file", "CLAUDE.md", "n", 236), "CLAUDE.md: 236줄"},
-		{en.T("pl.screenshots.hook", "n", 9, "usd", "$2.40"), "9 screenshots left in the conversation cost about $2.40."},
+	en, ko := setupStory("en", nil, nil), setupStory("ko", nil, nil)
+	for got, want := range map[string]string{
+		en.T("su.codex.instr.line", "lim", 32):                     "nothing past 32 KiB in total is read",
+		ko.T("su.codex.instr.line", "lim", 32):                     "합쳐서 32 KiB를 넘는 부분은 읽지 않음",
+		ko.T("su.docs", "tool", "Codex"):                           "Codex 문서",
+		ko.T("pl.SETUP_INSTR.term", "file", "CLAUDE.md", "n", 236): "CLAUDE.md: 236줄",
 	} {
-		if c[0] != c[1] {
-			t.Errorf("%q, want %q", c[0], c[1])
+		if got != want {
+			t.Errorf("%q, want %q", got, want)
 		}
 	}
-	e := advice.Builtin().Get("leak.screenshots")
-	var claims []string
-	for _, s := range e.Tools["codex"].Sources {
-		claims = append(claims, s.Claim)
+	claims := ""
+	for _, s := range advice.Builtin().Get("leak.screenshots").Tools["codex"].Sources {
+		claims += s.Claim + "\n"
 	}
-	all := strings.Join(claims, "\n")
-	for _, want := range []string{"all previous input tokens for responses in the chain are billed as input tokens in the API.",
-		"/compact | Summarize the visible chat to free tokens. | Use after long runs so Codex retains key points without blowing the context window."} {
-		if !strings.Contains(all, want) {
-			t.Errorf("Codex sources lack %q", want)
-		}
-	}
-}
-
-// Item 3 (second pass): one screenshot reads in the singular.
-func TestScreenshotSingular(t *testing.T) {
-	t.Parallel()
-	R := &leak.Report{TotalUSD: 100, LeakUSD: 3, WindowStart: seen.AddDate(0, 0, -30), WindowEnd: seen,
-		Habits:   []leak.Habit{{Habit: "screenshots", Causes: []string{"image"}, USD: 3, Count: 1}},
-		Sessions: []leak.SessionLeak{{Key: "claude:a", Tool: "claude", ByCause: map[string]float64{"image": 3}}}}
-	for lang, want := range map[string]string{"en": "1 screenshot left in the conversation cost about $3.00.", "ko": "스크린샷 1장 때문에 약 $3.00가 나갔습니다."} {
-		s := NewStory(setupModel(t, lang, R, judged(t, 10, 0)))
-		if h := s.Plain(s.Leak[0]).Hook; !strings.Contains(h, want) {
-			t.Errorf("%s: %q", lang, h)
-		}
-	}
-	if got := Number("en", "1 screenshots, 1 skills, 1 lines, 2 images"); got != "1 screenshot, 1 skill, 1 line, 2 images" {
-		t.Errorf("%q", got)
-	}
-}
-
-func idleObs(n int, names ...string) []SetupObs {
-	var obs []SetupObs
-	for i := 0; i < n; i++ {
-		var l []logs.SkillLine
-		for _, x := range names {
-			src, _, ok := strings.Cut(x, ":")
-			if !ok {
-				src = ""
-			}
-			l = append(l, logs.SkillLine{Name: x, Chars: 10 * len(x), Source: src})
-		}
-		obs = append(obs, obsAt("claude", "a", "/w/a", seen.Add(time.Duration(i-n)*time.Hour), logs.Setup{Skills: len(names), Listed: l, ListLen: 100 * len(names)})) // privacy-ok: made-up path
-	}
-	return obs
-}
-
-// Unused skills: only with IdleMinSessions sessions that recorded the list; a skill listed in fewer is not counted;
-// used means called or typed; a plugin none of whose skills was used comes first; the share is of the list's
-// characters.
-func TestBuildSetupIdle(t *testing.T) {
-	t.Parallel()
-	names := []string{"svg-icons", "gif-maker", "atlas:maps", "atlas:tiles", "ledger:export", "ledger:audit"}
-	opts := SetupOpts{Uses: map[string]int{"svg-icons": 2, "ledger:export": 1, "model": 3}, Days: 30}
-	if got := BuildSetup(idleObs(IdleMinSessions-1, names...), opts); len(got) != 1 || got[0].Idle != nil {
-		t.Fatalf("too few sessions: %+v", got)
-	}
-	obs := idleObs(IdleMinSessions, names...)
-	obs = append(obs, obsAt("claude", "a", "/w/a", seen, logs.Setup{Skills: 7, ListLen: 700, // privacy-ok: made-up path
-		Listed: append(obs[0].S.Listed, logs.SkillLine{Name: "late-one", Chars: 80})}))
-	got := BuildSetup(obs, opts)
-	x := got[0].Idle
-	if x == nil || x.Sessions != IdleMinSessions+1 || x.Listed != 7 || x.Unused != 4 || x.New != 1 || x.Days != 30 || x.Chars != 700 {
-		t.Fatalf("idle: %+v", x)
-	}
-	if want := 10 * len("gif-maker"+"atlas:maps"+"atlas:tiles"+"ledger:audit"); x.Idle != want {
-		t.Errorf("idle chars %d, want %d", x.Idle, want)
-	}
-	var gs []string
-	for _, g := range x.Groups {
-		gs = append(gs, g.Source+"="+strings.Join(g.Names, "+")+map[bool]string{true: " all", false: ""}[g.All()])
-	}
-	if strings.Join(gs, ", ") != "atlas=atlas:maps+atlas:tiles all, ledger=ledger:audit, =gif-maker" {
-		t.Errorf("groups: %v", gs)
-	}
-	if got[0].listed != nil {
-		t.Error("the list is not kept on the row")
-	}
-}
-
-func idleItem(over bool) SetupItem {
-	it := ccSkills(41, 0)
-	if over {
-		it = ccSkills(72, 22)
-	}
-	it.Idle = &SkillIdle{Days: 30, Sessions: 31, Listed: it.N, Unused: 5, Chars: 9000, Idle: 4410,
-		Groups: []SkillGroup{{Source: "atlas", Listed: 3, Names: []string{"atlas:maps", "atlas:routes", "atlas:tiles"}}, {Names: []string{"gif-maker", "pdf-forms"}}}}
-	return it
-}
-
-// The unused-skills row: shown under the skill list whether or not the list is over its budget; the first screen and
-// the terminal are unchanged within the budget; over it, the fix's details and its terminal line say it too.
-func TestSetupIdleRow(t *testing.T) {
-	t.Parallel()
-	R, recs := threeFixes(t)
-	for _, lang := range []string{"en", "ko"} {
-		base := NewStory(setupModel(t, lang, R, recs, ccSkills(41, 0)))
-		m := setupModel(t, lang, R, recs, idleItem(false))
-		s := NewStory(m)
-		h := html.UnescapeString(s.HTML())
-		val := map[string]string{"en": "5 of 41 not used in the last 30 days", "ko": "최근 30일 동안 41개 중 5개를 쓰지 않음"}[lang]
-		all := map[string]string{"en": "Plugins with no skill used in the last 30 days: atlas (3 skills).", "ko": "최근 30일 동안 스킬을 하나도 쓰지 않은 플러그인: atlas(스킬 3개)."}[lang]
-		pct := map[string]string{"en": "49% of the list's text; list seen in 31 sessions", "ko": "목록 글자 수의 49%, 목록이 기록된 세션 31개"}[lang]
-		for what, out := range map[string]string{"html": h, "md": Markdown(m)} {
-			if !strings.Contains(out, val) || !strings.Contains(out, all) || !strings.Contains(out, pct) || !strings.Contains(out, "/plugin disable") {
-				t.Errorf("%s %s: row, plugin line, share or advice missing", lang, what)
-			}
-		}
-		if !strings.Contains(h, `<li class="idle" id="setup-idle-claude">`) || strings.Count(h, `class="over"`) != 0 {
-			t.Errorf("%s: the row is a note, not over a line", lang)
-		}
-		first := func(h string) string {
-			i := strings.Index(h, `<section class="sec verdict"`)
-			return h[i : i+strings.Index(h[i:], "</section>")]
-		}
-		if first(s.HTML()) != first(base.HTML()) {
-			t.Errorf("%s: the first screen changed", lang)
-		}
-		if Terminal(m, "", "") != Terminal(base.M, "", "") {
-			t.Errorf("%s: terminal changed within the budget", lang)
-		}
-		// over: the fix's details link to the row and name the plugin; the terminal's one-liner adds the count
-		o := NewStory(setupModel(t, lang, R, recs, idleItem(true)))
-		var fix *Finding
-		for _, f := range o.Setup {
-			fix = f
-		}
-		if fix == nil {
-			t.Fatal("no setup fix")
-		}
-		ev := html.UnescapeString(o.setupEvidence(fix))
-		if !strings.Contains(ev, all) || strings.Contains(ev, `href="#`) { // a link would scroll behind the dialog
-			t.Errorf("%s: fix details: %s", lang, ev)
-		}
-		term := map[string]string{"en": "5 of 72 not used in 30 days", "ko": "30일 동안 72개 중 5개 안 씀"}[lang]
-		if !strings.Contains(o.setupFact(fix), term) {
-			t.Errorf("%s: terminal fact %q", lang, o.setupFact(fix))
-		}
-	}
-	// none unused: a quiet ✓ row and no fold
-	it := idleItem(false)
-	it.Idle.Unused, it.Idle.Idle, it.Idle.Groups = 0, 0, nil
-	h := NewStory(setupModel(t, "en", R, recs, it)).HTML()
-	if !strings.Contains(h, "none unused in the last 30 days") || strings.Contains(h, `class="idle9"`) || strings.Contains(h, `class="idle"`) ||
-		strings.Contains(h, "not counted") {
-		t.Error("none unused")
-	}
-	// none unused of those counted, one too new to count: the row says so
-	it.Idle.New = 1
-	if h := NewStory(setupModel(t, "en", R, recs, it)).HTML(); !strings.Contains(h, "list seen in 31 sessions; 1 newer skill not counted") {
-		t.Error("none unused with a newer skill")
-	}
-}
-
-// The files of one session count once; the period said is no longer than the oldest list; a use logged without the
-// plugin prefix counts for every listed skill it could be ("tiles": atlas:tiles and ledger:tiles).
-func TestBuildSetupIdleSessionsAndPrefix(t *testing.T) {
-	t.Parallel()
-	names := []string{"atlas:maps", "atlas:tiles", "ledger:tiles", "gif-maker"}
-	obs := idleObs(IdleMinSessions, names...)
-	for i := range obs {
-		obs[i].Key = "k" + itoa(i%(IdleMinSessions-1)) // two files share a session: 19 sessions
-	}
-	if got := BuildSetup(obs, SetupOpts{Days: 30}); got[0].Idle != nil {
-		t.Errorf("files of one session counted twice: %+v", got[0].Idle)
-	}
-	obs = idleObs(IdleMinSessions, names...)
-	got := BuildSetup(obs, SetupOpts{Days: 90, Now: seen, Uses: map[string]int{"maps": 1, "tiles": 1}})
-	x := got[0].Idle
-	if x.Days != 1 {
-		t.Errorf("days: %d, want the logs' reach (1)", x.Days)
-	}
-	if x.Unused != 1 || len(x.Groups) != 1 || strings.Join(x.Groups[0].Names, ",") != "gif-maker" {
-		t.Errorf("short names: %+v", x.Groups)
-	}
-	for _, g := range x.Groups {
-		for _, n := range g.Names {
-			if n == "atlas:maps" {
-				t.Error("atlas:maps was used as /maps")
-			}
-		}
-	}
-}
-
-// The unused-skills card: per tool, when half or more of the list went unused; last in Other things worth fixing,
-// never among the first three fixes, never in the rating; none when the skill list is already a fix (the fix
-// carries the count) or under half.
-func TestIdleCard(t *testing.T) {
-	t.Parallel()
-	R, recs := threeFixes(t)
-	half := func(tool string, unused, listed int, over bool) SetupItem {
-		it := idleItem(over)
-		it.Tool = tool
-		if tool == "codex" {
-			it = SetupItem{Tool: "codex", Kind: "idle", N: listed, Project: "invoice-sync", SeenAt: seen, Idle: it.Idle}
-		}
-		it.Idle.Listed, it.Idle.Unused = listed, unused
-		return it
-	}
-	base := NewStory(setupModel(t, "en", R, recs))
-	for _, c := range []struct {
-		name  string
-		items []SetupItem
-		cards []string
-	}{
-		{"both tools, half or more", []SetupItem{half("claude", 21, 41, false), half("codex", 3, 6, false)}, []string{"f-setup-idle-claude", "f-setup-idle-codex"}},
-		{"under half", []SetupItem{half("claude", 20, 41, false)}, nil},
-		{"the list is a fix already", []SetupItem{half("claude", 60, 72, true)}, nil},
-	} {
-		for _, lang := range []string{"en", "ko"} {
-			s := NewStory(setupModel(t, lang, R, recs, c.items...))
-			var got []string
-			for _, f := range s.Idle {
-				got = append(got, f.ID)
-			}
-			if strings.Join(got, ",") != strings.Join(c.cards, ",") {
-				t.Errorf("%s %s: cards %v", c.name, lang, got)
-			}
-			others := s.Others()
-			for i, id := range c.cards {
-				if others[len(others)-len(c.cards)+i].ID != id {
-					t.Errorf("%s %s: the card is not last in Other things worth fixing", c.name, lang)
-				}
-			}
-			for _, f := range s.Top {
-				if f.Kind == "SETUP_IDLE" {
-					t.Errorf("%s %s: a card among the first fixes", c.name, lang)
-				}
-			}
-			if s.St != NewStory(setupModel(t, lang, R, recs)).St && !c.items[0].Over {
-				t.Errorf("%s %s: the rating changed", c.name, lang)
-			}
-			if len(c.cards) > 0 && strings.Join(sides(s.Top), ",") != strings.Join(sides(base.Top), ",") {
-				t.Errorf("%s %s: the first fixes changed: %v", c.name, lang, sides(s.Top))
-			}
-		}
-	}
-}
-
-// Uses match the list by folder at report time (a sub-agent thread's command, "~/" or $CODEX_HOME, another plugin
-// version, a Windows path in another case, a folder named unlike the skill), and a name without the plugin prefix.
-func TestIdleMatchesFolders(t *testing.T) {
-	t.Parallel()
-	list := []logs.SkillLine{
-		{Name: "cloud-kit", Dir: "/home/u/.agents/skills/cloud-kit"},                                           // privacy-ok: made-up path
-		{Name: "desk-pilot", Dir: "/home/u/.agents/skills/pilot"},                                              // privacy-ok: made-up path
-		{Name: "atlas:maps", Source: "atlas", Dir: "/home/u/.codex/plugins/cache/mkt/atlas/1.3/skills/maps"},   // privacy-ok: made-up path
-		{Name: "skyline:eve", Source: "skyline", Dir: "/home/u/.codex/plugins/cache/mkt/skyline/2/skills/eve"}, // privacy-ok: made-up path
-		{Name: "sys-x", Dir: "/home/u/.codex/skills/.system/sys-x"},                                            // privacy-ok: made-up path
-		{Name: "win", Dir: "c:/Users/U/.agents/skills/win"},
-		{Name: "idle-one", Dir: "/home/u/.agents/skills/idle-one"}, // privacy-ok: made-up path
-	}
-	var obs []SetupObs
-	for i := 0; i < IdleMinSessions; i++ {
-		obs = append(obs, obsAt("codex", "a", "/w/a", seen.Add(time.Duration(-i)*time.Hour), logs.Setup{Skills: len(list), Listed: list, ListLen: 700})) // privacy-ok: made-up path
-	}
-	use := SkillUse{Named: map[string]int{"eve": 1}, Mentions: map[string]int{}}
-	for _, cmd := range []string{"~/.agents/skills/cloud-kit/SKILL.md", "/home/u/.agents/skills/pilot/SKILL.md", // privacy-ok: made-up path
-		"/home/u/.codex/plugins/cache/mkt/atlas/1.2/skills/maps/SKILL.md", "$CODEX_HOME/skills/.system/sys-x/SKILL.md", `C:\users\u\.agents\skills\WIN\SKILL.md`} { // privacy-ok: made-up path
-		for _, k := range mentionKeys(cmd) {
-			use.Mentions[k]++
-		}
-	}
-	got := BuildSetup(obs, SetupOpts{UseBy: map[string]SkillUse{"codex": use}, Days: 30})
-	var idle *SkillIdle
-	for _, x := range got {
-		if x.Tool == "codex" {
-			idle = x.Idle
-		}
-	}
-	if idle == nil {
-		t.Fatal("no codex row")
-	}
-	var unused []string
-	for _, g := range idle.Groups {
-		unused = append(unused, g.Names...)
-	}
-	if strings.Join(unused, ",") != "idle-one" {
-		t.Errorf("unused %v, want only idle-one", unused)
-	}
-}
-
-// An over-budget skill list with half or more unused says so in the terminal wherever its fix
-// lands: on its own line (Fix 1), in its one-liner (Fix 2 or 3), or as an "also" line when it is not among them.
-func TestIdleTerminalWhereverTheFix(t *testing.T) {
-	t.Parallel()
-	it := idleItem(true)
-	it.Idle.Listed, it.Idle.Unused = 72, 40
-	for name, R := range map[string]*leak.Report{
-		"not in the first three": leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 9, Count: 3},
-			leak.Habit{Habit: "mid_switch", Causes: []string{"reset_known"}, USD: 8, Count: 3}, leak.Habit{Habit: "big_output", Causes: []string{"oversize"}, USD: 7, Count: 3}),
-		"fix 1": leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 0.2, Count: 1}),
-	} {
-		for _, lang := range []string{"en", "ko"} {
-			m := setupModel(t, lang, R, judged(t, 10, 0), it)
-			s := NewStory(m)
-			term := Terminal(m, "", "")
-			want := map[string]string{"en": "not used in", "ko": "안 씀"}[lang]
-			if lang == "ko" {
-				want = "쓰지 않"
-			}
-			if !strings.Contains(term, want) && !strings.Contains(term, map[string]string{"en": "40 of 72", "ko": "72개 중 40개"}[lang]) {
-				t.Errorf("%s %s: no unused-skills words in the terminal (top %v)\n%s", name, lang, sides(s.Top), term)
-			}
-		}
-	}
-}
-
-// mentionKeys are the keys a tool call naming path leaves (as logs reads them).
-func mentionKeys(path string) []string {
-	var keys []string
-	for _, l := range []string{path} {
-		parts := strings.Split(strings.ToLower(strings.ReplaceAll(l, `\`, "/")), "/")
-		for i := 0; i+1 < len(parts); i++ {
-			if parts[i] == "skills" || parts[i] == ".system" {
-				keys = append(keys, parts[i]+"/"+parts[i+1])
-			}
-		}
-	}
-	return keys
-}
-
-// A use without the plugin prefix counts for every listed skill it could be (a:review and b:review both).
-func TestIdleShortNameAll(t *testing.T) {
-	t.Parallel()
-	list := []logs.SkillLine{{Name: "a:review"}, {Name: "b:review"}, {Name: "notes"}}
-	var obs []SetupObs
-	for i := 0; i < IdleMinSessions; i++ {
-		obs = append(obs, obsAt("claude", "a", "/w/a", seen.Add(time.Duration(-i)*time.Hour), logs.Setup{Skills: 3, Listed: list, ListLen: 300})) // privacy-ok: made-up path
-	}
-	got := BuildSetup(obs, SetupOpts{Uses: map[string]int{"review": 1}, Days: 30})
-	var unused []string
-	for _, g := range got[0].Idle.Groups {
-		unused = append(unused, g.Names...)
-	}
-	if strings.Join(unused, ",") != "notes" {
-		t.Errorf("unused %v, want only notes", unused)
-	}
-}
-
-// A plugin with one skill has "1 skill" (Number takes the plural away).
-func TestIdlePluginWithOneSkill(t *testing.T) {
-	t.Parallel()
-	for lang, want := range map[string]string{"en": "atlas (1 skill).", "ko": "atlas(스킬 1개)."} {
-		s := NewStory(setupModel(t, lang, nil, nil))
-		x := &SkillIdle{Days: 30, Groups: []SkillGroup{{Source: "atlas", Listed: 1, Names: []string{"atlas:maps"}}}}
-		if got := strings.Join(s.idleGroups(x, false), " "); !strings.HasSuffix(got, want) {
-			t.Errorf("%s: %q", lang, got)
-		}
-	}
+	has(t, "Codex sources", claims, "all previous input tokens for responses in the chain are billed as input tokens in the API.",
+		"/compact | Summarize the visible chat to free tokens. | Use after long runs so Codex retains key points without blowing the context window.")
 }

@@ -8,10 +8,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -27,11 +28,11 @@ type Module struct {
 	pkgDirs            map[string]bool
 }
 
+// listed is a package as go list prints it.
 type listed struct {
-	ImportPath string
-	Dir        string
-	Standard   bool
-	Module     *struct {
+	Dir      string
+	Standard bool
+	Module   *struct {
 		Path, Version, Dir string
 		Main               bool
 	}
@@ -65,22 +66,13 @@ func Linked(root string) ([]*Module, error) {
 			m.pkgDirs[p.Dir] = true
 		}
 	}
-	var list []*Module
-	for _, m := range mods {
-		list = append(list, m)
-	}
-	sort.Slice(list, func(a, b int) bool { return list[a].Path < list[b].Path })
-	return list, nil
+	return slices.SortedFunc(maps.Values(mods), func(a, b *Module) int { return strings.Compare(a.Path, b.Path) }), nil
 }
 
 func isLicenseName(n string) bool {
-	u := strings.ToUpper(n)
-	for _, p := range []string{"LICENSE", "LICENCE", "COPYING", "NOTICE", "PATENTS"} {
-		if strings.HasPrefix(u, p) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc([]string{"LICENSE", "LICENCE", "COPYING", "NOTICE", "PATENTS"}, func(p string) bool {
+		return strings.HasPrefix(strings.ToUpper(n), p)
+	})
 }
 
 // licenseFiles are the license files at the module root and in every folder between it and a linked package.
@@ -103,7 +95,7 @@ func (m *Module) licenseFiles() []string {
 			}
 		}
 	}
-	sort.Strings(files)
+	slices.Sort(files)
 	return files
 }
 
@@ -130,9 +122,23 @@ func goLicense() ([]string, error) {
 	return files, nil
 }
 
-func normalize(b []byte) string {
-	s := strings.ReplaceAll(string(b), "\r\n", "\n")
-	return strings.TrimRight(s, "\n") + "\n"
+// section is one part of the file: its title and its license files, named as they stand below base (by their own
+// names alone when it is "").
+func section(b *strings.Builder, title string, files []string, base string) error {
+	rule := strings.Repeat("-", 78)
+	fmt.Fprintf(b, "%s\n%s\n%s\n\n", rule, title, rule)
+	for _, f := range files {
+		text, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		name := filepath.Base(f)
+		if r, err := filepath.Rel(base, f); err == nil {
+			name = r
+		}
+		fmt.Fprintf(b, "[%s]\n\n%s\n\n", filepath.ToSlash(name), strings.TrimRight(strings.ReplaceAll(string(text), "\r\n", "\n"), "\n"))
+	}
+	return nil
 }
 
 // Generate returns the text of THIRD_PARTY_LICENSES.txt for the repository at root.
@@ -151,24 +157,7 @@ func Generate(root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	section := func(title string, files []string, base string) error {
-		b.WriteString(strings.Repeat("-", 78) + "\n" + title + "\n" + strings.Repeat("-", 78) + "\n\n")
-		for _, f := range files {
-			t, err := os.ReadFile(f)
-			if err != nil {
-				return err
-			}
-			rel := filepath.Base(f)
-			if base != "" {
-				if r, err := filepath.Rel(base, f); err == nil {
-					rel = filepath.ToSlash(r)
-				}
-			}
-			b.WriteString("[" + rel + "]\n\n" + normalize(t) + "\n")
-		}
-		return nil
-	}
-	if err := section("Go standard library and runtime (The Go Authors)", gl, ""); err != nil {
+	if err := section(&b, "Go standard library and runtime (The Go Authors)", gl, ""); err != nil {
 		return "", err
 	}
 	for _, m := range mods {
@@ -176,7 +165,7 @@ func Generate(root string) (string, error) {
 		if len(files) == 0 {
 			return "", fmt.Errorf("%s %s: no license file found", m.Path, m.Version)
 		}
-		if err := section(m.Path+" "+m.Version, files, m.Dir); err != nil {
+		if err := section(&b, m.Path+" "+m.Version, files, m.Dir); err != nil {
 			return "", err
 		}
 	}

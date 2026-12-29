@@ -10,12 +10,11 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/messages"
 )
 
-// The advice on repeated failures asks for one standing rule ("stop after two failures in a row"). When the
-// instruction file already has it, asking to paste it again is useless: the card then says so and how to enforce it.
+// The advice on repeated failures asks for one standing rule ("stop after two failures in a row"). When the instruction
+// file already has it, the card says so and how to enforce it.
 
-// A sentence is the rule only when all of it, from its first word to its last, fits one of the shapes below: who
-// fails, two failures, stopping, and at most reporting the cause. What may follow is a closed list, so a sentence that
-// goes on, takes it back or has an exception never fits.
+// A sentence is the rule only when all of it fits one of the shapes below, so one that goes on, takes it back or has
+// an exception never fits.
 const (
 	enWho   = `(?:(?:the |a |an |any |one |your )?(?:same )?(?:shell )?(?:commands?|steps?|(?:tool )?calls?|attempts?|approach|tests?|builds?|fix|tasks?|actions?|operations?|edits?|scripts?)|something|anything) `
 	enTwice = `(?:(?:(?:you hit|you have|there are) )?(?:two|2) (?:consecutive |successive |straight )?(?:failures|failed (?:attempts|tries|runs))|` + enWho + `(?:fails|fail|failed|has failed) (?:twice|(?:two|2) times))(?: in a row)?(?: (?:of|on|with) the same (?:command|step|call|tool|test|build|task|action|approach|error))?`
@@ -49,11 +48,9 @@ var (
 	sentenceEnd = regexp.MustCompile(`[.!。](?:\s+|$)`) // not "?": a question is not a rule
 )
 
-// HasStopRule says whether an instruction file's text has the rule for certain: one sentence that is the line Leeway
-// offers, or that says to stop after two failures or failures in a row, in English or Korean. It must open its
-// paragraph or list item: after "Run make deploy." it may be about that step only. Any other wording counts as not
-// there, and the line to paste is offered as before. What stands around the sentence is not understood: a heading or a
-// later sentence that takes it back, or a list in which it is a step after another.
+// HasStopRule says whether an instruction file has the rule for certain, in English or Korean. The sentence must open its
+// paragraph or list item: after "Run make deploy." it may be about that step only. What stands around it is not
+// understood: a heading or a later sentence that takes it back, or a list in which it is a step after another.
 func HasStopRule(text string) bool {
 	offered := map[string]bool{}
 	for _, a := range builtinStopAdvice() {
@@ -114,8 +111,8 @@ func builtinStopAdvice() map[string]advice.ToolAdvice {
 	return advice.Builtin().Get("leak.let_repeat").Tools
 }
 
-// adviseStopRule replaces the advice of the repeated-failure habit for each tool whose file has the rule: enforce
-// it, with no line to paste. Only Leeway's own advice is replaced: what the user wrote in advice.json stays.
+// adviseStopRule replaces the advice of the repeated-failure habit where the file has the rule: enforce it, with no line
+// to paste. What the user wrote in advice.json stays.
 func adviseStopRule(f *Finding, has map[string]bool) {
 	if f.Habit != "let_repeat" {
 		return
@@ -135,8 +132,8 @@ func adviseStopRule(f *Finding, has map[string]bool) {
 	}
 }
 
-// ruleMostlyKept says the tools whose file has the rule already (RuleKept) make at least half of the card's cost, or are
-// all the tools on the card: ByTool also has the automated runs, of a tool the card may not name.
+// ruleMostlyKept says the tools whose file has the rule (RuleKept) make at least half of the card's cost, or are all the
+// tools on the card: ByTool also has the automated runs, of a tool the card may not name.
 func (f *Finding) ruleMostlyKept() bool {
 	kept, all := 0.0, 0.0
 	for t, usd := range f.ByTool {

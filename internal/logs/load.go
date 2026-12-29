@@ -5,29 +5,21 @@ import (
 	"sync"
 )
 
-// Load parses sources in parallel (one file per worker at a time) and returns them in source order.
-// A file that cannot be read is skipped and counted. cache may be nil.
-func Load(srcs []Source, workers int, cache *FileCache) (files []*File, skipped int) {
-	files, bad := LoadReport(srcs, workers, cache)
-	return files, len(bad)
-}
-
-// LoadReport is Load, naming the files that could not be read.
-func LoadReport(srcs []Source, workers int, cache *FileCache) (files []*File, skipped []string) {
+// Load parses sources in parallel (one file per worker at a time) and returns them in source order, and the paths of
+// the files that could not be read. cache may be nil.
+func Load(srcs []Source, workers int, cache *FileCache) (files []*File, skipped []string) {
 	if workers <= 0 {
 		workers = runtime.GOMAXPROCS(0)
 	}
 	out := make([]*File, len(srcs))
 	var wg sync.WaitGroup
 	ch := make(chan int)
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range workers {
+		wg.Go(func() {
 			for i := range ch {
 				out[i] = loadOne(srcs[i], cache)
 			}
-		}()
+		})
 	}
 	for i := range srcs {
 		ch <- i
@@ -44,6 +36,8 @@ func LoadReport(srcs []Source, workers int, cache *FileCache) (files []*File, sk
 	return files, skipped
 }
 
+var parsers = map[string]func(path string) (*File, error){"claude": ParseClaude, "codex": ParseCodex, "agy": ParseAgy}
+
 func loadOne(s Source, cache *FileCache) *File {
 	before := StampOf(s.Path)
 	if cache != nil {
@@ -51,16 +45,7 @@ func loadOne(s Source, cache *FileCache) *File {
 			return f
 		}
 	}
-	var f *File
-	var err error
-	switch s.Tool {
-	case "codex":
-		f, err = ParseCodex(s.Path)
-	case "agy":
-		f, err = ParseAgy(s.Path)
-	default:
-		f, err = ParseClaude(s.Path)
-	}
+	f, err := parsers[s.Tool](s.Path)
 	if err != nil {
 		return nil
 	}

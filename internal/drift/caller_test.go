@@ -23,6 +23,7 @@ func TestCallerKeys(t *testing.T) {
 		th("codex", "z", "019f0000-0000-7000-8000-00000000cccc", "/h/.codex/sessions/rollout-2026-01-03T10-00-00-019f0000-0000-7000-8000-00000000cccc_019f0000-0000-7000-8000-00000000dddd.jsonl"),
 		th("agy", "7a9e0000-0000-4000-8000-00000000a001", "7a9e0000-0000-4000-8000-00000000a001", "/h/.gemini/antigravity-cli/brain/7a9e0000-0000-4000-8000-00000000a001/x.jsonl"),
 		th("agy", "7a9e0000-0000-4000-8000-00000000a002", "7a9e0000-0000-4000-8000-00000000a001", "/h/b/7a9e0000-0000-4000-8000-00000000a002/x.jsonl"), // its sub-agent
+		th("codex", "w", "019f0000-0000-7000-8000-00000000eeee", "rollout-x.jsonl"),                                                                    // no id in the name: no variable names it
 	}}
 	for _, c := range []struct {
 		env  map[string]string
@@ -60,13 +61,13 @@ func TestCallerKeys(t *testing.T) {
 }
 
 // The thread id in a rollout file name, whichever separator the path uses.
-func TestCodexThreadIDOf(t *testing.T) {
+func TestCodexThreadID(t *testing.T) {
 	for in, want := range map[string]string{
 		`C:\Users\me\.codex\sessions\rollout-2026-01-02T10-00-00-019f0000-0000-7000-8000-00000000aaaa.jsonl`: "019f0000-0000-7000-8000-00000000aaaa", // privacy-ok: made-up path
 		"/h/rollout-2026-01-02T10-00-00-019f0000-0000-7000-8000-00000000aaaa.jsonl.zst":                      "019f0000-0000-7000-8000-00000000aaaa",
 		"rollout-x.jsonl": "",
 	} {
-		if got := logs.CodexThreadIDOf(in); got != want {
+		if got := logs.CodexThreadID(in); got != want {
 			t.Errorf("%s: %q", in, got)
 		}
 	}

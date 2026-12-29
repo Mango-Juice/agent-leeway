@@ -3,7 +3,6 @@ package pipeline
 import (
 	"slices"
 
-	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
 )
 
@@ -14,9 +13,6 @@ import (
 // Step.Seq. A response without an id is never taken for a copy, and a file without a session id, whose responses are
 // not counted, owns none.
 func copiedSteps(files []*logs.File) map[*logs.File]map[int]bool {
-	if config.Legacy { // the reference counts each file on its own
-		return nil
-	}
 	early := endedEarly(files)
 	owns := func(a, b *logs.File) bool {
 		if x, y := early[a.Thread.SessionID.S], early[b.Thread.SessionID.S]; x != y {
@@ -113,7 +109,7 @@ func StartsBefore(a, b logs.Thread) bool {
 		return x
 	}
 	if a.Start != b.Start {
-		return lessTS(a.Start, b.Start)
+		return cmpTS(a.Start, b.Start) < 0
 	}
 	return a.ThreadID < b.ThreadID
 }

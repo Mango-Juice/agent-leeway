@@ -58,10 +58,7 @@ func storeJudged(t *testing.T, cache string, st Settings, session, tier, model s
 		o.Set("model", py.String(model))
 	}
 	o.Set("out", py.Value{K: py.Obj, O: func() *py.Object { x := &py.Object{}; x.Set("verdict", py.String("as_intended")); return x }()})
-	_ = os.MkdirAll(filepath.Dir(ResultsPath(cache)), 0o700)
-	if err := appendRecord(cache, py.Value{K: py.Obj, O: o}); err != nil {
-		t.Fatal(err)
-	}
+	storeResults(t, cache, py.Value{K: py.Obj, O: o})
 }
 
 // A results file with old, 5.5 and 5.6 results: --recheck with a model judges again exactly the sessions that model has
@@ -109,9 +106,8 @@ func TestMixedVersionsRecheckAndLatest(t *testing.T) {
 		sort.Strings(got)
 		return strings.Join(got, ", ")
 	}
-	models := Summarize(recs, 80).Get("models")
-	if len(models.O.Keys) != 2 || models.Get("claude-opus-5-5").I != 2 || models.Get("claude-opus-5-6").I != 4 {
-		t.Errorf("the summary's judging models: %v %v", models.O.Keys, models.O.Vals)
+	if models := Summarize(recs).Models; len(models) != 2 || models["claude-opus-5-5"] != 2 || models["claude-opus-5-6"] != 4 {
+		t.Errorf("the summary's judging models: %v", models)
 	}
 	if got := judges(Latest(recs)); got != "Claude Opus 5.6" {
 		t.Errorf("a session judged by both versions counts with %q", got)
@@ -122,7 +118,7 @@ func TestMixedVersionsRecheckAndLatest(t *testing.T) {
 }
 
 // Both rules at once, one case per cell: whose judgment a stored record is (JudgedModel) x whether it counts under the
-// rules in use (carry.go) x the model asked for x --recheck. A given-up record is done for nobody, one that stands is done for a
+// rules in use (rules_version.go) x the model asked for x --recheck. A given-up record is done for nobody, one that stands is done for a
 // usual check whatever the model asked for, and for --recheck only when that model judged it with the rules in use.
 func TestJudgingModelAndCarryOver(t *testing.T) {
 	const now = "v2.1-aaaa+t4" // a rubric of the user's own: the bundled one is in earlier_rules_test.go
@@ -155,10 +151,7 @@ func TestJudgingModelAndCarryOver(t *testing.T) {
 				"run_id": "claude:s|" + by.tier + "|" + rec.ver + "|" + settingsHash(st)} {
 				r.O.Set(k, py.String(v))
 			}
-			_ = os.MkdirAll(filepath.Dir(ResultsPath(cache)), 0o700)
-			if err := appendRecord(cache, r); err != nil {
-				t.Fatal(err)
-			}
+			storeResults(t, cache, r)
 			recs := LoadResults(cache)
 			shown := Latest(recs)
 			if (len(shown) == 1) != rec.shown || rec.shown && shown[0].Get("tier").S != by.key {

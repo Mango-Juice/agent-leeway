@@ -13,6 +13,14 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/assets"
 )
 
+// Price is USD per 1M tokens: input, cache read, cache write, output.
+type Price struct{ In, Read, Write, Out float64 }
+
+// USD is what that many tokens cost.
+func (p Price) USD(in, read, write, out float64) float64 {
+	return (in*p.In + read*p.Read + write*p.Write + out*p.Out) / 1e6
+}
+
 // Rates are USD per million tokens. Claude rows have two write rates (5-minute and 1-hour cache), OpenAI rows one.
 type Rates struct {
 	Input        float64 `json:"input"`
@@ -165,10 +173,9 @@ func (t *PriceTable) Lookup(tool, model string) (*ModelPrice, bool) {
 
 // Priced is what one response costs per token kind, and how long its cache lives.
 type Priced struct {
-	In, Read, Write, Out float64
-	TTL                  time.Duration // 0 = decided by the caller (Claude: by the recorded write lifetime)
-	Row                  *ModelPrice
-	Known                bool
+	Price
+	TTL   time.Duration // 0 = decided by the caller (Claude: by the recorded write lifetime)
+	Known bool          // from the model's own row, not a fallback
 }
 
 // Response prices one response. cw5m/cw1h are Claude's per-lifetime write counts (both 0 when the log has no
@@ -192,7 +199,7 @@ func (t *PriceTable) ResponseAt(tool, model string, ts time.Time, uncached, cach
 	if long != nil && uncached+cached+cw > long.Above {
 		r = long.Rates
 	}
-	p := Priced{In: r.Input, Read: r.CacheRead, Out: r.Output, Row: row, Known: known}
+	p := Priced{Price: Price{In: r.Input, Read: r.CacheRead, Out: r.Output}, Known: known}
 	if row.Provider == "anthropic" {
 		w5, w1 := r.CacheWrite5m, r.CacheWrite1h
 		switch {
@@ -213,28 +220,6 @@ func (t *PriceTable) ResponseAt(tool, model string, ts time.Time, uncached, cach
 		}
 	}
 	return p
-}
-
-// StoredJudgeModels are the exact models the short tier keys stand for in stored results. Never change an entry: the
-// results judged with Opus 5.5 are stored under "claude:opus". A newer model is stored under its full id
-// ("claude:claude-opus-5-6"); what "opus" means when a person writes it is judge_models in the price table.
-var StoredJudgeModels = map[string]string{
-	"claude:opus": "claude-opus-5-5", "claude:sonnet": "claude-sonnet-5-5", "claude:haiku": "claude-haiku-5-5",
-}
-
-// JudgeModel maps a stored judge tier ("claude:opus", "codex:gpt-6.2-astra") to its exact model.
-func JudgeModel(tier string) string {
-	if m, ok := StoredJudgeModels[tier]; ok {
-		return m
-	}
-	_, m, _ := strings.Cut(tier, ":")
-	return m
-}
-
-// JudgeRow is the price row of a judge tier; ok is false when the tier's model has no row.
-func (t *PriceTable) JudgeRow(tier string) (*ModelPrice, bool) {
-	prov, _, _ := strings.Cut(tier, ":")
-	return t.Lookup(prov, JudgeModel(tier))
 }
 
 // MaxDataAge is how old the price table may get before outputs say so. Providers changed these pages at

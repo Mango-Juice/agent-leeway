@@ -12,41 +12,34 @@ import (
 // header) or, for JPEG, from the segment headers up to the frame header, each decoded on its own from the base64
 // text. The image itself is never decoded, stored, hashed or sent.
 
-// Image is one image the model received: when, after which response, and its size in pixels.
+// Image is one image the model received: after which response, and its size in pixels.
 type Image struct {
-	TS     int64
 	Step   int // the last response before the image was added (-1: none); the next response reads it first
 	W, H   int
 	Detail string // Codex: the detail asked for (low, high, original, auto, ""); Claude Code: ""
 }
 
 // claudeImage reads one Claude Code image block ({"type": "image", "source": {"type": "base64", "data": ...}}).
-func claudeImage(c py.Value, ts int64, step int) (Image, bool) {
+func claudeImage(c py.Value, step int) (Image, bool) {
 	src := c.Get("source")
-	if !isStr(c.Get("type"), "image") || !isStr(src.Get("type"), "base64") || src.Get("data").K != py.Str {
+	if c.Get("type").S != "image" || src.Get("type").S != "base64" {
 		return Image{}, false
 	}
 	w, h, ok := ImageSize(src.Get("data").S)
-	return Image{TS: ts, Step: step, W: w, H: h}, ok
+	return Image{Step: step, W: w, H: h}, ok
 }
 
 // codexImages reads the input_image items of a Codex message content or tool output (data URLs only).
-func codexImages(v py.Value, ts int64, step int) []Image {
-	if v.K != py.Arr {
-		return nil
-	}
+func codexImages(v py.Value, step int) []Image {
 	var out []Image
 	for _, x := range v.A {
-		u := x.Get("image_url")
-		if !isStr(x.Get("type"), "input_image") || u.K != py.Str || !strings.HasPrefix(u.S, "data:") {
-			continue
-		}
-		_, data, ok := strings.Cut(u.S, ",")
-		if !ok {
+		url := x.Get("image_url").S
+		_, data, _ := strings.Cut(url, ",")
+		if x.Get("type").S != "input_image" || !strings.HasPrefix(url, "data:") {
 			continue
 		}
 		if w, h, ok := ImageSize(data); ok {
-			out = append(out, Image{TS: ts, Step: step, W: w, H: h, Detail: py.PyStr(x.Get("detail"))})
+			out = append(out, Image{Step: step, W: w, H: h, Detail: py.PyStr(x.Get("detail"))})
 		}
 	}
 	return out

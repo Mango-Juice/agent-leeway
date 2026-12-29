@@ -143,6 +143,30 @@ func TestGroupingChecks(t *testing.T) {
 	}
 }
 
+// An empty event id ends a theme's list: what stands before it is kept, what comes after it is not read.
+func TestGroupingEmptyEventID(t *testing.T) {
+	evs := []GroupEvent{{ID: "e1", Session: "s1", Quotes: []string{"keep it short"}}, {ID: "e2", Session: "s2", Quotes: []string{"keep it short"}}}
+	for _, c := range []struct{ events, kept, dropped string }{
+		{`["e1", "e2", ""]`, "e1,e2", ""},
+		{`["e1", "e2", "", "e9"]`, "e1,e2", ""},
+		{`["e1", "", "e2"]`, "", "fewer than two sessions"},
+		{`["e1", "e2", " "]`, "", "unknown event id  "},
+		{`["e1", "e2", null]`, "", "unknown event id None"},
+	} {
+		themes, dropped, _ := CheckThemes(`{"themes": [{"label": "short", "events": `+c.events+`, "stated": {"e1": "keep it short", "e2": "keep it short"}}]}`, evs)
+		kept, why := "", ""
+		if len(themes) > 0 {
+			kept = strings.Join(themes[0].Events, ",")
+		}
+		if len(dropped) > 0 {
+			why = dropped[0].Reason
+		}
+		if kept != c.kept || why != c.dropped {
+			t.Errorf("%s: kept %q, dropped for %q", c.events, kept, why)
+		}
+	}
+}
+
 // The second grouping prompt (GroupVersion g2): a theme stands only on the person's own words. Members whose "stated" words are missing, or are not in
 // their own quotes or cited instruction, do not count; a theme left with fewer than two sessions is dropped.
 func TestGroupingNeedsStatedWords(t *testing.T) {
@@ -180,7 +204,8 @@ func TestGroupInputSendsOnlyThePersonsWords(t *testing.T) {
 	r, _ := py.Loads(`{"key": "claude:x", "tool": "claude", "tier": "claude:opus", "error": null, "out": {"events": [
 		{"loc": "U3", "rule": "R2a", "cause": "agent_error", "summary": "s", "evidence": [{"loc": "A2", "quote": "I checked everything"}, {"loc": "U3", "quote": "you did not check"}]}]}}`)
 	evs := GroupInput([]py.Value{r}, "claude")
-	if len(evs) != 1 || strings.Join(evs[0].Quotes, "|") != "you did not check" || strings.Contains(GroupPrompt(evs), "I checked everything") {
+	if len(evs) != 1 || strings.Join(evs[0].Quotes, "|") != "you did not check" || strings.Contains(GroupPrompt(evs), "I checked everything") ||
+		!strings.Contains(GroupPrompt(evs), `"cause": "agent_error"`) {
 		t.Errorf("input: %+v", evs)
 	}
 }
@@ -193,16 +218,6 @@ func TestGroupInputInstructions(t *testing.T) {
 		if evs := GroupInput([]py.Value{r}, "claude"); len(evs) != 1 || evs[0].Instruction != want || evs[0].Summary != "s" {
 			t.Errorf("%s: %+v", loc, evs)
 		}
-	}
-}
-
-func TestGroupingInvalidIdsAndSingleSession(t *testing.T) {
-	recs := judgedFixture(t)
-	cache := t.TempDir()
-	groupWith(t, cache, "text", `{"themes": [{"label": "x", "events": ["e1", "e77"], "stated": {"e1": "keep the table"}}, {"label": "y", "events": ["e4", "e5"], "stated": {"e4": "그대로 유지할 것", "e5": "차트를 추가해 줘"}}]}`, recs, Options{})
-	g := groupsBy(t, cache)["claude"]
-	if len(g.Get("themes").A) != 0 || len(g.Get("dropped").A) != 2 || g.Get("error").Truthy() {
-		t.Fatalf("record: %s", py.Head(py.Dumps(g), 400))
 	}
 }
 
@@ -223,7 +238,7 @@ func TestGroupingMalformedAndFailures(t *testing.T) {
 	}
 	cache2 := t.TempDir()
 	groupWith(t, cache2, "fail", "", recs, Options{})
-	if g := groupsBy(t, cache2)["claude"]; !g.Get("error").Truthy() {
+	if g := groupsBy(t, cache2)["claude"]; !strings.HasPrefix(g.Get("error").S, "judge command failed") {
 		t.Errorf("CLI failure not recorded: %s", py.Dumps(g))
 	}
 	cache3 := t.TempDir()
@@ -242,14 +257,6 @@ func TestGroupingBudget(t *testing.T) {
 	}
 }
 
-// The judge input is untouched by the grouping step.
-func TestGroupingDoesNotChangeJudgeText(t *testing.T) {
-	rb, _ := LoadRubric("")
-	if strings.Contains(BuildSystem(rb.Body, rb.Settings), "themes") {
-		t.Error("the grouping instruction leaked into the judge's system prompt")
-	}
-}
-
 // A model refusal during the grouping call skips grouping for that tool with one line: no other model is used,
 // the run is not stopped and the judged results stay.
 func TestGroupingModelRefused(t *testing.T) {
@@ -259,5 +266,19 @@ func TestGroupingModelRefused(t *testing.T) {
 	joined := strings.Join(out.Lines, "\n")
 	if out.Stop != "" || !strings.Contains(joined, "grouping skipped (the checked sessions are kept)") || len(LoadGroups(cache)) != 0 {
 		t.Errorf("stop %q, lines:\n%s", out.Stop, joined)
+	}
+}
+
+// A grouping result that cannot be written is said, and the outcome marks the run as not a success.
+func TestUnsavedGroupingIsSaid(t *testing.T) {
+	recs := judgedFixture(t)
+	cache := t.TempDir()
+	if err := os.MkdirAll(GroupsPath(cache), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ans := `{"themes": [{"label": "keep", "events": ["e1", "e2"], "stated": {"e1": "keep the table as it is", "e2": "표는 그대로 둬"}, "rule": null}]}`
+	out, _ := groupWith(t, cache, "text", ans, recs, Options{})
+	if !out.Unsaved || !strings.Contains(strings.Join(out.Lines, "\n"), "could not be saved") {
+		t.Fatalf("unsaved %v: %v", out.Unsaved, out.Lines)
 	}
 }

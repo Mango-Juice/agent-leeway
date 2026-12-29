@@ -34,29 +34,15 @@ func TestThirdPartyLicensesUpToDate(t *testing.T) {
 // NOTICE names every linked module at the version in go.mod.
 func TestNoticeListsLinkedModules(t *testing.T) {
 	t.Parallel()
-	var notice string
-	for _, p := range []string{"NOTICE.md", filepath.Join("public", "NOTICE.md")} {
-		if b, err := os.ReadFile(filepath.Join(root(), p)); err == nil {
-			notice = string(b)
-			break
-		}
-	}
-	if notice == "" {
-		t.Fatal("no NOTICE.md")
-	}
+	notice := read(t, "NOTICE.md")
 	mods, err := Linked(root())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range mods {
-		if strings.Contains(notice, "`"+m.Path+"` "+m.Version) {
-			continue
+		if !strings.Contains(notice, "`"+m.Path+"` "+m.Version) {
+			t.Errorf("NOTICE.md does not list `%s` %s", m.Path, m.Version)
 		}
-		if noticePending[m.Path] == m.Version && strings.Contains(notice, "`"+m.Path+"` ") {
-			t.Logf("NOTICE.md still names an older %s; the docs owner updates it to %s (public/ is theirs)", m.Path, m.Version)
-			continue
-		}
-		t.Errorf("NOTICE.md does not list `%s` %s", m.Path, m.Version)
 	}
 	if strings.Contains(notice, "Before the first release, add this NOTICE") {
 		t.Error("NOTICE.md still says the archives lack it")
@@ -85,10 +71,6 @@ func TestReleaseShipsLicenseFiles(t *testing.T) {
 		if !strings.Contains(read(t, filepath.Join("Formula", "agent-leeway.rb")), `"`+f+`"`) {
 			t.Errorf("Homebrew formula does not install %s", f)
 		}
-	}
-	// The allowlist exists only in the private research repository; the exported tree has no scripts/ folder.
-	if fileExists(filepath.Join(root(), "scripts", "public_allowlist.txt")) && !strings.Contains(read(t, filepath.Join("scripts", "public_allowlist.txt")), FileName) {
-		t.Errorf("public export does not include %s", FileName)
 	}
 }
 
@@ -138,56 +120,17 @@ func TestReleaseWorkflowAttests(t *testing.T) {
 	}
 }
 
-// Every archive file and every file the Homebrew formula installs exists at the root of the exported tree
-// (the release is built from it; NOTICE.md is public/NOTICE.md in this repository).
-func TestArchiveFilesExistInExportedTree(t *testing.T) {
+// Every archive file and every file the Homebrew formula installs is at the root of this tree (the release is built
+// from it).
+func TestArchiveFilesExist(t *testing.T) {
 	t.Parallel()
-	top := map[string]bool{}
-	if !fileExists(filepath.Join(root(), "scripts", "public_allowlist.txt")) { // already the exported tree
-		ents, _ := os.ReadDir(root())
-		for _, e := range ents {
-			top[e.Name()] = true
-		}
-	}
-	allow := ""
-	if fileExists(filepath.Join(root(), "scripts", "public_allowlist.txt")) {
-		allow = read(t, filepath.Join("scripts", "public_allowlist.txt"))
-	}
-	for _, line := range strings.Split(allow, "\n") {
-		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "?"))
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		dst := line
-		if _, d, ok := strings.Cut(line, "->"); ok {
-			dst = strings.TrimSpace(d)
-		}
-		top[strings.Split(dst, "/")[0]] = true
-	}
-	gr := read(t, ".goreleaser.yaml")
-	files := regexp.MustCompile(`(?m)^\s+files: \[(.*)\]`).FindStringSubmatch(gr)[1]
-	for _, g := range strings.Split(files, ",") {
-		g = strings.TrimSpace(g)
-		ok := false
-		for name := range top {
-			if m, _ := filepath.Match(g, name); m {
-				ok = true
-			}
-		}
-		if !ok {
-			t.Errorf("archive glob %s matches nothing in the exported tree", g)
-		}
-	}
-	for _, f := range []string{"LICENSE", "NOTICE.md", FileName} {
-		if !top[f] {
-			t.Errorf("%s is not at the root of the exported tree", f)
+	files := regexp.MustCompile(`(?m)^\s+files: \[(.*)\]`).FindStringSubmatch(read(t, ".goreleaser.yaml"))[1]
+	for _, g := range append(strings.Split(files, ","), "LICENSE", "NOTICE.md", FileName) {
+		if m, _ := filepath.Glob(filepath.Join(root(), strings.TrimSpace(g))); len(m) == 0 {
+			t.Errorf("%s matches nothing at the root", g)
 		}
 	}
 }
-
-// noticePending lists dependency upgrades whose new version public/NOTICE.md (owned by the docs owner) does not
-// show yet. Remove an entry once NOTICE.md is updated.
-var noticePending = map[string]string{}
 
 // Every action in every workflow is pinned to a full commit SHA, with the version kept in a comment.
 func TestWorkflowActionsPinnedToSHA(t *testing.T) {
@@ -207,5 +150,3 @@ func TestWorkflowActionsPinnedToSHA(t *testing.T) {
 		}
 	}
 }
-
-func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }

@@ -1,12 +1,12 @@
 package logs
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/Mango-Juice/agent-leeway/internal/config"
@@ -18,7 +18,7 @@ type Source struct {
 	Path string
 }
 
-// Discovery settings. The reference reads <codex sessions>/**/*.jsonl(.zst) and <claude projects>/**/*.jsonl.
+// Discovery says where the logs are and how far back to read: <codex sessions>/**/*.jsonl(.zst) and <claude projects>/**/*.jsonl.
 type Discovery struct {
 	CodexDirs  []string // sessions first; later folders (archived_sessions) only add files not already seen
 	ClaudeDir  string
@@ -53,8 +53,8 @@ func (f *Folder) Add(g Folder) {
 	}
 }
 
-// Discover lists log files the way the reference does: recursive, hidden names skipped (as Python's glob
-// does), sorted by path, Codex before Claude, a compressed rollout only when its plain twin is absent.
+// Discover lists the log files: recursive, hidden names skipped, sorted by path, Codex before Claude, a compressed
+// rollout only when its plain twin is absent.
 func Discover(d Discovery) []Source {
 	s, _ := DiscoverReport(d)
 	return s
@@ -62,115 +62,110 @@ func Discover(d Discovery) []Source {
 
 // DiscoverReport is Discover plus what was found in each folder.
 func DiscoverReport(d Discovery) ([]Source, []Folder) {
-	var out []Source
-	var codex []string
-	var folders []Folder
-	codexFolder := map[string]int{}
-	seen := map[string]bool{} // file names already taken from an earlier Codex folder
-	for i, dir := range d.CodexDirs {
-		files, unread, err := walk(dir)
-		folders = append(folders, Folder{Tool: "codex", Dir: dir, Err: err, Unreadable: unread})
-		plain := map[string]bool{}
-		for _, p := range files {
-			if strings.HasSuffix(p, ".jsonl") {
-				plain[fold(p)] = true
-			}
-		}
-		var mine []string
-		for _, p := range files {
-			if strings.HasSuffix(p, ".jsonl.zst") && plain[fold(strings.TrimSuffix(p, ".zst"))] {
-				continue // both forms exist: the plain one is read
-			}
-			mine = append(mine, p)
-		}
-		sort.Strings(mine)
-		for _, p := range mine {
-			name := fold(strings.TrimSuffix(filepath.Base(p), ".zst"))
-			if i > 0 && seen[name] {
+	claude, unreadable, err := walk(d.ClaudeDir)
+	claude = slices.DeleteFunc(claude, func(p string) bool { return strings.HasSuffix(p, ".zst") })
+	folders := append(codexFolders(d.CodexDirs),
+		&logFolder{Folder: Folder{Tool: "claude", Dir: d.ClaudeDir, Err: err, Unreadable: unreadable}, files: claude})
+	folders = append(folders, agyFolders(d.AgyDirs)...)
+
+	kept, whole := map[string]bool{}, map[string]bool{} // by path, and by the id of a thread that goes on in several files
+	for _, f := range folders {
+		since := d.readSince(f.Tool)
+		for _, p := range f.files {
+			changed, ok := f.changed(p)
+			if !ok {
 				continue
 			}
-			seen[name] = true
-			codex = append(codex, p)
-			codexFolder[p] = len(folders) - 1
-		}
-	}
-	claude, unread, err := walk(d.ClaudeDir)
-	folders = append(folders, Folder{Tool: "claude", Dir: d.ClaudeDir, Err: err, Unreadable: unread})
-	ci := len(folders) - 1
-	var cl []string
-	for _, p := range claude {
-		if strings.HasSuffix(p, ".jsonl") {
-			cl = append(cl, p)
-		}
-	}
-	sort.Strings(cl)
-	// touched is a later change known from another copy of the file (0 = none)
-	keep := func(p string, f *Folder, touched int64) bool {
-		fi, err := os.Stat(p)
-		if err != nil {
-			return false
-		}
-		f.Files++
-		mt := max(fi.ModTime().UnixNano(), touched)
-		if f.Newest == 0 || mt > f.Newest {
-			f.Newest = mt
-		}
-		if f.Oldest == 0 || mt < f.Oldest {
-			f.Oldest = mt
-		}
-		since := d.SinceEpoch
-		if d.ReadSinceEpoch != 0 && d.ReadSinceEpoch < since {
-			since = d.ReadSinceEpoch
-		}
-		if f.Tool == "agy" && d.AgySinceEpoch != 0 && d.AgySinceEpoch < since {
-			since = d.AgySinceEpoch
-		}
-		if d.SinceEpoch == 0 || float64(mt)/1e9 >= d.SinceEpoch {
-			f.InWindow++
-		}
-		return since == 0 || float64(mt)/1e9 >= since
-	}
-	kept, whole := map[string]bool{}, map[string]bool{} // by path, and by the id of a thread that goes on in several files
-	for _, p := range codex {
-		if keep(p, &folders[codexFolder[p]], 0) {
-			kept[p], whole[codexThreadID(p)] = true, !config.Legacy
-		}
-	}
-	whole[""] = false         // names without an id say nothing of each other
-	for _, p := range codex { // a thread is read whole: a part of it would be numbered, judged and dated as if it were all
-		if kept[p] || whole[codexThreadID(p)] {
-			out = append(out, Source{"codex", p})
-		}
-	}
-	for _, p := range cl {
-		if keep(p, &folders[ci], 0) {
-			out = append(out, Source{"claude", p})
-		}
-	}
-	for _, a := range agyFolders(d.AgyDirs) {
-		folders = append(folders, a.Folder)
-		for _, p := range a.files {
-			if keep(p, &folders[len(folders)-1], a.touched[p]) {
-				out = append(out, Source{"agy", p})
+			f.count(changed, seconds(changed) >= d.SinceEpoch)
+			kept[p] = seconds(changed) >= since
+			if kept[p] && f.Tool == "codex" {
+				whole[CodexThreadID(p)] = true
 			}
 		}
 	}
-	return out, folders
+	whole[""] = false // names without an id say nothing of each other
+	var out []Source
+	report := make([]Folder, len(folders))
+	for i, f := range folders {
+		report[i] = f.Folder
+		for _, p := range f.files {
+			// a thread is read whole: a part of it would be numbered, judged and dated as if it were all
+			if kept[p] || f.Tool == "codex" && whole[CodexThreadID(p)] {
+				out = append(out, Source{f.Tool, p})
+			}
+		}
+	}
+	return out, report
 }
 
-// agyFolder is one Antigravity CLI brain folder and the transcripts read from it.
-type agyFolder struct {
+// readSince is the time a tool's files are read from: the earliest of those set.
+func (d Discovery) readSince(tool string) float64 {
+	since := d.SinceEpoch
+	if d.ReadSinceEpoch != 0 {
+		since = min(since, d.ReadSinceEpoch)
+	}
+	if tool == "agy" && d.AgySinceEpoch != 0 {
+		since = min(since, d.AgySinceEpoch)
+	}
+	return since
+}
+
+func seconds(ns int64) float64 { return float64(ns) / 1e9 }
+
+// logFolder is one folder and the session files read from it.
+type logFolder struct {
 	Folder
 	files   []string
-	touched map[string]int64 // of a conversation saved in several folders: when its newest copy last changed
+	touched map[string]int64 // by path: a later change known from another copy of the conversation (agyFolders)
+}
+
+// changed is when a file was last modified (Unix ns), false when it is gone.
+func (f *logFolder) changed(p string) (int64, bool) {
+	fi, err := os.Stat(p)
+	if err != nil {
+		return 0, false
+	}
+	return max(fi.ModTime().UnixNano(), f.touched[p]), true
+}
+
+func (f *Folder) count(changed int64, inWindow bool) {
+	one := Folder{Files: 1, Newest: changed, Oldest: changed}
+	if inWindow {
+		one.InWindow = 1
+	}
+	f.Add(one)
+}
+
+// codexFolders lists the rollouts of several folders: a compressed one only when its plain twin is absent, and one
+// file name only from the first folder that has it.
+func codexFolders(dirs []string) []*logFolder {
+	var out []*logFolder
+	seen := map[string]bool{}
+	for i, dir := range dirs {
+		files, unreadable, err := walk(dir)
+		plain := map[string]bool{}
+		for _, p := range files {
+			plain[fold(p)] = true
+		}
+		files = slices.DeleteFunc(files, func(p string) bool {
+			name := fold(strings.TrimSuffix(filepath.Base(p), ".zst"))
+			if strings.HasSuffix(p, ".zst") && plain[fold(strings.TrimSuffix(p, ".zst"))] || i > 0 && seen[name] {
+				return true
+			}
+			seen[name] = true
+			return false
+		})
+		out = append(out, &logFolder{Folder: Folder{Tool: "codex", Dir: dir, Err: err, Unreadable: unreadable}, files: files})
+	}
+	return out
 }
 
 // agyFolders lists the transcripts of several brain folders. A folder given twice (also through a symbolic link) is
 // read once. A conversation saved in two folders is read from the one with the larger transcript, the more complete
 // copy as a transcript only grows; between equal ones, from the folder named first. A copy that cannot be opened is
 // read only when there is no other. The conversation counts as changed when its newest copy was.
-func agyFolders(dirs []string) []agyFolder {
-	var out []agyFolder
+func agyFolders(dirs []string) []*logFolder {
+	var out []*logFolder
 	seen := map[string]bool{}
 	type choice struct {
 		path          string
@@ -186,7 +181,7 @@ func agyFolders(dirs []string) []agyFolder {
 			seen[fold(real)] = true
 		}
 		files, unread, err := agyTranscripts(dir)
-		out = append(out, agyFolder{Folder{Tool: "agy", Dir: dir, Err: err, Unreadable: unread}, files, map[string]int64{}})
+		out = append(out, &logFolder{Folder{Tool: "agy", Dir: dir, Err: err, Unreadable: unread}, files, map[string]int64{}})
 		for _, p := range files {
 			c := choice{path: p, size: -1}
 			if f, err := os.Open(p); err == nil {
@@ -204,8 +199,7 @@ func agyFolders(dirs []string) []agyFolder {
 			best[AgyConversation(p)] = c
 		}
 	}
-	for i := range out {
-		a := &out[i]
+	for _, a := range out {
 		a.files = slices.DeleteFunc(a.files, func(p string) bool { return best[AgyConversation(p)].path != p })
 		for _, p := range a.files {
 			a.touched[p] = best[AgyConversation(p)].touched
@@ -218,14 +212,7 @@ func agyFolders(dirs []string) []agyFolder {
 // shortened transcript.jsonl beside it cuts long fields and is not read). In a folder of the Orca app, which Leeway
 // found by itself, a transcript that is or lies behind a symbolic link is not read: it may lead to any file.
 func agyTranscripts(dir string) ([]string, int, error) {
-	fi, err := os.Stat(dir)
-	if err != nil {
-		return nil, 0, err
-	}
-	if !fi.IsDir() {
-		return nil, 0, &fs.PathError{Op: "read", Path: dir, Err: errNotDir}
-	}
-	ents, err := os.ReadDir(dir)
+	ents, err := listDir(dir)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -235,7 +222,7 @@ func agyTranscripts(dir string) ([]string, int, error) {
 		if strings.HasPrefix(e.Name(), ".") || AgyJudge.IDs[e.Name()] { // a judge run Leeway recorded: never read
 			continue
 		}
-		p := join(join(join(join(dir, e.Name()), ".system_generated"), "logs"), "transcript_full.jsonl")
+		p := join(dir, filepath.Join(e.Name(), ".system_generated", "logs", "transcript_full.jsonl"))
 		st, err := os.Stat(p)
 		switch {
 		case found && linked(p, 6): // up to the chat's home
@@ -246,7 +233,7 @@ func agyTranscripts(dir string) ([]string, int, error) {
 			unreadable++
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out, unreadable, nil
 }
 
@@ -268,20 +255,23 @@ func fold(p string) string {
 	return p
 }
 
-// walk returns regular files under dir named *.jsonl or *.jsonl.zst, skipping names that start with ".",
+// listDir is os.ReadDir that says when dir is no folder.
+func listDir(dir string) ([]os.DirEntry, error) {
+	if fi, err := os.Stat(dir); err != nil {
+		return nil, err
+	} else if !fi.IsDir() {
+		return nil, &fs.PathError{Op: "read", Path: dir, Err: errors.New("not a folder")}
+	}
+	return os.ReadDir(dir)
+}
+
+// walk returns, sorted, regular files under dir named *.jsonl or *.jsonl.zst, skipping names that start with ".",
 // following symbolic links to folders (as glob does) without looping. Paths keep dir as given as their prefix.
 func walk(dir string) ([]string, int, error) {
 	if dir == "" {
 		return nil, 0, os.ErrNotExist
 	}
-	fi, err := os.Stat(dir)
-	if err != nil {
-		return nil, 0, err
-	}
-	if !fi.IsDir() {
-		return nil, 0, &fs.PathError{Op: "read", Path: dir, Err: errNotDir}
-	}
-	if _, err := os.ReadDir(dir); err != nil {
+	if _, err := listDir(dir); err != nil {
 		return nil, 0, err
 	}
 	unreadable := 0
@@ -311,13 +301,9 @@ func walk(dir string) ([]string, int, error) {
 				if err != nil {
 					continue
 				}
-				if fi.IsDir() {
-					rec(p)
-					continue
-				}
 				typ = fi.Mode().Type()
 			}
-			if e.IsDir() {
+			if typ.IsDir() {
 				rec(p)
 			} else if typ.IsRegular() && (strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".jsonl.zst")) {
 				out = append(out, p)
@@ -325,16 +311,12 @@ func walk(dir string) ([]string, int, error) {
 		}
 	}
 	rec(dir)
+	slices.Sort(out)
 	return out, unreadable, nil
 }
 
-var errNotDir = errorString("not a folder")
-
-type errorString string
-
-func (e errorString) Error() string { return string(e) }
-
-// join is os.path.join(a, b) without cleaning a (the reference keeps the folder prefix as written).
+// join is filepath.Join without cleaning a: the cache and the thread ids go by the path, so the folder stays as
+// it was written.
 func join(a, b string) string {
 	if strings.HasSuffix(a, string(os.PathSeparator)) || (runtime.GOOS == "windows" && strings.HasSuffix(a, "/")) {
 		return a + b

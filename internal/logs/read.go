@@ -1,32 +1,34 @@
 // Package logs reads Claude Code transcripts and Codex rollouts (read-only) into per-file records:
-// one thread, its model responses (steps), tool calls, user turns, commits and the events that can
-// precede a cache rewrite. The parsing rules are the ones of the Python reference
-// (the Python reference implementation, not in this repository).
+// one thread, its model responses (steps), tool calls, user turns and the events that can
+// precede a cache rewrite.
 package logs
 
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"errors"
 	"hash"
 	"hash/crc32"
 	"io"
+	"maps"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
+	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 
 	"github.com/klauspost/compress/zstd"
 )
 
 // ReadLines streams the lines of a plain or zstd-compressed (*.zst) JSONL file, calling fn for each line
-// that is a JSON value. Lines are split on "\n" only, a trailing "\r" is removed, invalid UTF-8 is replaced as
-// Python's errors='replace' does, and there is no line-length limit (lines of many MB are normal).
-// stats counts what could not be used. The values' strings do not share memory with the line (handleOwned), so
+// that is a JSON object. Lines are split on "\n" only, a trailing "\r" is removed, invalid UTF-8 is replaced
+// (py.DecodeBytes), and there is no line-length limit (lines of many MB are normal).
+// stats counts what could not be used. The values' strings do not share memory with the line (py.LoadsOwned), so
 // what a parser keeps from a line of many MB does not keep the whole line alive.
 func ReadLines(path string, st *Stats, fn func(v py.Value)) error {
-	return scan(path, func(line []byte) { handleOwned(line, st, fn) })
+	return scan(path, func(line []byte) { handle(line, st, py.LoadsOwned, fn) })
 }
 
 // ReadRawLines calls fn with every line as text (decoded like ReadLines, "\r\n" trimmed, not parsed).
@@ -141,29 +143,22 @@ func (c *countReader) sum() uint32 {
 	return c.h.Sum32()
 }
 
-func handle(line []byte, st *Stats, fn func(v py.Value)) { handleWith(py.Loads, line, st, fn) }
-
-// handleOwned is handle with strings that do not share memory with the line (py.LoadsOwned): what a reader keeps
-// from a line does not keep the line alive.
-func handleOwned(line []byte, st *Stats, fn func(v py.Value)) {
-	handleWith(py.LoadsOwned, line, st, fn)
-}
-
-func handleWith(loads func(string) (py.Value, error), line []byte, st *Stats, fn func(v py.Value)) {
+func handle(line []byte, st *Stats, loads func(string) (py.Value, error), fn func(v py.Value)) {
 	st.line++
 	line = bytes.TrimSuffix(line, []byte("\n"))
 	line = bytes.TrimSuffix(line, []byte("\r"))
 	if len(bytes.TrimSpace(line)) == 0 {
-		st.Blank++ // json.loads('') fails in Python too; nothing to report
+		st.Blank++
 		return
 	}
-	s := py.DecodeBytes(line)
-	v, err := loads(s)
-	if err != nil {
+	switch v, err := loads(py.DecodeBytes(line)); {
+	case err != nil:
 		st.Broken++
-		return
+	case v.K != py.Obj:
+		st.NotObject++
+	default:
+		fn(v)
 	}
-	fn(v)
 }
 
 // Stats counts lines and records that were not used, so they are reported instead of dropped silently.
@@ -185,45 +180,21 @@ func (s *Stats) unknown(kind string) {
 	s.Unknown[kind]++
 }
 
+var knownTypes = map[string]map[string]bool{"claude": claudeTypes, "codex": codexTypes, "agy": agyTypes}
+
 // KnownType says whether this version knows a record type of a tool's logs (Stats.Unknown counts the others).
-func KnownType(tool, typ string) bool {
-	switch tool {
-	case "claude":
-		return claudeTypes[typ]
-	case "codex":
-		return codexTypes[typ]
-	case "agy":
-		return agyTypes[typ]
-	}
-	return false
-}
+func KnownType(tool, typ string) bool { return knownTypes[tool][typ] }
 
 // UnknownKinds are the unknown record types ("tool:type") in a fixed order: by tool (Claude Code, Codex,
 // Antigravity CLI, then any other), then by type, so a line that lists them is the same on every run.
 func (s Stats) UnknownKinds() []string {
-	rank := func(k string) int {
-		t, _, _ := strings.Cut(k, ":")
-		switch t {
-		case "claude":
-			return 0
-		case "codex":
-			return 1
-		case "agy":
-			return 2
-		}
-		return 3
+	rank := func(kind string) int {
+		tool, _, _ := strings.Cut(kind, ":")
+		return config.ToolRank(tool)
 	}
-	out := make([]string, 0, len(s.Unknown))
-	for k := range s.Unknown {
-		out = append(out, k)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if ri, rj := rank(out[i]), rank(out[j]); ri != rj {
-			return ri < rj
-		}
-		return out[i] < out[j]
+	return slices.SortedFunc(maps.Keys(s.Unknown), func(a, b string) int {
+		return cmp.Or(rank(a)-rank(b), strings.Compare(a, b))
 	})
-	return out
 }
 
 // Add merges o into s.

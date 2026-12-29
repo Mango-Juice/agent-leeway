@@ -2,20 +2,16 @@ package report
 
 import (
 	"path/filepath"
-	"sort"
 	"time"
 
 	"github.com/Mango-Juice/agent-leeway/internal/agysetup"
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
 )
 
-// BuildAgySetup makes the Antigravity CLI rows of "Your setup" from the rule files read when the report is made
-// (agysetup.Scan): the largest file against agy's 24,000-byte limit, and the files in rules/ agy drops for want of
-// a known trigger. Per kind, each project is a candidate and your personal files under ~/.gemini one more; the row
-// shows the one furthest over, as the other rows do, every number of a row from that one scope. When no file in
-// rules/ was judged anywhere, the format row stands for the files not judged alone, counted over every scope. A kind
-// nothing was read for gets no row. Only paths and counts are kept. Whether a file is over is said once, by
-// agysetup (File.Over); the rows carry it.
+// BuildAgySetup makes the Antigravity CLI rows from the rule files read when the report is made (agysetup.Scan): the
+// largest file against agy's 24,000-byte limit, and the files in rules/ agy drops for want of a known trigger. Each
+// project is a candidate and your personal files under ~/.gemini one more. When no file in rules/ was judged anywhere,
+// the format row stands for the files not judged alone, over every scope.
 func BuildAgySetup(scopes []agysetup.Scope, home string, now time.Time) []SetupItem {
 	var size, format []SetupItem
 	skipped, judged := 0, 0
@@ -68,51 +64,4 @@ func BuildAgySetup(scopes []agysetup.Scope, home string, now time.Time) []SetupI
 		}
 	}
 	return out
-}
-
-// agyPersonal says the row is of your personal Antigravity CLI files under ~/.gemini (no project).
-func (x *SetupItem) agyPersonal() bool { return x.Tool == "agy" && x.Project == "" }
-
-// OverBy is how many bytes of an Antigravity CLI file agy does not read: the count past its 24,000-byte limit. The
-// count is a lower bound, so this is too ("at least"); 0 for a file not over (Over, as agysetup said it).
-func (x *SetupItem) OverBy() int {
-	if x.Kind != "rulesize" || !x.Over {
-		return 0
-	}
-	return x.N - x.Limit
-}
-
-// worstSetup is the candidate furthest over (or, when none is over, the largest), with the other projects over the
-// line in OverIn: the order BuildSetup shows a row by.
-func worstSetup(items []SetupItem) *SetupItem {
-	if len(items) == 0 {
-		return nil
-	}
-	sort.SliceStable(items, func(i, j int) bool {
-		a, b := items[i], items[j]
-		if a.Over != b.Over {
-			return a.Over
-		}
-		if a.Share != b.Share {
-			return a.Share > b.Share
-		}
-		if a.K != b.K {
-			return a.K > b.K
-		}
-		if a.N != b.N {
-			return a.N > b.N
-		}
-		return a.SeenAt.After(b.SeenAt)
-	})
-	w := items[0]
-	for _, x := range items[1:] {
-		switch {
-		case !x.Over || x.Project == w.Project:
-		case x.Project == "": // your personal files load in every project
-			w.OverIn = append(w.OverIn, "~/.gemini")
-		default:
-			w.OverIn = append(w.OverIn, x.Project)
-		}
-	}
-	return &w
 }

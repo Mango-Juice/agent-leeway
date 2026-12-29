@@ -1,11 +1,12 @@
 # Development
 
-Leeway (`agent-leeway`) is a single Go program. This page covers the layout, building, testing, and how the outputs were checked against the original research implementation.
+Leeway (`agent-leeway`) is a single Go program. This page covers the layout, building, testing, and changing the judging models or rules.
 
 ## Layout
 
 ```
 cmd/agent-leeway/        main (embeds time zone data)
+cmd/genpackages/         writes the Homebrew formula and the Scoop manifest
 internal/logs/           log discovery, streaming line reader (any line length, in-process zstd), Claude Code and
                          Codex parsers, per-file cache keyed by size and modification time
 internal/pipeline/       sessions and prices, per-response waste, origin (direct vs automation), cache-rewrite table
@@ -14,17 +15,23 @@ internal/drift/          rubric, renderer, selection, estimate, CLI preflight, p
                          grouping, summary
 internal/proc/           child process trees: process group on Unix, job object on Windows
 internal/report/         Markdown and HTML report
+internal/advice/         advice catalogue: what to do about each finding, with sources
+internal/agysetup/       size and state of the Antigravity CLI rule files, for "Your setup"
+internal/secrets/        masks credentials in text shown to people
+internal/config/         prices, paths and settings files
 internal/install/        skill install and uninstall
+internal/licenses/       builds THIRD_PARTY_LICENSES.txt
 internal/cli/            commands
 internal/assets/         embedded rubric (v2.2) and SKILL.md template
 internal/messages/       all user-facing text
 internal/meta/           name, version and every release location
-internal/py/             reproductions of the Python behaviors the outputs depend on (see "Parity")
-internal/testfake/       stand-in judge used by tests (no model calls)
+internal/py/             reproductions of the Python behaviors the outputs depend on (see "Test")
+internal/testfake/       stand-in judge and stored outputs used by tests (no model calls)
 skills/agent-leeway/     the published skill (a test keeps it equal to the embedded template)
+site/                    builds the example report site from made-up sessions
 install/                 install.sh (macOS, Linux) and install.ps1 (Windows)
-testdata/                synthetic logs, canned judge answers, reference outputs
-.github/workflows/ci.yml, release.yml, .goreleaser.yaml
+testdata/                synthetic logs, canned judge answers, stored outputs
+.github/workflows/       ci, release, packages (Homebrew, Scoop) and pages (example site)
 ```
 
 **Dependencies outside the Go standard library**
@@ -53,7 +60,10 @@ go build -o agent-leeway ./cmd/agent-leeway
 - the install scripts; a test fails if they disagree with `internal/meta`
 - `.goreleaser.yaml`
 
-**Releases.** Pushing a `v*` tag runs `.github/workflows/release.yml`: the tests, then GoReleaser builds the six archives and `checksums.txt` into a **draft** GitHub Release, then every archive gets a build provenance attestation. The draft is published by hand after review.
+**Releases**
+1. In `CHANGELOG.md`, rename `[Unreleased]` to the version with its date and commit it.
+2. Push a `v*` tag. `release.yml` runs the tests, builds the six archives and `checksums.txt` into a **draft** GitHub Release and attests the build provenance of every archive.
+3. Read the draft and publish it by hand. That starts `packages.yml`, which commits the new Homebrew formula and Scoop manifest, and `pages.yml`, which rebuilds the example site.
 
 **Environment variables for testing and development**
 
@@ -73,58 +83,18 @@ go vet ./...
 go test ./...
 ```
 
-- **No test calls a model.** Judges are stand-ins (`internal/testfake`), installed as fake `claude` and `codex` executables in a PATH folder whose name contains a space. The tests check that:
-  - no prompt text appears on a command line
-  - quotes, `% ^ & | < > !`, newlines, Korean and emoji reach the judge unchanged
-  - budget, usage-limit, failure, timeout and cancel rules hold with concurrent calls
-  - a timeout ends the whole process tree
-- **Log reading** is tested on:
-  - multi-megabyte lines, CRLF, partial and invalid lines, invalid UTF-8
-  - plain and `.zst` twins
-  - long and non-ASCII paths
-- **The install scripts.** `install.sh` is tested against a local fake release, including a checksum mismatch that must install nothing. `install.ps1` is tested on the Windows runners by `.github/scripts/test-install-ps1.ps1`, under Windows PowerShell 5.1 and PowerShell 7. It installs with `irm … | iex` from a local release and checks the installed program, the license files, a user-Path-only change, a checksum mismatch, the skills, and the documented uninstall.
-- **CI.** The CI workflow runs vet and tests on `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `macos-15-intel`, `windows-2025` and `windows-11-arm`, runs the `install.ps1` test on both Windows runners, and cross-builds all six targets. Every action is pinned to a commit SHA, and a test checks this.
+- **No test calls a model.** Judges are stand-ins (`internal/testfake`), installed as fake `claude`, `codex` and `agy` executables in a PATH folder whose name contains a space. `TestProbeRealCLIs` makes one real call per CLI and runs only on request.
+- **The install scripts.** `install.sh` is tested against a local fake release. `install.ps1` is tested on the Windows runners by `.github/scripts/test-install-ps1.ps1`, under Windows PowerShell 5.1 and PowerShell 7.
+- **CI** runs vet and tests on Linux, macOS and Windows (x64 and arm64), runs the `install.ps1` test, builds the example site and cross-builds all six targets.
 
 **Fixtures** (`testdata/`) are fully synthetic. They contain no real session:
-- `testdata/logs/`: Claude Code and Codex logs in English, Korean and Spanish, including compressed Codex files, and Antigravity CLI transcripts (`testdata/logs/agy`).
-- `testdata/judge/`: canned judge answers.
-- `testdata/expected/`: the reference outputs that the Go outputs must equal, including all intermediate tables, leak text and JSON, compare, idle, rendered drift transcripts, the system prompt, estimates, results, the summary and the report files. These were computed with a fixed clock (2026-01-20T00:00Z) in the time zone Asia/Seoul.
+- `logs/`: Claude Code, Codex and Antigravity CLI logs in several languages, including compressed Codex files.
+- `judge/`, `judge-ko/`: canned judge answers.
+- `expected-go/`: the outputs the tests compare with, computed with a fixed clock (2026-01-20T00:00Z) in the time zone Asia/Seoul and with the current prices: transcripts, estimates, results and reports. `go test ./internal/leak ./internal/drift ./internal/cli -update` rewrites them; the report's are written by the `cli` tests. Read the diff before you commit it: an amount that is wrong would be stored as expected. The rules for wasted money are also checked by hand-made sums in `internal/pipeline/waste_test.go`.
+- `rule-cases/`, `false-completion/`, `grouping-check/`: the sets a new judging model or new rules are run on; each has a README.
+- `rubric-v2.1-b636272b.md` is the rubric file v2.1 exactly as validated; `rubric-v2.1-cf92779d.md` is the one bundled with 0.1.0 to 0.3.0, for the tests of an old copy in use.
 
-## Parity with the research implementation
-
-The tool was first written in Python during the research phase. The Go program was checked against that implementation, which serves as an *oracle*. The oracle and its fixture generator belong to the private research record and are not part of this repository. What it produced is here as `testdata/expected/`, and `go test ./...` compares against it.
-
-**Results of the parity gates** (full details in the research record):
-
-| Gate | Synthetic fixtures | One developer's real logs (checked locally; numbers not published) |
-|---|---|---|
-| Reading: every intermediate table, row by row | 13/13 tables equal | 13/13 equal over a 61-day file set |
-| Leak: counts exact, amounts within 1e-6 | text and JSON outputs byte-identical | 30-day window: text byte-identical, JSON 0 differences |
-| Drift: transcripts byte-identical; cached judgments replayed | all rendered sessions, estimates, records, summary and reports byte-identical | 339 cached judgments: 0 verdict mismatches |
-| Build | all six targets build with `CGO_ENABLED=0` | — |
-
-**How the Python behaviors are reproduced.** Python semantics that affect output each have a helper in `internal/py` and a test:
-- string length in code points, not bytes
-- `json.dumps` and `repr` spellings
-- `str.format`
-- Python's and numpy's rounding
-- Unicode `\s` and `\d`
-- `errors='replace'` decoding of invalid UTF-8
-
-**Prices.** The parity tests run with the reference's frozen prices. The program's default prices differ on purpose: they are the current list prices from the providers' price pages (`internal/assets/prices.json`, with source and date per row; `agent-leeway prices`), which put Codex amounts several times higher. Outputs at the default prices are pinned by Go-written expected files in `testdata/expected-go/`.
-
-**Where Go deliberately differs** (under the reference's prices, none changed a number on the fixtures or on the real logs):
-- Codex `archived_sessions` are read (turn off with `--no-archived`).
-- Plain/`.zst` twins are matched case-insensitively on Windows.
-- Broken or unknown log lines are skipped and **counted**, not silently dropped.
-- Local time follows daylight saving.
-- Symbolic-link loops are guarded.
-- Judge calls run concurrently, with a per-call timeout and whole-tree cancellation.
-- Windows is supported.
-
-**When behavior changes on purpose**, the expected outputs in `testdata/expected/` must be regenerated from the Go program, or the affected comparisons retired. The Python oracle is not maintained further.
-
-**Real CLIs.** Judge calls are tested against stand-ins built from the same output formats. One fixed probe call per real CLI, with no session content, confirmed that `claude` and `codex` accept the lock-down flags and that neither used a tool (`TestProbeRealCLIs`, run only on request). The v2.1 reproducibility run then made 60 real judge calls with this program (claude 2.1.329, codex-cli 0.171.0). Every call accepted the flags, stayed one turn with no tool use, and parsed with 0 schema problems ([validation.md](validation.md) §1.7).
+The program was ported from a Python research implementation that is not in this repository. `internal/py` reproduces the Python behaviors the outputs depend on: string length in code points, `json.dumps`, `repr` and `str.format` spellings, Python's and numpy's rounding, Unicode `\s` and `\d`, and `errors='replace'` decoding.
 
 ## Judging models
 
@@ -140,10 +110,10 @@ The tool was first written in Python during the research phase. The Go program w
 
 ## Changing the rules
 
-The version id of the rules is a hash of the whole rubric file and `TaskRevision` (`internal/drift/rubric.go`), so every edit of either gives a new one.
+The version id of the rules is a hash of the whole rubric file and `TaskRevision` (`internal/drift/prompt.go`), so every edit of either gives a new one.
 1. Edit `internal/assets/rubric.md`, copy it to `docs/rubric.md`, and raise `TaskRevision` when `const Task` or the transcript changes. The names and values of S1–S10 are part of each stored result's settings: a reworded row makes every stored judgment count as made with other settings.
 2. Run `testdata/rule-cases` (44 made-up sessions, mistakes and counter-cases for each rule; its README says how to count) and `testdata/false-completion` with the judging model, then the public validation subset.
-3. Decide which stored judgments still count, set `CurrentRules` and make `earlierRules` the list of their ids, both in `internal/drift/carry.go` (whoever is on the list counts for the new rules, so go through all of it), and update the text hash in `rubric_judged_text_test.go`. Tests fail until both are done. Add the new id to `publishedRules` in `earlier_rules_test.go` too, and take none out that was published: the test there fails when judgments of a published version would be judged again. In `internal/assets/judges.json`, add the version ("v2.3") to `rules` of each model that passed with it; the report marks the others as not measured with it. An id that is not listed is judged again, at the user's cost. Whenever `TaskRevision` changes, also decide which revisions count for the new one (`countsForRevision`): that is what keeps the results of users who have a rubric file of their own.
+3. Decide which stored judgments still count, set `CurrentRules` and make `earlierRules` the list of their ids, both in `internal/drift/rules_version.go` (whoever is on the list counts for the new rules, so go through all of it), and update the text hash in `rubric_judged_text_test.go`. Tests fail until both are done. Add the new id to `publishedRules` in `earlier_rules_test.go` too, and take none out that was published: the test there fails when judgments of a published version would be judged again. In `internal/assets/judges.json`, add the version ("v2.3") to `rules` of each model that passed with it; the report marks the others as not measured with it. An id that is not listed is judged again, at the user's cost. Whenever `TaskRevision` changes, also decide which revisions count for the new one (`countsForRevision`): that is what keeps the results of users who have a rubric file of their own.
 
 ## Stand-in judge and fixed clock
 

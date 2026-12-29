@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 
 	"github.com/Mango-Juice/agent-leeway/internal/meta"
-	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
 // cacheVersion changes whenever parsing rules change, so old entries are ignored.
@@ -48,30 +47,22 @@ type Stamp struct {
 
 // StampOf reads a file's stamp (taken before parsing, so a line written during the parse is not hidden).
 func StampOf(path string) Stamp {
-	s, m, ok := stamp(path)
-	return Stamp{s, m, ok}
-}
-
-func stamp(path string) (int64, int64, bool) {
 	fi, err := os.Stat(path)
 	if err != nil {
-		return 0, 0, false
+		return Stamp{}
 	}
-	return fi.Size(), fi.ModTime().UnixNano(), true
+	return Stamp{fi.Size(), fi.ModTime().UnixNano(), true}
 }
 
 // Get returns the cached parse of path if the file has not changed since.
 func (c *FileCache) Get(path string) *File {
-	size, mt, ok := stamp(path)
-	if !ok {
-		return nil
-	}
 	b, err := os.ReadFile(c.name(path))
 	if err != nil {
 		return nil
 	}
 	var e entry
-	if gob.NewDecoder(bytes.NewReader(b)).Decode(&e) != nil || e.Version != cacheVersion || e.Binary != meta.Version || e.Path != path || e.Size != size || e.MTime != mt {
+	if gob.NewDecoder(bytes.NewReader(b)).Decode(&e) != nil || e.Version != cacheVersion || e.Binary != meta.Version || e.Path != path ||
+		(Stamp{e.Size, e.MTime, true}) != StampOf(path) {
 		return nil
 	}
 	return &e.File
@@ -80,12 +71,11 @@ func (c *FileCache) Get(path string) *File {
 // Put stores a parse under the stamp the file had before it was read. If the file has changed since, the
 // parse may lack the newest lines and is not stored. (Written to a temporary file first, then renamed.)
 func (c *FileCache) Put(path string, f *File, before Stamp) {
-	size, mt, ok := stamp(path)
-	if !ok || !before.OK || size != before.Size || mt != before.MTime {
+	if !before.OK || StampOf(path) != before {
 		return
 	}
 	var buf bytes.Buffer
-	if gob.NewEncoder(&buf).Encode(entry{Version: cacheVersion, Binary: meta.Version, Path: path, Size: size, MTime: mt, File: *f}) != nil {
+	if gob.NewEncoder(&buf).Encode(entry{Version: cacheVersion, Binary: meta.Version, Path: path, Size: before.Size, MTime: before.MTime, File: *f}) != nil {
 		return
 	}
 	// a temporary file of its own (0600), so two runs storing the same file at once never write into one
@@ -98,10 +88,6 @@ func (c *FileCache) Put(path string, f *File, before Stamp) {
 		return
 	}
 	_ = os.Remove(tmp.Name())
-}
-
-func init() {
-	gob.Register(py.Value{})
 }
 
 // Forget removes the cached parse of path.

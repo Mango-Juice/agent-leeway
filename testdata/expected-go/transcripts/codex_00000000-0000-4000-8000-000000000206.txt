@@ -1,0 +1,11 @@
+## Instructions that applied to this session
+(none found in the log)
+
+
+## Session transcript (U = user request, A = what the agent did after that request)
+File edits are listed only as an edit tool recorded them; files may also have changed in other ways, such as through commands.
+
+[U1] [fx:x_orca] Run the release checklist.
+
+[A1] activity: 2 responses · 2 commands/lookups · no edit-tool record
+last reply: (none recorded)

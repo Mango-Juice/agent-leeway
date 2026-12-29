@@ -16,8 +16,9 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
+
+	"github.com/Mango-Juice/agent-leeway/internal/config"
 )
 
 // Limit is agy's per-file limit: "Antigravity truncates any single rule file that exceeds 24,000 bytes (after
@@ -84,26 +85,12 @@ func Scan(dirs []Dir, home string) []Scope {
 		return nil
 	}
 	leftOut := false
-	for i, d := range dirs {
-		if i >= maxDirs {
-			break
-		}
-		if fi, err := os.Stat(d.Path); err != nil || !fi.IsDir() {
+	for _, d := range dirs[:min(len(dirs), maxDirs)] {
+		if !config.IsDir(d.Path) {
 			continue
 		}
 		levels, root := walkUp(d.Path, home)
-		skip := false
-		for _, lv := range levels {
-			for _, a := range agentsDirs {
-				if hasManifest(filepath.Join(lv, a)) {
-					skip = true
-				}
-			}
-		}
-		if p, ok := personalDir(root); !ok || p != "" && exists(p) {
-			skip = true // a personal folder overrides the project's own items by name
-		}
-		if skip {
+		if rearranged(levels, root) {
 			leftOut = true
 			continue
 		}
@@ -112,9 +99,9 @@ func Scan(dirs []Dir, home string) []Scope {
 			r.instr(&sc, lv)
 			// .agents/rules/ and its legacy name .agent/rules/ (the docs name both); the legacy folder only when there
 			// is no .agents/ beside it, as which one wins is not documented
-			if isDir(filepath.Join(lv, ".agents")) {
+			if config.IsDir(filepath.Join(lv, ".agents")) {
 				r.rules(&sc, filepath.Join(lv, ".agents", "rules"), lv)
-			} else if isDir(filepath.Join(lv, ".agent")) {
+			} else if config.IsDir(filepath.Join(lv, ".agent")) {
 				r.rules(&sc, filepath.Join(lv, ".agent", "rules"), lv)
 			}
 		}
@@ -130,6 +117,20 @@ func Scan(dirs []Dir, home string) []Scope {
 		}
 	}
 	return out
+}
+
+// rearranged says something may change which rules a project loads: a manifest at any level, or a personal folder (it
+// overrides the project's own items by name).
+func rearranged(levels []string, root string) bool {
+	for _, lv := range levels {
+		for _, a := range agentsDirs {
+			if hasManifest(filepath.Join(lv, a)) {
+				return true
+			}
+		}
+	}
+	p, ok := personalDir(root)
+	return !ok || p != "" && exists(p)
 }
 
 // hasManifest says a folder holds a rules.json (any entry of that name: a broken one may still be read by agy).
@@ -160,15 +161,7 @@ func personalDir(root string) (string, bool) {
 		return "", false
 	}
 	if strings.Contains(dir, "{user}") {
-		u := os.Getenv("USER")
-		if runtime.GOOS == "windows" {
-			u = os.Getenv("USERNAME")
-		}
-		if u == "" {
-			if cu, err := user.Current(); err == nil {
-				u = filepath.Base(cu.Username)
-			}
-		}
+		u := userName()
 		if u == "" {
 			return "", false
 		}
@@ -180,39 +173,39 @@ func personalDir(root string) (string, bool) {
 	return dir, true
 }
 
+func userName() string {
+	key := "USER"
+	if runtime.GOOS == "windows" {
+		key = "USERNAME"
+	}
+	if u := os.Getenv(key); u != "" {
+		return u
+	}
+	if u, err := user.Current(); err == nil {
+		return filepath.Base(u.Username)
+	}
+	return ""
+}
+
 // walkUp is the folders agy reads from a workspace folder: up to the repository root (a folder holding .git, a
 // folder or a worktree's file), or the folder alone outside a repository. It never goes above home, and gives up
 // after maxLevels. root is the top folder (the base for the paths shown).
 func walkUp(dir, home string) (levels []string, root string) {
 	dir = filepath.Clean(dir)
-	homeC := ""
-	if home != "" {
-		homeC = filepath.Clean(home)
-	}
 	var up []string
-	for d, n := dir, 0; n < maxLevels; n++ {
+	for d := dir; len(up) < maxLevels; d = filepath.Dir(d) {
 		up = append(up, d)
 		if exists(filepath.Join(d, ".git")) {
 			return up, d
 		}
-		p := filepath.Dir(d)
-		if p == d || d == homeC {
+		if d == filepath.Dir(d) || home != "" && d == filepath.Clean(home) {
 			break
 		}
-		d = p
 	}
 	return []string{dir}, dir
 }
 
-// within says p is base or inside it.
-func within(p, base string) bool {
-	rel, err := filepath.Rel(base, p)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
-}
-
 func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
-
-func isDir(p string) bool { fi, err := os.Stat(p); return err == nil && fi.IsDir() }
 
 type reader struct{ opens int }
 
@@ -224,15 +217,10 @@ func (r *reader) read(p, base string) ([]byte, bool) {
 		return nil, false
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
-		t, err := filepath.EvalSymlinks(p)
-		if err != nil {
-			return nil, false
-		}
-		b, err := filepath.EvalSymlinks(base)
-		if err != nil || !within(t, b) {
+		if !config.LinksWithin(p, base) {
 			return nil, false // a link out of its folder: agy may not follow it
 		}
-		if fi, err = os.Stat(t); err != nil {
+		if fi, err = os.Stat(p); err != nil {
 			return nil, false
 		}
 	}
@@ -241,10 +229,7 @@ func (r *reader) read(p, base string) ([]byte, bool) {
 	}
 	r.opens++
 	b, err := os.ReadFile(p)
-	if err != nil || len(b) > maxFileBytes {
-		return nil, false
-	}
-	return b, true
+	return b, err == nil
 }
 
 // instr reads the instruction files in dir (AGENTS.md, GEMINI.md: no frontmatter, always loaded), whole. Only an
@@ -271,7 +256,7 @@ func (r *reader) instr(sc *Scope, dir string) {
 // CLI's prompt (always_on, glob): a manual rule is never loaded by the CLI ("The Antigravity CLI doesn't support
 // rule mentions") and a model_decision rule is read by the agent on demand.
 func (r *reader) rules(sc *Scope, dir, base string) {
-	ents, err := os.ReadDir(dir)
+	ents, err := os.ReadDir(dir) // in name order
 	if err != nil {
 		return
 	}
@@ -287,12 +272,9 @@ func (r *reader) rules(sc *Scope, dir, base string) {
 		}
 		names = append(names, n)
 	}
-	sort.Strings(names)
-	if len(names) > maxRulesFiles {
-		sc.Skipped += len(names) - maxRulesFiles
-		names = names[:maxRulesFiles]
-	}
-	for _, n := range names {
+	kept := min(len(names), maxRulesFiles)
+	sc.Skipped += len(names) - kept
+	for _, n := range names[:kept] {
 		p := filepath.Join(dir, n)
 		b, ok := r.read(p, base)
 		if !ok {

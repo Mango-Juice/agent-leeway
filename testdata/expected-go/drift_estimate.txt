@@ -1,0 +1,3 @@
+  claude:opus: 8 sessions, estimated $1.94 (at least $0.243 per session: the validation-run average)
+  codex:gpt-6.2-astra: 3 sessions, estimated $0.62 (at least $0.208 per session: the validation-run average)
+  Estimated total $2.57 at API list prices, billed to whatever account the CLI is logged in with (plan quota on a subscription, money on an API key), budget cap $5.00

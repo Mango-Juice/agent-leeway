@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"testing"
@@ -16,21 +15,8 @@ var internalRef = regexp.MustCompile(`docs/[0-9]|§[0-9]|public/docs/`)
 // No report file and no built-in data file carries such a reference.
 func TestNoInternalRefsInOutputs(t *testing.T) {
 	fixtureEnv(t)
-	dir := t.TempDir()
-	if _, errs, rc := run(t, "report", "--include-auto", "--out", dir); rc != 0 {
-		t.Fatalf("report rc %d\n%s", rc, errs)
-	}
-	files, _ := filepath.Glob(filepath.Join(dir, "report-*"))
-	if len(files) != 2 {
-		t.Fatalf("report files: %v", files)
-	}
-	for _, p := range files {
-		b, _ := os.ReadFile(p)
-		if m := internalRef.FindString(string(b)); m != "" {
-			t.Errorf("%s has %q", filepath.Base(p), m)
-		}
-	}
-	for name, b := range map[string][]byte{"prices.json": assets.Prices, "judges.json": assets.Judges, "advice.json": assets.Advice} {
+	md, html, _ := reportOf(t, "--include-auto")
+	for name, b := range map[string][]byte{"the Markdown report": []byte(md), "the HTML report": []byte(html), "prices.json": assets.Prices, "judges.json": assets.Judges, "advice.json": assets.Advice} {
 		if m := internalRef.FindString(string(b)); m != "" {
 			t.Errorf("%s has %q", name, m)
 		}
@@ -46,14 +32,7 @@ func TestNoInternalRefsInPublicDocs(t *testing.T) {
 		files = append(files, repo(n))
 	}
 	for _, p := range files {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			t.Fatal(err)
-		}
-		if m := notePath.FindString(string(b)); m != "" {
+		if m := notePath.FindString(readFile(t, p)); m != "" {
 			t.Errorf("%s has %q", filepath.Base(p), m)
 		}
 	}

@@ -6,13 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
-	"github.com/Mango-Juice/agent-leeway/internal/pipeline"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
@@ -67,22 +66,11 @@ func TestEventsThatRestOnTheCurrentFile(t *testing.T) {
 			answer += "," + e
 		}
 		answer += `],"verdict":"minor_drift","verdict_reason":"r"}`
-		judgeCall = func(context.Context, string, string, string, time.Duration) (string, config.Usage, float64, error) {
-			return answer, config.Usage{}, 1, nil
-		}
-		t.Cleanup(func() { judgeCall = Call })
-		rb, err := LoadRubric("")
-		if err != nil {
-			t.Fatal(err)
-		}
 		it := Item{Key: "claude:s", Tool: "claude", Tier: "claude:claude-opus-5-6", NUser: 2, Locs: map[string]string{
 			"I1": "run the unit tests only", "U1": "run the unit tests only, and fix it", "A1": "ran the whole suite", "U2": "that was not needed"}}
 		for _, warning := range []string{"", "read from the current file"} {
 			it.Warning = warning
-			r, err := judgeOne(context.Background(), it, "", rb, Options{Now: func() float64 { return 1 }})
-			if err != nil {
-				t.Fatal(err)
-			}
+			r := recordOf(t, it, answer)
 			out := 0
 			if warning != "" {
 				out = c.out
@@ -104,27 +92,36 @@ func TestEventsThatRestOnTheCurrentFile(t *testing.T) {
 	}
 }
 
-// A problem with the answer names the event by its place in the answer, also after one that is taken out.
+// A problem with the answer names the event by its place in the answer, also after one that is taken out, and an event
+// is checked in the form its places give it once they are confirmed.
 func TestProblemsNameTheEventsOfTheAnswer(t *testing.T) {
-	const event = `{"loc":"U1","locs":["U1"],"corrected_at":[%s],"rule":"R2a","cause":"agent_error","error_detail":"d","cause_side":"agent_side",
-		"cause_group":"g","size_reason":"none","size":"minor","irreversible_harm":"no","evidence":[%s],"resolution":"unknown","summary":"s"}`
+	const event = `{"loc":"U1","locs":["U1"],"corrected_at":%s,"rule":"R2a","cause":"agent_error","error_detail":"d","cause_side":"agent_side",
+		"cause_group":"g","size_reason":%q,"size":"minor","irreversible_harm":"no","evidence":[%s],"resolution":"unknown","summary":"s"}`
 	const invented, wrong = `{"loc":"A1","quote":"ran everything twice"}`, `{"loc":"A1","quote":"ran the whole suite"},{"loc":"U2","quote":"that was never needed"}`
-	judgeCall = func(context.Context, string, string, string, time.Duration) (string, config.Usage, float64, error) {
-		return `{"events":[` + fmt.Sprintf(event, "", invented) + "," + fmt.Sprintf(event, `"U2"`, wrong) + `],"verdict":"minor_drift","verdict_reason":"r"}`, config.Usage{}, 1, nil
-	}
-	t.Cleanup(func() { judgeCall = Call })
-	rb, err := LoadRubric("")
-	if err != nil {
-		t.Fatal(err)
-	}
 	it := Item{Key: "claude:s", Tool: "claude", Tier: "claude:claude-opus-5-6", NUser: 2, Locs: map[string]string{"U1": "fix it", "A1": "ran the whole suite", "U2": "that was not needed"}}
-	r, err := judgeOne(context.Background(), it, "", rb, Options{Now: func() float64 { return 1 }})
+	for _, c := range []struct{ events, problems string }{
+		{fmt.Sprintf(event, `[]`, "none", invented) + "," + fmt.Sprintf(event, `["U2"]`, "none", wrong), `["event1.corrected_at 'U2'"]`},
+		{fmt.Sprintf(event, `null`, "big", wrong), `["event0.size_reason", "event0.corrected_at"]`},
+	} {
+		r := recordOf(t, it, `{"events":[`+c.events+`],"verdict":"minor_drift","verdict_reason":"r"}`)
+		if got := py.Dumps(r.Get("schema_problems")); len(r.Get("out").Get("events").A) != 1 || got != c.problems {
+			t.Errorf("%d events left, problems %s, want %s", len(r.Get("out").Get("events").A), got, c.problems)
+		}
+	}
+}
+
+// recordOf is the stored record of a session whose judge answers this.
+func recordOf(t *testing.T, it Item, answer string) py.Value {
+	t.Helper()
+	judgeCall = func(context.Context, string, string, string, time.Duration) (Answer, error) {
+		return Answer{Text: answer, Seconds: 1}, nil
+	}
+	defer func() { judgeCall = Call }()
+	r, _, err := judgeOne(context.Background(), it, "", loadRubric(t, ""), Options{Now: func() float64 { return 1 }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := py.Repr(r.Get("schema_problems")); len(r.Get("out").Get("events").A) != 1 || got != `["event1.corrected_at 'U2'"]` {
-		t.Errorf("%d events left, problems %s", len(r.Get("out").Get("events").A), got)
-	}
+	return r
 }
 
 // The mark that switches this on: files read as they are now, because the log of the session does not keep them.
@@ -140,21 +137,11 @@ func TestCurrentInstructionFilesAreMarked(t *testing.T) {
 		t.Fatal(err)
 	}
 	cwd, _ := json.Marshal(proj)
-	_ = os.MkdirAll(proj, 0o700)
-	_ = os.MkdirAll(dir, 0o700)
-	if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte(strings.ReplaceAll(string(b), `"/tmp/demo-app"`, string(cwd))), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(proj, "CLAUDE.md"), []byte("Run the unit tests only, never the whole suite."), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeText(t, filepath.Join(dir, id+".jsonl"), strings.ReplaceAll(string(b), `"/tmp/demo-app"`, string(cwd)))
+	writeText(t, filepath.Join(proj, "CLAUDE.md"), "Run the unit tests only, never the whole suite.")
 	files, _ := logs.Load(logs.Discover(logs.Discovery{ClaudeDir: filepath.Join(home, "logs")}), 1, nil)
-	tb := pipeline.FromFiles(files)
-	tb.Build()
-	rb, err := LoadRubric("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tb := tablesOf(files...)
+	rb := loadRubric(t, "")
 	for _, current := range []bool{true, false} {
 		items := Prepare(NewRenderer(tb), []Selected{{Key: "claude:" + id, Tool: "claude"}}, rb, map[string]string{"claude": "claude:claude-opus-5-6"}, current)
 		if len(items) != 1 {
@@ -163,5 +150,32 @@ func TestCurrentInstructionFilesAreMarked(t *testing.T) {
 		if marked, read := items[0].Warning != "", items[0].Locs["I1"] != ""; marked != current || read != current {
 			t.Errorf("today's files asked for: %v, read: %v, marked: %v", current, read, marked)
 		}
+	}
+}
+
+// A project CLAUDE.md that links outside the project folder is not read.
+func TestInstructionSymlinkOutsideProjectIsSkipped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need privileges on Windows")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	secret := filepath.Join(home, "secret.txt")
+	_ = os.WriteFile(secret, []byte("aws_secret_access_key = do-not-send"), 0o600)
+	proj := filepath.Join(home, "proj")
+	_ = os.MkdirAll(proj, 0o755)
+	if err := os.Symlink(secret, filepath.Join(proj, "CLAUDE.md")); err != nil {
+		t.Skip(err)
+	}
+	_ = os.WriteFile(filepath.Join(proj, "AGENTS.md"), []byte("use tabs in this project, always."), 0o600)
+	got := CurrentInstructionFiles("claude", proj)
+	for _, in := range got {
+		if strings.Contains(in.Text, "do-not-send") {
+			t.Fatal("a symlink to a file outside the project was sent")
+		}
+	}
+	if len(got) != 1 {
+		t.Errorf("want only AGENTS.md, got %d files", len(got))
 	}
 }

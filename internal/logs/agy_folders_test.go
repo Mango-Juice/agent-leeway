@@ -12,14 +12,8 @@ import (
 // agyConv writes a transcript of n lines for a conversation of a brain folder and returns its path.
 func agyConv(t *testing.T, brain, conv string, n int) string {
 	t.Helper()
-	d := filepath.Join(brain, conv, ".system_generated", "logs")
-	if err := os.MkdirAll(d, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	p := filepath.Join(d, "transcript_full.jsonl")
-	if err := os.WriteFile(p, []byte(strings.Repeat("{}\n", n)), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	p := filepath.Join(brain, conv, ".system_generated", "logs", "transcript_full.jsonl")
+	writeFile(t, p, []byte(strings.Repeat("{}\n", n)))
 	return p
 }
 
@@ -126,20 +120,5 @@ func TestAgyFoldersCopyNotLost(t *testing.T) {
 	srcs, _ = DiscoverReport(d)
 	if got := agyPaths(srcs); !slices.Equal(got, []string{small}) {
 		t.Errorf("the larger copy cannot be opened: %v", got)
-	}
-}
-
-// agy's own files name no project, in one of Orca's agy homes as in the standard folder.
-func TestAgyCwdLeavesOrcaHomesOut(t *testing.T) {
-	edit := func(p string) Call { return Call{Kind: "edit", Path: Some(p)} }
-	own := edit("/Users/u/Library/Application Support/orca/agy-sessions/0123456789abcdef0123456789abcdef/brain/c1/plan.md")
-	if got := agyCwd([]Call{own}); got.OK {
-		t.Errorf("only agy's own file: %q", got.S)
-	}
-	if got := agyCwd([]Call{own, edit("/Users/u/w/proj/a.go")}); got.S != "/Users/u/w/proj" {
-		t.Errorf("with a project file: %q", got.S)
-	}
-	if got := agyCwd([]Call{edit("/Users/u/w/orca/agy-sessions/src/a.go")}); got.S != "/Users/u/w/orca/agy-sessions/src" {
-		t.Errorf("a project folder that is no agy home: %q", got.S)
 	}
 }

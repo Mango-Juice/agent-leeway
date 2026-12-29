@@ -3,51 +3,54 @@ package advice
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Mango-Juice/agent-leeway/internal/assets"
 )
 
 var ids = []string{"leak.long_break", "leak.mid_switch", "leak.let_repeat", "leak.no_map", "leak.big_output", "leak.automation",
 	"drift.RESERVED", "drift.FALSE_DONE", "drift.ASKED_ONLY", "drift.BROKE_SAID.chat", "drift.BROKE_SAID.file", "drift.MISTAKE", "drift.PROMPT"}
 
+var date = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+
+// checkTool is what every tool's advice has: a known basis, whole sources and
+// both languages.
+func checkTool(t *testing.T, where string, a ToolAdvice, bases ...string) {
+	t.Helper()
+	if !slices.Contains(bases, a.Basis) {
+		t.Errorf("%s: basis %q", where, a.Basis)
+	}
+	if len(a.Sources) == 0 {
+		t.Errorf("%s: no source", where)
+	}
+	for _, s := range a.Sources {
+		if !date.MatchString(s.Read) || strings.TrimSpace(s.Claim) == "" || s.URL == "" || s.Title == "" {
+			t.Errorf("%s: incomplete source %+v", where, s)
+		}
+	}
+	for _, lang := range []string{"en", "ko"} {
+		if a.Action[lang] == "" || a.Instruction != nil && a.Instruction[lang] == "" {
+			t.Errorf("%s: no %s text", where, lang)
+		}
+	}
+}
+
 func TestCatalogueComplete(t *testing.T) {
 	t.Parallel()
 	c := Builtin()
-	date := regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	for _, id := range ids {
 		e := c.Get(id)
 		if e == nil {
 			t.Fatalf("missing %s", id)
 		}
 		for _, tool := range []string{"claude", "codex"} {
-			a, ok := e.Tools[tool]
-			if !ok {
-				t.Fatalf("%s: no %s advice", id, tool)
-			}
-			switch a.Basis {
-			case "official", "study", "ours", "heuristic":
-			default:
-				t.Errorf("%s/%s: basis %q", id, tool, a.Basis)
-			}
-			if len(a.Sources) == 0 {
-				t.Errorf("%s/%s: no source", id, tool)
-			}
-			for _, s := range a.Sources {
-				if !date.MatchString(s.Read) || strings.TrimSpace(s.Claim) == "" || s.URL == "" || s.Title == "" {
-					t.Errorf("%s/%s: incomplete source %+v", id, tool, s)
-				}
-			}
-			for _, lang := range []string{"en", "ko"} {
-				if a.Action[lang] == "" {
-					t.Errorf("%s/%s: no %s action", id, tool, lang)
-				}
-				if a.Instruction != nil && a.Instruction[lang] == "" {
-					t.Errorf("%s/%s: no %s instruction", id, tool, lang)
-				}
-			}
+			checkTool(t, id+"/"+tool, e.Tools[tool], "official", "study", "ours", "heuristic")
 		}
 	}
 }
@@ -63,12 +66,9 @@ func TestActionsArePlainSentences(t *testing.T) {
 				if m := jargon.FindString(s); m != "" {
 					t.Errorf("%s/%s/%s: setting or command %q in the sentence; put it in how", e.ID, tool, lang, m)
 				}
-				end := strings.TrimRight(s, " ")
-				if !strings.HasSuffix(end, ".") {
+				body, whole := strings.CutSuffix(strings.TrimRight(s, " "), ".")
+				if !whole || strings.Contains(body, ". ") || strings.Contains(s, "; ") {
 					t.Errorf("%s/%s/%s: not one full sentence: %q", e.ID, tool, lang, s)
-				}
-				if strings.Count(strings.TrimSuffix(end, "."), ". ") > 0 || strings.Contains(s, "; ") {
-					t.Errorf("%s/%s/%s: more than one sentence: %q", e.ID, tool, lang, s)
 				}
 				if utf8.RuneCountInString(s) > 200 {
 					t.Errorf("%s/%s/%s: too long", e.ID, tool, lang)
@@ -112,7 +112,6 @@ func TestOverrideAndStale(t *testing.T) {
 func TestAgyCatalogue(t *testing.T) {
 	t.Parallel()
 	c := Builtin()
-	date := regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	how := map[string]bool{"/clear": true, "~/.gemini/GEMINI.md": true, "GEMINI.md": true, "/compact": true, "agy -p": true,
 		"permissions.ask (~/.gemini/antigravity-cli/settings.json)": true, "/permissions": true, "Shift+Tab": true, "/plan": true,
 		"/learn": true, "/context": true, "permissions.deny (~/.gemini/antigravity-cli/settings.json)": true, ".agents/hooks.json": true,
@@ -133,16 +132,9 @@ func TestAgyCatalogue(t *testing.T) {
 			continue
 		}
 		n++
-		switch a.Basis {
-		case "official", "heuristic":
-		default:
-			t.Errorf("%s: basis %q", e.ID, a.Basis)
-		}
+		checkTool(t, e.ID+"/agy", a, "official", "heuristic")
 		own := false
 		for _, s := range a.Sources {
-			if !date.MatchString(s.Read) || strings.TrimSpace(s.Claim) == "" || s.Title == "" {
-				t.Errorf("%s: incomplete source %+v", e.ID, s)
-			}
 			switch {
 			case strings.HasPrefix(s.URL, "https://antigravity.google/docs/") && strings.HasPrefix(s.Title, "Antigravity docs: "):
 				own = true
@@ -158,13 +150,6 @@ func TestAgyCatalogue(t *testing.T) {
 		if !own {
 			t.Errorf("%s: no Antigravity docs source", e.ID)
 		}
-		var text []string
-		for _, lang := range []string{"en", "ko"} {
-			if a.Action[lang] == "" || (a.Instruction != nil && a.Instruction[lang] == "") {
-				t.Errorf("%s: no %s text", e.ID, lang)
-			}
-			text = append(text, a.Action[lang], a.Instruction[lang])
-		}
 		// a file in rules/ is the rule file (setup.instr, setup.rulefmt); GEMINI.md is the instruction file
 		if e.ID != "setup.instr" && e.ID != "setup.rulefmt" && (strings.Contains(a.Action["ko"], "규칙 파일") || strings.Contains(a.Action["en"], "rule file")) {
 			t.Errorf("%s: GEMINI.md is the instruction file: %q", e.ID, a.Action["ko"])
@@ -173,9 +158,8 @@ func TestAgyCatalogue(t *testing.T) {
 			if !how[h] {
 				t.Errorf("%s: how %q is not a checked agy step", e.ID, h)
 			}
-			text = append(text, h)
 		}
-		for _, x := range text {
+		for _, x := range append([]string{a.Action["en"], a.Action["ko"], a.Instruction["en"], a.Instruction["ko"]}, a.How...) {
 			if m := other.FindString(x); m != "" {
 				t.Errorf("%s: %q in %q", e.ID, m, x)
 			}
@@ -183,5 +167,20 @@ func TestAgyCatalogue(t *testing.T) {
 	}
 	if n != len(c.Entries)-1 {
 		t.Errorf("%d agy texts for %d entries", n, len(c.Entries))
+	}
+}
+
+// The built-in catalogue has no "setting" example (no report showed one); a user's advice.json that still has one
+// reads as before, the field ignored.
+func TestUserSettingIsIgnored(t *testing.T) {
+	t.Parallel()
+	builtin := string(assets.Advice)
+	user := strings.Replace(builtin, `"basis": "`, `"setting": {"label": {"en": "x", "ko": "x"}, "file": ".claude/settings.json", "syntax": "json", "text": "{}"}, "basis": "`, 1)
+	if strings.Contains(builtin, `"setting"`) || user == builtin {
+		t.Fatal(`the built-in advice.json has a "setting" example, or no place for one`)
+	}
+	c, err := Parse([]byte(user))
+	if err != nil || !reflect.DeepEqual(c.Entries, Builtin().Entries) {
+		t.Fatalf("the user catalogue reads differently: %v", err)
 	}
 }

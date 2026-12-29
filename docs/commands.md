@@ -39,13 +39,13 @@ Every command prints its options with `-h`.
 | `--dry-run` | Show which sessions would be judged and the estimate. Sends nothing |
 | `--write-inputs DIR` | Write the exact judge input of each session, and the system prompt, to read before agreeing |
 | `--recheck` | Check sessions again with the current model and rules, even if another model or earlier rules already judged them. What this model already judged with these rules is left out. By default a session is checked once |
-| `--debug-log` | Write a diagnostics file of the judge calls under the cache folder (`debug/judge-<time>.log`): the CLI and its version, the exact arguments, exit status, the last lines of stderr, and the type of each output event with any error message. It holds no prompt, no session text and no answer; the home folder is shown as `~`, and e-mail addresses and secrets are replaced, so it is safe to attach to an issue. Verbose-logging variables such as `RUST_LOG` are cleared for judge calls. The path is printed. `LEEWAY_DEBUG=1` does the same. When a run fails without it, the last line suggests it |
+| `--debug-log` | Write a diagnostics file of the judge calls under the cache folder (`debug/judge-<time>.log`): the CLI and its version, arguments, exit status, the last lines of stderr and the type of each output event. It holds no prompt, session text or answer, and the home folder, e-mail addresses and secrets are masked, so it is safe to attach to an issue. `LEEWAY_DEBUG=1` does the same |
 | `--yes` | Skip the confirmation (needed when there is no terminal) |
-| `--max-sessions 50` | Judge at most this many sessions not judged yet, most recent first. `0` = all in the window. The conversation that runs the command (asked from Claude Code, Codex or the Antigravity CLI) is still going, so it is left out and the next session takes its place; a check asked from another conversation or a terminal takes it. A tool that does not give its commands that variable leaves nothing out |
+| `--max-sessions 50` | Judge at most this many sessions not judged yet, most recent first. `0` = all in the window. The conversation that runs the command is left out, as it is still going |
 | `--budget USD` | Optional limit in API list-price dollars, checked before each call. No default |
 | `--project TEXT` | Only projects whose name contains this text |
 | `--include-auto` | Also judge automated sessions |
-| `--model claude=opus,codex=gpt-6.2-astra` | Judging models, overriding the automatic choice (see [how-it-works.md](how-it-works.md#judging-models)). A session is judged only by its own provider. Antigravity CLI sessions are not judged unless you choose a judge for them: `agy=agy` has agy judge them itself (Gemini 4 Neon Medium, at most 30 per check by default; the plan's consent line starts with a check note that Leeway runs your installed agy on your account and that Google decides whether this use is permitted), `agy=claude` or `agy=codex` sends them to that provider. Without a choice the check says in one line how many it left out that are not checked yet (with `--tool agy`, a second line says why), and exits 0 when nothing else is left to judge (also with `--tool agy`) |
+| `--model claude=opus,codex=gpt-6.2-astra` | Judging models, overriding the [automatic choice](how-it-works.md#judging-models). Antigravity CLI sessions are judged only when you choose a judge for them: `agy=agy` (agy itself, on your account), `agy=claude` or `agy=codex` ([what that sends](privacy.md#antigravity-cli-sessions-experimental-log-reading)). Without a choice the check says how many it left out |
 | `--agy-unlock` | After agy judging was refused because a tool may have run in a judge run (also one cut before it was checked) or a judge run ran in another permission mode: list the refusals shown now and release exactly those (check why first), recorded in this cache and the default one. With nothing to release it says so and writes nothing. Judges nothing, and not with `--dry-run` |
 | `--concurrency 3` | Judge calls at the same time |
 | `--timeout 30m` | Time limit per call. The call and everything it started are ended |
@@ -56,13 +56,7 @@ Every command prints its options with `-h`.
 
 `report` also takes `--run-drift` (judge first), `--out DIR` (default: `reports` in the cache folder) and `--quote-chars 160` (longest excerpt).
 
-`report` compares each card with its own baseline and says which: the cost side with the previous period of the same length ("vs prior 30 days"), or, when Claude Code has deleted those logs, with an earlier report ("vs 1 Sep report"); the in-depth side with your last in-depth check made the same way ("vs 1 Sep check"). The page shows the earlier rate next to this period's, the terminal and Markdown both; the icon or the word for better or worse is shown only when the change is bigger than normal swings for this many sessions (twice the standard error, and a Fisher exact test with p < 0.05). Nothing is compared when:
-
-- the window is under a day;
-- cost: the previous period spent under $5, or either period had fewer than 10 sessions, or this period spent under $5 (too little to rate cost), or the logs are gone and no report of the same length from the last 60 days ended before this period;
-- in-depth: no earlier check with the same selection, scope, window length, judging model family and rubric from the last 60 days shares no session with this one; or this report's `--project`, `--include-auto` or window differs from the check that made its results; or this period's sessions were checked with more than one model, or one was judged again after its check was saved; or the earlier check was saved by a version that did not keep how many sessions could be judged; or either side has fewer than 10 sessions that could be judged (the card line needs 15).
-
-The whole picture then says why in one line. Details: [how-it-works.md](how-it-works.md#compared-with-the-previous-period).
+What the report compares with, and when it compares nothing: [how-it-works.md](how-it-works.md#compared-with-the-previous-period).
 
 ## Settings file
 

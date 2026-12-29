@@ -19,8 +19,6 @@ var Warn = func(string) {}
 type Result struct {
 	Stdout, Stderr []byte
 	ExitCode       int
-	TimedOut       bool
-	Canceled       bool
 }
 
 // ErrTimeout is returned when the run exceeded its timeout.
@@ -40,16 +38,13 @@ func Run(ctx context.Context, name string, args []string, dir string, env []stri
 func RunTee(ctx context.Context, name string, args []string, dir string, env []string, stdin []byte, timeout time.Duration, tee io.Writer) (Result, error) {
 	var res Result
 	cctx := ctx
-	var cancel context.CancelFunc
 	if timeout > 0 {
+		var cancel context.CancelFunc
 		cctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 	cmd := exec.CommandContext(cctx, name, args...)
-	cmd.Dir = dir
-	if env != nil {
-		cmd.Env = env
-	}
+	cmd.Dir, cmd.Env = dir, env
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if tee != nil {
@@ -57,7 +52,7 @@ func RunTee(ctx context.Context, name string, args []string, dir string, env []s
 	}
 	cmd.Stdin = bytes.NewReader(stdin)
 	tree := newTree(cmd)
-	cmd.Cancel = func() error { return tree.kill() }
+	cmd.Cancel = tree.kill
 	cmd.WaitDelay = waitDelay
 	if err := cmd.Start(); err != nil {
 		return res, err
@@ -67,15 +62,11 @@ func RunTee(ctx context.Context, name string, args []string, dir string, env []s
 	// a member still holding the pipes, or a cancel/timeout: end what is left of the tree
 	tree.close(errors.Is(err, exec.ErrWaitDelay) || cctx.Err() != nil) // Windows: closing the job always ends its members
 	res.Stdout, res.Stderr = out.Bytes(), errb.Bytes()
-	if cmd.ProcessState != nil {
-		res.ExitCode = cmd.ProcessState.ExitCode()
-	}
+	res.ExitCode = cmd.ProcessState.ExitCode()
 	if ctx.Err() != nil {
-		res.Canceled = true
 		return res, ctx.Err()
 	}
-	if cctx.Err() == context.DeadlineExceeded {
-		res.TimedOut = true
+	if cctx.Err() != nil {
 		return res, ErrTimeout
 	}
 	var ee *exec.ExitError

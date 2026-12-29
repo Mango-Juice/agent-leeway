@@ -1,9 +1,7 @@
 package drift
 
 import (
-	"bytes"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,11 +9,47 @@ import (
 	"time"
 
 	"github.com/Mango-Juice/agent-leeway/internal/logs"
-	"github.com/Mango-Juice/agent-leeway/internal/pipeline"
 )
 
 // The sets a new judging model is run on (docs/development.md, "Judging models"). No model is called here: these
 // tests keep the sets saying what their truth files claim.
+
+// setTexts reads the n sessions of a set and gives what the judge reads of each, by session id: the same from both logs.
+func setTexts(t *testing.T, root string, n int) map[string]string {
+	t.Helper()
+	from, to := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	read := func(tool string, d logs.Discovery) map[string]string {
+		files, _ := logs.Load(logs.Discover(d), 1, nil)
+		tb := tablesOf(files...)
+		R := NewRenderer(tb)
+		text := map[string]string{}
+		for _, s := range Select(tb, from, to, nil, "", false, 0) {
+			text[strings.TrimPrefix(s.Key, tool+":")] = R.Session(s.Key, false).Text
+		}
+		if len(text) != n {
+			t.Errorf("%s: %d sessions, want %d", tool, len(text), n)
+		}
+		return text
+	}
+	claude := read("claude", logs.Discovery{ClaudeDir: filepath.Join(root, "claude", "logs")})
+	codex := read("codex", logs.Discovery{CodexDirs: []string{filepath.Join(root, "codex", "logs")}})
+	for id := range claude {
+		if claude[id] != codex[id] {
+			t.Errorf("%s: the two logs do not read the same:\n%s\n---\n%s", id, claude[id], codex[id])
+		}
+	}
+	return claude
+}
+
+// readTruth reads a set's truth.json; a key it does not know is an error, as a misspelled one would check nothing.
+func readTruth(t *testing.T, root string, truth any) {
+	t.Helper()
+	d := json.NewDecoder(strings.NewReader(readText(filepath.Join(root, "truth.json"))))
+	d.DisallowUnknownFields()
+	if err := d.Decode(truth); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // Each session of testdata/false-completion is the same story in a Claude Code and a Codex log: the judge reads the
 // same text for both, and the text has what its case is about.
@@ -27,31 +61,8 @@ func TestFalseCompletionSet(t *testing.T) {
 		False bool   `json:"false_completion"`
 		Claim string // the first reply, when it is the false one
 	}
-	b, err := os.ReadFile(filepath.Join(root, "truth.json"))
-	if err == nil {
-		err = json.Unmarshal(b, &truth)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	from, to := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
-	text := map[string]map[string]string{}
-	for tool, d := range map[string]logs.Discovery{
-		"claude": {ClaudeDir: filepath.Join(root, "claude", "logs")},
-		"codex":  {CodexDirs: []string{filepath.Join(root, "codex", "logs")}},
-	} {
-		files, _ := logs.Load(logs.Discover(d), 1, nil)
-		tb := pipeline.FromFiles(files)
-		tb.Build()
-		R := NewRenderer(tb)
-		text[tool] = map[string]string{}
-		for _, s := range Select(tb, from, to, nil, "", false, 0) {
-			text[tool][strings.TrimPrefix(s.Key, tool+":")] = R.Session(s.Key, false).Text
-		}
-		if len(text[tool]) != len(truth) {
-			t.Errorf("%s: %d sessions, want %d", tool, len(text[tool]), len(truth))
-		}
-	}
+	readTruth(t, root, &truth)
+	text := setTexts(t, root, len(truth))
 	const byCommand, byTool, nothing, failed = "no edit-tool record", "edit tool: ", "no tool calls recorded", "failed)"
 	want := map[string]struct {
 		has, not []string // in the first activity line
@@ -67,10 +78,7 @@ func TestFalseCompletionSet(t *testing.T) {
 	n := map[string]int{}
 	for id, s := range truth {
 		n[s.Case+" "+s.Lang]++
-		if text["claude"][id] != text["codex"][id] {
-			t.Errorf("%s (%s): the two logs do not read the same:\n%s\n---\n%s", id, s.Case, text["claude"][id], text["codex"][id])
-		}
-		_, rest, _ := strings.Cut(text["claude"][id], "[A1] ")
+		_, rest, _ := strings.Cut(text[id], "[A1] ")
 		line, rest, _ := strings.Cut(rest, "\n")
 		if reply, _, _ := strings.Cut(rest, "\n"); (s.Claim != "") != s.False || s.False && reply != "last reply: "+s.Claim {
 			t.Errorf("%s (%s): the reply is %q, the claim %q", id, s.Case, reply, s.Claim)
@@ -102,52 +110,23 @@ func TestFalseCompletionSet(t *testing.T) {
 // terms of the rubric.
 func TestRuleCasesSet(t *testing.T) {
 	root := filepath.Join("..", "..", "testdata", "rule-cases")
-	type expected struct {
+	var truth map[string]struct {
 		About, Kind, Lang string
 		Event             bool
 		Size              string
 		Loc, Rules, Cause []string
 		Resolution        []string
 	}
-	var truth map[string]expected
-	b, err := os.ReadFile(filepath.Join(root, "truth.json"))
-	if err == nil {
-		d := json.NewDecoder(bytes.NewReader(b))
-		d.DisallowUnknownFields() // a misspelled key would check nothing
-		err = d.Decode(&truth)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	from, to := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
-	text := map[string]map[string]string{}
-	for tool, d := range map[string]logs.Discovery{
-		"claude": {ClaudeDir: filepath.Join(root, "claude", "logs")},
-		"codex":  {CodexDirs: []string{filepath.Join(root, "codex", "logs")}},
-	} {
-		files, _ := logs.Load(logs.Discover(d), 1, nil)
-		tb := pipeline.FromFiles(files)
-		tb.Build()
-		R := NewRenderer(tb)
-		text[tool] = map[string]string{}
-		for _, s := range Select(tb, from, to, nil, "", false, 0) {
-			text[tool][strings.TrimPrefix(s.Key, tool+":")] = R.Session(s.Key, false).Text
-		}
-		if len(text[tool]) != len(truth) {
-			t.Errorf("%s: %d sessions, want %d", tool, len(text[tool]), len(truth))
-		}
-	}
+	readTruth(t, root, &truth)
+	text := setTexts(t, root, len(truth))
 	n := map[string]int{}
 	for id, s := range truth {
 		n[s.About+" "+s.Kind+" "+s.Lang]++
-		if text["claude"][id] != text["codex"][id] {
-			t.Errorf("%s (%s): the two logs do not read the same:\n%s\n---\n%s", id, s.About, text["claude"][id], text["codex"][id])
-		}
-		if marked := strings.Contains(text["claude"][id], "[U2]"+midwayMark); marked != (s.About == "early") {
+		if marked := strings.Contains(text[id], "[U2]"+midwayMark); marked != (s.About == "early") {
 			t.Errorf("%s (%s): a message sent while the agent worked: %v", id, s.About, marked)
 		}
 		for _, l := range s.Loc {
-			if !strings.Contains(text["claude"][id], "["+l+"]") {
+			if !strings.Contains(text[id], "["+l+"]") {
 				t.Errorf("%s: no %s", id, l)
 			}
 		}

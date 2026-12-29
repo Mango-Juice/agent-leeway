@@ -1,13 +1,12 @@
 package drift
 
 import (
+	"cmp"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,50 +35,39 @@ type Family struct {
 // checkedModel is an exact version that passed the fixed test set, and with which rules ("v2.1").
 type checkedModel struct {
 	Model string   `json:"model"`
-	Date  string   `json:"date"`
 	Rules []string `json:"rules"`
-	Basis string   `json:"basis"`
 }
 
-var (
-	judgesOnce sync.Once
-	judgeFams  map[string][]*Family
-)
-
-// Families are the preferred families of a tool, in order.
-func Families(tool string) []*Family {
-	judgesOnce.Do(func() {
-		var d struct {
-			Tools map[string]struct {
-				Families []*Family `json:"families"`
-			} `json:"tools"`
+// judgeFamilies are the preferred families of each tool, in order.
+var judgeFamilies = sync.OnceValue(func() map[string][]*Family {
+	var d struct {
+		Tools map[string]struct {
+			Families []*Family `json:"families"`
+		} `json:"tools"`
+	}
+	_ = json.Unmarshal(assets.Judges, &d)
+	fams := map[string][]*Family{}
+	for t, v := range d.Tools {
+		for _, f := range v.Families {
+			f.re = regexp.MustCompile(f.Match)
 		}
-		_ = json.Unmarshal(assets.Judges, &d)
-		judgeFams = map[string][]*Family{}
-		for t, v := range d.Tools {
-			for _, f := range v.Families {
-				f.re = regexp.MustCompile(f.Match)
-			}
-			judgeFams[t] = v.Families
-		}
-	})
-	return judgeFams[tool]
-}
+		fams[t] = v.Families
+	}
+	return fams
+})
 
 // Checked says whether an exact model id (or a tier) passed the fixed test set.
 func Checked(tierOrModel string) bool { return checkedAs(tierOrModel) != nil }
 
 func checkedAs(tierOrModel string) *checkedModel {
 	tool, m := splitTier(tierOrModel)
-	for _, t := range config.ToolNames() { // judges.json lists families for claude and codex
+	for t, fams := range judgeFamilies() {
 		if tool != "" && t != tool {
 			continue
 		}
-		for _, f := range Families(t) {
-			for i, c := range f.Checked {
-				if c.Model == m {
-					return &f.Checked[i]
-				}
+		for _, f := range fams {
+			if i := slices.IndexFunc(f.Checked, func(c checkedModel) bool { return c.Model == m }); i >= 0 {
+				return &f.Checked[i]
 			}
 		}
 	}
@@ -99,24 +87,11 @@ func MeasuredWith(sessionTool, tier, rules string) bool {
 	return c != nil && slices.Contains(c.Rules, rules)
 }
 
-// RulesName is the name of a rules version id, without its hash ("v2.2" of "v2.2-1234abcd+t4").
-func RulesName(ver string) string {
-	name, _, _ := strings.Cut(ver, "-")
-	return name
-}
-
 // AgyValidated says whether a judge tier passed the validation for Antigravity CLI sessions: agy itself with Gemini
-// 4 Neon Medium (the default), or Claude Opus 5.5 (agy=claude:claude-opus-5-5). Later Opus versions
-// passed the fixed test set but were not run on these sessions, and Codex models were not validated for them.
+// 4 Neon Medium (the default), or Claude Opus 5.5 (agy=claude:claude-opus-5-5). No other model was run on these sessions.
 func AgyValidated(tier string) bool {
 	tool, m := splitTier(tier)
-	switch tool {
-	case "agy":
-		return m == "gemini-4-neon-medium"
-	case "claude":
-		return m == "claude-opus-5-5"
-	}
-	return false
+	return tool == "agy" && m == "gemini-4-neon-medium" || tool == "claude" && m == "claude-opus-5-5"
 }
 
 // splitTier -> tool, exact model id ("claude:opus" is Opus 5.5, see config.StoredJudgeModels).
@@ -212,24 +187,16 @@ func LowerTier(tier string) bool {
 
 var digits = regexp.MustCompile(`\d+`)
 
-// verNums are the numbers in a model id, for "newest" ("gpt-6.2-astra" -> 6,2; "claude-opus-5-5" -> 5,5).
-func verNums(m string) []int {
-	var out []int
-	for _, x := range digits.FindAllString(m, -1) {
-		n, _ := strconv.Atoi(x)
-		out = append(out, n)
-	}
-	return out
-}
-
-func newer(a, b string) bool {
-	x, y := verNums(a), verNums(b)
-	for i := 0; i < len(x) && i < len(y); i++ {
-		if x[i] != y[i] {
-			return x[i] > y[i]
+// compareVersions compares the numbers in two version or model names ("gpt-6.2-astra" -> 6,2; "claude-opus-5-5" -> 5,5).
+func compareVersions(a, b string) int {
+	nums := func(s string) (out []int) {
+		for _, x := range digits.FindAllString(s, -1) {
+			n, _ := strconv.Atoi(x)
+			out = append(out, n)
 		}
+		return out
 	}
-	return len(x) > len(y)
+	return slices.Compare(nums(a), nums(b))
 }
 
 // Candidate is one judging model to try.
@@ -251,28 +218,21 @@ func (c Candidate) Arg() string {
 	return m
 }
 
-// TierOf is the tier key of a candidate model ("" = the CLI's default). Opus 5.5 keeps "claude:opus", so results
-// stored under it stay valid (run ids include the tier).
-func TierOf(tool, model string) string {
-	if model == "" {
-		return tool + ":default"
-	}
-	return exactTier(tool, model)
-}
+// TierOf is the tier key of a candidate model ("" = the CLI's default).
+func TierOf(tool, model string) string { return exactTier(tool, cmp.Or(model, "default")) }
 
-// CLIModel is the model argument for a tier ("" = leave the CLI's default): the exact checked id for
-// "claude:opus" (the alias would follow a newer, unchecked version), "opus" for "claude:opus@latest".
+// CLIModel is the model argument for a tier ("" = leave the CLI's default). A short key ("claude:opus") is passed as its
+// exact id: the alias alone would follow a newer version the user did not choose. "claude:opus@latest" gives "opus".
 func CLIModel(tier string) string {
 	tool, m, _ := strings.Cut(tier, ":")
+	alias, latest := strings.CutSuffix(m, "@latest")
 	switch {
-	case m == "default":
-		return map[string]string{"claude": "default"}[tool]
-	case strings.HasSuffix(m, "@latest"):
-		return strings.TrimSuffix(m, "@latest")
-	case tool == "claude":
-		// a short key ("claude:opus", "claude:sonnet") is passed as its exact id: the alias alone would follow a
-		// newer version the user did not choose
+	case latest:
+		return alias
+	case tool == "claude" && m != "default":
 		return config.JudgeModel(tier)
+	case tool != "claude" && m == "default":
+		return ""
 	}
 	return m
 }
@@ -282,52 +242,52 @@ func CLIModel(tier string) string {
 // unknown; catalogDefault is the CLI's default model from it ("" when unknown).
 func Candidates(tool string, catalog []string, catalogDefault string, unavailable map[string]bool) []Candidate {
 	var out []Candidate
-	seen := map[string]bool{}
 	add := func(c Candidate) {
-		if !seen[c.Tier] && !unavailable[c.Tier] {
-			seen[c.Tier] = true
+		if !unavailable[c.Tier] && !slices.ContainsFunc(out, func(o Candidate) bool { return o.Tier == c.Tier }) {
 			out = append(out, c)
 		}
 	}
-	for _, f := range Families(tool) {
-		ch := make([]string, 0, len(f.Checked))
-		for _, c := range f.Checked {
-			ch = append(ch, c.Model)
-		}
-		sort.SliceStable(ch, func(a, b int) bool { return newer(ch[a], ch[b]) })
+	model := func(m string) Candidate {
+		return Candidate{Tier: TierOf(tool, m), Model: m, Name: ModelName(m), Checked: Checked(tool + ":" + m)}
+	}
+	newestFirst := func(a, b string) int { return compareVersions(b, a) }
+	for _, f := range judgeFamilies()[tool] {
+		var checked, unpriced []string
 		newest := ""
-		if len(ch) > 0 {
-			newest = ch[0]
-		}
-		// a checked version without a price row comes after those with one: with a prices.json of the user's own from
-		// before it, the estimate and --budget would stop working
-		unpriced := func(m string) bool { _, ok := config.JudgeUSD(TierOf(tool, m), config.Usage{}); return !ok }
-		sort.SliceStable(ch, func(a, b int) bool { return !unpriced(ch[a]) && unpriced(ch[b]) })
-		for _, m := range ch { // 1. checked versions, newest first; a catalog without them is only a hint, so they
-			// are tried anyway (the first call tells), and the user is asked before any other model judges
-			add(Candidate{Tier: TierOf(tool, m), Model: m, Name: ModelName(m), Checked: true})
-		}
-		// 2. a newer unchecked version of the family: from the catalog, or through the family alias
-		var newerOnes []string
-		for _, m := range catalog {
-			if f.re.MatchString(m) && !Checked(tool+":"+m) && (newest == "" || newer(m, newest)) {
-				newerOnes = append(newerOnes, m)
+		for _, c := range f.Checked {
+			if newest == "" || compareVersions(c.Model, newest) > 0 {
+				newest = c.Model
+			}
+			// without a price row (a prices.json of the user's own from before the model) the estimate and --budget would
+			// stop working, so these come after the others
+			if _, priced := config.JudgeUSD(TierOf(tool, c.Model), config.Usage{}); priced {
+				checked = append(checked, c.Model)
+			} else {
+				unpriced = append(unpriced, c.Model)
 			}
 		}
-		sort.SliceStable(newerOnes, func(a, b int) bool { return newer(newerOnes[a], newerOnes[b]) })
-		for _, m := range newerOnes {
-			add(Candidate{Tier: TierOf(tool, m), Model: m, Name: ModelName(m)})
+		newer := slices.DeleteFunc(slices.Clone(catalog), func(m string) bool {
+			return !f.re.MatchString(m) || Checked(tool+":"+m) || newest != "" && compareVersions(m, newest) <= 0
+		})
+		// The checked versions first, also those a catalog does not list (it is only a hint: the first call tells), then
+		// a newer unchecked version of the family, from the catalog or through the family alias.
+		for _, models := range [][]string{checked, unpriced, newer} {
+			slices.SortStableFunc(models, newestFirst)
+			for _, m := range models {
+				add(model(m))
+			}
 		}
 		if catalog == nil && f.Alias != "" {
 			add(Candidate{Tier: tool + ":" + f.Alias + "@latest", Model: f.Alias, Name: ModelName(f.Alias) + messages.Drift["model_newest"]})
 		}
 	}
-	// 3. the CLI's own default model
+	// at last the CLI's own default model
+	def := Candidate{Tier: tool + ":default", Model: CLIModel(tool + ":default"), Name: map[string]string{"claude": "Claude Code", "codex": "Codex"}[tool]}
 	if catalogDefault != "" {
-		add(Candidate{Tier: TierOf(tool, catalogDefault), Model: catalogDefault, Name: ModelName(catalogDefault), Checked: Checked(tool + ":" + catalogDefault), Default: true})
-	} else {
-		add(Candidate{Tier: tool + ":default", Model: CLIModel(tool + ":default"), Name: map[string]string{"claude": "Claude Code", "codex": "Codex"}[tool], Default: true})
+		def = model(catalogDefault)
 	}
+	def.Default = true
+	add(def)
 	return out
 }
 
@@ -339,37 +299,21 @@ var (
 )
 
 // ModelName is a readable name: "Claude Opus 5.5" for claude-opus-5-5 (and the opus tier), the Codex catalog's
-// display name, "GPT-6.2 Astra" for gpt ids, otherwise the id with its words capitalised.
+// display name, "GPT-6.2 Astra" for gpt ids, "Gemini 4 Neon Medium" for gemini ones, otherwise the id.
 func ModelName(tierOrModel string) string {
 	_, m := splitTier(tierOrModel)
-	if strings.HasSuffix(m, "@latest") {
-		return ModelName(strings.TrimSuffix(m, "@latest")) + messages.Drift["model_newest"]
+	if alias, ok := strings.CutSuffix(m, "@latest"); ok {
+		return ModelName(alias) + messages.Drift["model_newest"]
 	}
-	switch m {
-	case "opus", "sonnet", "haiku":
-		return "Claude " + strings.ToUpper(m[:1]) + m[1:]
+	if m == "opus" || m == "sonnet" || m == "haiku" {
+		return "Claude " + capitalised(m)
 	}
-	if rest, ok := strings.CutPrefix(m, "gemini-"); ok { // gemini-4-neon-medium -> Gemini 4 Neon Medium
-		out := "Gemini"
-		for _, w := range strings.Split(rest, "-") {
-			if w != "" {
-				out += " " + strings.ToUpper(w[:1]) + w[1:]
-			}
-		}
-		return out
+	if rest, ok := strings.CutPrefix(m, "gemini-"); ok {
+		return "Gemini " + capitalised(rest)
 	}
-	if strings.HasPrefix(m, "gpt-") { // gpt-6.2-astra -> GPT-6.2 Astra
-		parts := strings.Split(m, "-")
-		out := "GPT"
-		if len(parts) > 1 {
-			out += "-" + parts[1]
-		}
-		for _, w := range parts[2:] {
-			if w != "" {
-				out += " " + strings.ToUpper(w[:1]) + w[1:]
-			}
-		}
-		return out
+	if rest, ok := strings.CutPrefix(m, "gpt-"); ok {
+		version, words, _ := strings.Cut(rest, "-")
+		return strings.TrimSpace("GPT-" + version + " " + capitalised(words))
 	}
 	namesMu.Lock()
 	n := codexNames[m]
@@ -377,22 +321,29 @@ func ModelName(tierOrModel string) string {
 	if n != "" {
 		return n
 	}
-	if rest, ok := strings.CutPrefix(m, "claude-"); ok { // claude-opus-5-5 -> Claude Opus 5.5
-		parts := strings.Split(rest, "-")
-		var words, nums []string
-		for _, p := range parts {
-			if _, err := strconv.Atoi(p); err == nil {
-				nums = append(nums, p)
-			} else if p != "" {
-				words = append(words, strings.ToUpper(p[:1])+p[1:])
-			}
-		}
-		return strings.TrimSpace("Claude " + strings.Join(words, " ") + " " + strings.Join(nums, "."))
+	rest, ok := strings.CutPrefix(m, "claude-")
+	if !ok {
+		return m
 	}
-	return m
+	var words, version []string // in any order: claude-opus-5-5, claude-3-5-sonnet
+	for _, p := range strings.Split(rest, "-") {
+		if _, err := strconv.Atoi(p); err == nil {
+			version = append(version, p)
+		} else {
+			words = append(words, p)
+		}
+	}
+	return strings.TrimSpace("Claude " + capitalised(strings.Join(words, "-")) + " " + strings.Join(version, "."))
 }
 
-// ---------------------------------------------------------------- the Codex catalog (best effort)
+// capitalised is the words of a model id: "neon-medium" -> "Neon Medium".
+func capitalised(id string) string {
+	words := strings.FieldsFunc(id, func(r rune) bool { return r == '-' })
+	for i, w := range words {
+		words[i] = strings.ToUpper(w[:1]) + w[1:]
+	}
+	return strings.Join(words, " ")
+}
 
 // CodexCatalog reads the account's model list with `codex debug models` (no model call; the CLI refreshes the
 // catalog for the logged-in account, else shows its bundled one). It is a debugging command, not a documented
@@ -416,67 +367,26 @@ func CodexCatalog() (slugs []string, def string) {
 	return parseCatalog(out)
 }
 
-// parseCatalog reads `codex debug models` output: the slugs and the default model.
+// parseCatalog reads `codex debug models` output: the slugs and the default model (codex-rs models-manager
+// default_model_from_available: is_default among those listed, else the first by priority).
 func parseCatalog(out string) (slugs []string, def string) {
-	i, j := strings.Index(out, "{"), strings.LastIndex(out, "}")
-	if i < 0 || j <= i {
-		return nil, ""
-	}
-	d, err := py.Loads(out[i : j+1])
-	if err != nil || d.Get("models").K != py.Arr {
-		return nil, ""
-	}
-	type m struct {
-		slug      string
-		prio      float64
-		def, list bool
-	}
-	var ms []m
+	d, _ := Parse(out)
+	models := slices.DeleteFunc(listOf(d.Get("models")), func(x py.Value) bool { return x.Get("slug").S == "" })
 	namesMu.Lock()
-	for _, x := range d.Get("models").A {
-		slug := x.Get("slug").StrOr("")
-		if slug == "" {
-			continue
-		}
-		p, _ := x.Get("priority").Num()
-		ms = append(ms, m{slug, p, x.Get("is_default").Truthy(), x.Get("visibility").StrOr("list") == "list"})
-		if n := x.Get("display_name").StrOr(""); n != "" {
-			codexNames[slug] = n
-		}
-		slugs = append(slugs, slug)
-	}
-	namesMu.Unlock()
-	sort.SliceStable(ms, func(a, b int) bool { return ms[a].prio < ms[b].prio })
-	for _, x := range ms { // codex-rs models-manager default_model_from_available: is_default, else the first
-		if x.def && x.list {
-			return slugs, x.slug
+	defer namesMu.Unlock()
+	for _, x := range models {
+		slugs = append(slugs, x.Get("slug").S)
+		if n := x.Get("display_name").S; n != "" {
+			codexNames[x.Get("slug").S] = n
 		}
 	}
-	for _, x := range ms {
-		if x.list {
-			return slugs, x.slug
-		}
+	listed := slices.DeleteFunc(models, func(x py.Value) bool { return x.Get("visibility").StrOr("list") != "list" })
+	slices.SortStableFunc(listed, func(a, b py.Value) int { return cmp.Compare(num(a.Get("priority")), num(b.Get("priority"))) })
+	if len(listed) == 0 {
+		return slugs, ""
 	}
-	return slugs, ""
-}
-
-// ---------------------------------------------------------------- what did not work, per CLI version
-
-// ErrModel is a judge call refused because the model is unknown or not allowed for the account. The run stops
-// (nothing is recorded for it) and the user is asked before another model judges.
-type ErrModel struct {
-	Tier, Msg string
-	// NotTaken: the CLI did not take the model at all (agy: not a model it knows), rather than answering with another
-	NotTaken bool
-}
-
-func (e *ErrModel) Error() string { return e.Msg }
-
-// IsErrModel reports whether err is an ErrModel, and returns it.
-func IsErrModel(err error) (*ErrModel, bool) {
-	var m *ErrModel
-	ok := errors.As(err, &m)
-	return m, ok
+	first := max(0, slices.IndexFunc(listed, func(x py.Value) bool { return x.Get("is_default").Truthy() }))
+	return slugs, listed[first].Get("slug").S
 }
 
 func modelsFile(cache string) string { return filepath.Join(cache, "drift", "judge-models.json") }
@@ -522,9 +432,3 @@ func MarkUnavailable(cache, tool, version, tier string) {
 	b, _ := json.MarshalIndent(d, "", " ")
 	_ = os.WriteFile(modelsFile(cache), b, 0o600)
 }
-
-// modelRefused matches only the refusal texts verified with each CLI (2026-11-23):
-//   - claude -p: "There's an issue with the selected model (X). It may not exist or you may not have access to
-//     it." (is_error, api_error_status 404; stderr marker [claude-code:unrecognized_model]);
-//   - codex exec: turn.failed "The 'X' model is not supported when using Codex with a ChatGPT account."
-var modelRefused = regexp.MustCompile(`There's an issue with the selected model|\[claude-code:unrecognized_model\]|model is not supported when using Codex`)

@@ -18,7 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,16 +42,16 @@ const RepoCopy = "repository copy"
 // calling tool's sessions by default. Its last line records the SHA-256 of everything above it, so a copy the user
 // edited is recognized as theirs (backed up, never deleted).
 func SkillFor(version, agent string) []byte {
-	tool, name, cli, note := agent, map[string]string{"claude": "Claude Code", "codex": "Codex"}[agent], map[string]string{"claude": "`claude -p`", "codex": "`codex exec`"}[agent], ""
+	tool, cli, note := "claude", "`claude -p`", ""
 	switch agent {
 	case "":
-		tool, name, cli = "claude", "Claude Code", "`claude -p`"
 		note = " If you are Codex, use `--tool codex` instead of `--tool claude` in these commands; if you are Antigravity CLI (agy), use `--tool agy`."
 	case "codex": // ~/.agents/skills is read by the Antigravity CLI too (agy 1.5.16 and later)
+		tool, cli = "codex", "`codex exec`"
 		note = " If you are Antigravity CLI (agy), use `--tool agy` instead of `--tool codex` in these commands."
 	}
 	r := strings.NewReplacer("{{INSTALL_SH}}", meta.InstallSh(), "{{INSTALL_PS1}}", meta.InstallPs1(), "{{VERSION}}", version,
-		"{{AGENT}}", tool, "{{AGENT_NAME}}", name, "{{AGENT_CLI}}", cli, "{{AGENT_NOTE}}", note)
+		"{{AGENT}}", tool, "{{AGENT_NAME}}", AgentName(tool), "{{AGENT_CLI}}", cli, "{{AGENT_NOTE}}", note)
 	text := r.Replace(string(assets.SkillTemplate))
 	// {{AGY}}...{{/AGY}}: what only the Antigravity CLI does (in-depth check off by default for its sessions); the
 	// Claude Code copy is never read by agy, so it leaves these parts out
@@ -93,20 +93,12 @@ func AgyHome() string { return filepath.Join(config.Home(), ".gemini", "antigrav
 func Pick(claude, codex bool) []Target {
 	var out []Target
 	for _, t := range Targets() {
-		if (claude && t.Agent == "claude") || (codex && t.Agent == "codex") {
+		chosen := claude && t.Agent == "claude" || codex && t.Agent == "codex"
+		if chosen || !claude && !codex && (config.IsDir(t.Root) || config.IsDir(t.AlsoRoot)) {
 			out = append(out, t)
-		} else if !claude && !codex {
-			if isDir(t.Root) || (t.AlsoRoot != "" && isDir(t.AlsoRoot)) {
-				out = append(out, t)
-			}
 		}
 	}
 	return out
-}
-
-func isDir(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.IsDir()
 }
 
 // ours: the file carries our marker line, everything above it is exactly what was written, and nothing follows
@@ -117,19 +109,10 @@ func ours(b []byte) bool {
 		return false
 	}
 	line := string(b[i:])
-	j := strings.Index(line, "sha256:")
-	if j < 0 || len(line) < j+7+64 {
-		return false
-	}
-	end := strings.Index(line, "-->")
-	if end < 0 {
-		return false
-	}
-	if tail := line[end+3:]; tail != "" && tail != "\n" && tail != "\r\n" {
-		return false
-	}
+	_, written, _ := strings.Cut(line, "sha256:")
+	_, tail, ended := strings.Cut(line, "-->")
 	sum := sha256.Sum256(b[:i])
-	return line[j+7:j+7+64] == hex.EncodeToString(sum[:])
+	return ended && (tail == "" || tail == "\n" || tail == "\r\n") && strings.HasPrefix(written, hex.EncodeToString(sum[:]))
 }
 
 // AgentName is "Claude Code" or "Codex".
@@ -140,10 +123,10 @@ func AgentName(agent string) string {
 // targetName names a target in the install lines: "Codex", "Codex and Antigravity CLI" when agy is installed too,
 // or "Antigravity CLI" when only agy is.
 func targetName(t Target) string {
-	if t.AlsoRoot == "" || !isDir(t.AlsoRoot) {
+	switch {
+	case !config.IsDir(t.AlsoRoot):
 		return AgentName(t.Agent)
-	}
-	if !isDir(t.Root) {
+	case !config.IsDir(t.Root):
 		return "Antigravity CLI"
 	}
 	return AgentName(t.Agent) + " and Antigravity CLI"
@@ -159,97 +142,119 @@ func targetName(t Target) string {
 func Install(targets []Target, dryRun bool) ([]string, error) {
 	var log []string
 	for _, t := range targets {
-		name := targetName(t)
-		undo := fmt.Sprintf("undo: %s uninstall-skills --%s", config.Name, t.Agent)
-		body := SkillForAgent(t.Agent)
-		p := filepath.Join(t.Dir, "SKILL.md")
-		if fi, err := os.Lstat(t.Dir); err == nil && fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 { // a Windows junction is ModeIrregular
-			dest, _ := os.Readlink(t.Dir)
-			if b, err := os.ReadFile(p); err != nil || !ours(b) {
-				log = append(log, fmt.Sprintf("%s: %s is a link to %s, which holds a skill that was not written by %s, or was changed after install; left as is", name, t.Dir, dest, config.Name))
-				continue
-			}
-			log = append(log, fmt.Sprintf("%s: %s was a link to %s (another copy of this skill); it gets a folder of its own", name, t.Dir, dest))
-			if !dryRun {
-				if err := os.Remove(t.Dir); err != nil {
-					return log, err
-				}
-			}
-		}
-		old, err := os.ReadFile(p)
-		verb := "added"
-		switch {
-		case err == nil && bytes.Equal(old, body):
-			log = append(log, fmt.Sprintf("%s: the skill is already up to date: %s (%s)", name, p, undo))
-			continue
-		case err == nil && !ours(old):
-			bak := p + ".bak-" + time.Now().Format("20060102-150405")
-			log = append(log, fmt.Sprintf("%s: %s was not written by %s, or was changed after install; backed up to %s", name, p, config.Name, bak))
-			if !dryRun {
-				if err := os.Rename(p, bak); err != nil {
-					return log, err
-				}
-			}
-		case err == nil:
-			verb = "updated"
-		}
-		if dryRun {
-			log = append(log, fmt.Sprintf("%s: would write the skill to %s", name, p))
-			continue
-		}
-		if err := os.MkdirAll(t.Dir, 0o755); err != nil {
+		if err := install(t, dryRun, &log); err != nil {
 			return log, err
 		}
-		tmp := p + ".tmp"
-		if err := os.WriteFile(tmp, body, 0o644); err != nil {
-			_ = os.Remove(tmp)
-			return log, err
-		}
-		if err := os.Rename(tmp, p); err != nil {
-			_ = os.Remove(tmp)
-			return log, err
-		}
-		log = append(log, fmt.Sprintf("%s: %s the skill: %s (%s)", name, verb, p, undo))
 	}
 	return log, nil
+}
+
+func install(t Target, dryRun bool, log *[]string) error {
+	name, p := targetName(t), filepath.Join(t.Dir, "SKILL.md")
+	say := func(format string, a ...any) { *log = append(*log, name+": "+fmt.Sprintf(format, a...)) }
+	undo := fmt.Sprintf("undo: %s uninstall-skills --%s", config.Name, t.Agent)
+	if fi, err := os.Lstat(t.Dir); err == nil && fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 { // a Windows junction is ModeIrregular
+		dest, _ := os.Readlink(t.Dir)
+		if b, err := os.ReadFile(p); err != nil || !ours(b) {
+			say("%s is a link to %s, which holds a skill that was not written by %s, or was changed after install; left as is", t.Dir, dest, config.Name)
+			return nil
+		}
+		say("%s was a link to %s (another copy of this skill); it gets a folder of its own", t.Dir, dest)
+		if !dryRun {
+			if err := os.Remove(t.Dir); err != nil {
+				return err
+			}
+		}
+	}
+	body, verb := SkillForAgent(t.Agent), "added"
+	old, err := os.ReadFile(p)
+	switch {
+	case err == nil && bytes.Equal(old, body):
+		say("the skill is already up to date: %s (%s)", p, undo)
+		return nil
+	case err == nil && !ours(old):
+		bak := p + ".bak-" + time.Now().Format("20060102-150405")
+		say("%s was not written by %s, or was changed after install; backed up to %s", p, config.Name, bak)
+		if !dryRun {
+			if err := os.Rename(p, bak); err != nil {
+				return err
+			}
+		}
+	case err == nil:
+		verb = "updated"
+	}
+	if dryRun {
+		say("would write the skill to %s", p)
+		return nil
+	}
+	if err := writeWhole(p, body); err != nil {
+		return err
+	}
+	say("%s the skill: %s (%s)", verb, p, undo)
+	return nil
+}
+
+// writeWhole writes a file under another name first, so a failure leaves no half-written one.
+func writeWhole(p string, body []byte) error {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	err := os.WriteFile(tmp, body, 0o644)
+	if err == nil {
+		err = os.Rename(tmp, p)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
 
 // Uninstall removes SKILL.md files written by agent-leeway (and the folder when it is left empty).
 func Uninstall(targets []Target, dryRun bool) ([]string, error) {
 	var log []string
 	for _, t := range targets {
-		p := filepath.Join(t.Dir, "SKILL.md")
-		b, err := os.ReadFile(p)
-		if err != nil {
-			log = append(log, fmt.Sprintf("%s: nothing to remove (%s)", t.Agent, p))
-			continue
-		}
-		if !ours(b) {
-			log = append(log, fmt.Sprintf("%s: %s was not written by %s, or was changed after install; left in place", t.Agent, p, config.Name))
-			continue
-		}
-		log = append(log, fmt.Sprintf("%s: remove %s", t.Agent, p))
-		if dryRun {
-			if bak := newestBackup(p); bak != "" {
-				log = append(log, fmt.Sprintf("%s: restore your earlier SKILL.md from %s", t.Agent, bak))
-			}
-			continue
-		}
-		if err := os.Remove(p); err != nil {
+		if err := uninstall(t, dryRun, &log); err != nil {
 			return log, err
-		}
-		if bak := newestBackup(p); bak != "" {
-			if err := os.Rename(bak, p); err != nil {
-				return log, err
-			}
-			log = append(log, fmt.Sprintf("%s: restored your earlier SKILL.md from %s", t.Agent, bak))
-			continue
-		}
-		if ents, err := os.ReadDir(t.Dir); err == nil && len(ents) == 0 {
-			_ = os.Remove(t.Dir)
 		}
 	}
 	return log, nil
+}
+
+func uninstall(t Target, dryRun bool, log *[]string) error {
+	p := filepath.Join(t.Dir, "SKILL.md")
+	say := func(format string, a ...any) { *log = append(*log, t.Agent+": "+fmt.Sprintf(format, a...)) }
+	b, err := os.ReadFile(p)
+	if err != nil {
+		say("nothing to remove (%s)", p)
+		return nil
+	}
+	if !ours(b) {
+		say("%s was not written by %s, or was changed after install; left in place", p, config.Name)
+		return nil
+	}
+	say("remove %s", p)
+	bak := newestBackup(p)
+	if dryRun {
+		if bak != "" {
+			say("restore your earlier SKILL.md from %s", bak)
+		}
+		return nil
+	}
+	if err := os.Remove(p); err != nil {
+		return err
+	}
+	if bak != "" {
+		if err := os.Rename(bak, p); err != nil {
+			return err
+		}
+		say("restored your earlier SKILL.md from %s", bak)
+		return nil
+	}
+	if ents, err := os.ReadDir(t.Dir); err == nil && len(ents) == 0 {
+		_ = os.Remove(t.Dir)
+	}
+	return nil
 }
 
 // newestBackup is the latest SKILL.md.bak-<time> made by install-skills ("" when none).
@@ -258,6 +263,5 @@ func newestBackup(p string) string {
 	if len(m) == 0 {
 		return ""
 	}
-	sort.Strings(m) // the time stamp sorts by date
-	return m[len(m)-1]
+	return slices.Max(m) // the time stamp sorts by date
 }

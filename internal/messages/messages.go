@@ -1,14 +1,10 @@
-// Package messages holds all user-facing text (English). Templates use Python format syntax
-// ({name}, {usd:,.2f}, ...) and are filled with py.Format. A translation replaces the values only.
-// Generated once from the Python reference implementation's messages; edited here since.
+// Package messages holds all user-facing text. Templates have places like {name} and {usd:,.2f}, which
+// py.Format fills. A translation replaces the values only.
 package messages
 
-// Automation is AUTOMATION.
 var Automation = map[string]string{
 	"auto:heartbeat":     "Codex automation (heartbeat turns injected into an existing thread)",
 	"auto:goal":          "Codex goal auto-continuation",
-	"auto:orca_worker":   "worker sessions started by an orchestrator",
-	"auto:orca_codex":    "Codex sessions started by an orchestrator",
 	"auto:codex_exec":    "non-interactive codex exec runs",
 	"auto:agent_opened":  "sessions opened by an agent",
 	"auto:worker_marker": "worker sessions started by an orchestrator (worker marker in the prompt)",
@@ -17,7 +13,6 @@ var Automation = map[string]string{
 	"auto:originator":    "Codex sessions started by another program",
 }
 
-// AutoTips is AUTO_TIPS.
 var AutoTips = map[string]string{
 	"expiry":      "Each run continues the same thread after a long gap, so the expired context is cached again ({times}, ${usd:,.2f}). Run each time in a new thread, or pass the needed context as a short summary file.",
 	"loops":       "Within a run, the same command repeated or failed again {times} (${usd:,.2f}). Poll less often or check once, and tell the automation to give up until the next run after a failure.",
@@ -25,7 +20,6 @@ var AutoTips = map[string]string{
 	"other":       "Re-reads and long outputs ${usd:,.2f}: fix which files to read and how to summarize output in the automation prompt.",
 }
 
-// Causes is CAUSES (label, text).
 var Causes = map[string][2]string{
 	"expiry":        {"Cache expired (resumed after a long break)", "Resumed {n} times after a gap longer than the prompt-cache lifetime (Claude Code: 5 minutes or 1 hour, as each cache write records; Codex: 30 minutes on GPT-5.6 and later). After a long break, leave a short summary and start a new session instead."},
 	"reset_known":   {"Cache rewritten mid-session (after a model/settings/tool change)", "The cache was rewritten right after {detail} ({n} times). Choose model, reasoning effort and tools when the session starts and do not change them midway."},
@@ -37,7 +31,6 @@ var Causes = map[string][2]string{
 	"image":         {"Screenshots left in the conversation", "Screenshots and other images stayed in the context and were re-read by every later response until compaction ({n} in all). Taking them is fine; once the visual check is done, compact or start a new session."},
 }
 
-// Cli is CLI.
 var Cli = map[string]string{
 	"since_format":     "--since format: 30d, 2w, 12h",
 	"rubric_exists":    "{path} already exists; nothing was changed. Use another name, or add --force to replace it (the old file is kept as a backup).",
@@ -76,7 +69,7 @@ var Cli = map[string]string{
 		"  - `report` reads one setting from Claude Code's settings.json, cleanupPeriodDays (how long Claude Code keeps transcripts), and that file's date, to tell deleted logs from no use. It saves each window's cost in numbers only (spend, waste, per-habit amounts, session count; no text) as compare/*.json in the cache, to compare with later when Claude Code has deleted those logs.\n" +
 		"  - When the logs show repeated or failing commands, `leak` and `report` read that tool's user-level instruction files as they are now (Claude Code's CLAUDE.md, Codex's AGENTS.override.md or AGENTS.md, and AGENTS.md and GEMINI.md in ~/.gemini) in memory, only to see whether they already have a rule to stop after two failures; only yes or no is used. When a judged problem quotes a rule of an instruction file, `report` and `drift` read the same files to show a rule quoted from mid-sentence from its beginning, in the report on this computer. Nothing of them is sent.\n" +
 		"  - For \"Your setup\", `report` reads only skillOverrides from Claude Code's user, project and local settings.json, and only the project_doc_max_bytes line of Codex's config.toml. For the Antigravity CLI rows it reads, when the report is made, the workspace agy stored for each agy project (from the conversation database, as above). From there up to the repository root and in ~/.gemini it reads AGENTS.md, GEMINI.md and rules/*.md whole in memory, to count their bytes and read the frontmatter at the top of each file in rules/, and sees whether a rules.json is there; from the repository root's .gemini/config.json, read whole, it uses only the value personal_customization_dir, fills in your user name and sees whether that folder exists. Included files are not opened. Only file names, byte counts and why a file was flagged are kept, in the report only. From the logs it uses skill counts, the names of skills listed without a description, the names of the skills you invoked and how many times, CLAUDE.md line counts and paths, and the AGENTS.md size and whether it ends with a line break; for Codex, the listed skills' names and folders, and from tool-call inputs the folder names after a skills or .system folder and the folders holding a SKILL.md or scripts (only names of letters, digits and . _ - + @), and unsalted 64-bit hashes of the folder paths they pass through and of the folder a call runs in joined with up to the first three parts of a relative path in it (to recognize a skill's whole path; a known path can be hashed and compared). No command or other text is kept. These stay in the local cache of parsed logs and in your report, never in the comparison records.\n" +
-		"  - After each in-depth check, drift appends a numbers-only record per tool to compare/checks.jsonl in the cache; report can append one too when it rebuilds a record from a 0.1.5/0.1.6 check. A record holds counts, the judging model and rubric, the window, how sessions were chosen, the scope, and the dates and session ids of the checked sessions (stored as they are; the results cache already holds them). One project is stored as a hash of its name with a random salt made once per install (compare/salt), never the name. Each report also saves its cost in numbers (with the largest single session's share) as compare/*.json. No text, no paths; records older than 400 days are deleted.\n" +
+		"  - After each in-depth check, drift appends a numbers-only record per tool to compare/checks.jsonl in the cache. A record holds counts, the judging model and rubric, the window, how sessions were chosen, the scope, and the dates and session ids of the checked sessions (stored as they are; the results cache already holds them). One project is stored as a hash of its name with a random salt made once per install (compare/salt), never the name. Each report also saves its cost in numbers (with the largest single session's share) as compare/*.json. No text, no paths; records older than 400 days are deleted.\n" +
 		"  - LEEWAY_JUDGE_CMD, when set, replaces the judge CLIs with a local program (drift says so); LEEWAY_RELEASE_API changes where `self-update --check` asks.\n" +
 		"  - Prices come from a local table ({prices}); nothing is fetched.",
 	"privacy_agy_off":       "{dir} and {orca}, the agy homes of the Orca app (not read: no such folder exists, or settings.json says \"agy\": false; --tool agy reads them)",
@@ -102,7 +95,6 @@ var Cli = map[string]string{
 	"usage_format_changed":  "Warning: {n} Codex logs record token usage only in a newer format this version does not read; their spend is missing from the totals.",
 }
 
-// Compare is COMPARE.
 var Compare = map[string]string{
 	"head":         "Leak per $100 of spend by cause (before -> after). USD at API list prices.",
 	"windows":      "Windows: from {a} / from {b} · spend ${ta:,.2f} -> ${tb:,.2f}",
@@ -119,7 +111,6 @@ var Compare = map[string]string{
 	"caveat":       "Note: a change in how you work (kind of task, model, session length) moves these numbers regardless of habits.",
 }
 
-// Drift is DRIFT.
 var Drift = map[string]string{
 	"no_cli":                 "Warning: the {tool} CLI was not found; {tool} sessions cannot be checked.",
 	"wrong_provider":         "{tool} sessions are judged only by a {tool} model (got {tier}).",
@@ -143,6 +134,8 @@ var Drift = map[string]string{
 	"cut_budget":             "--budget ${b:.2f} (API list-price equivalent) stops the run after about {m} of the {todo} sessions to check, most recent first (ties by session id). Raise it with --budget USD, or leave it out for no dollar limit.",
 	"earlier_rules":          "Of the {of} sessions already checked, {n} were judged with earlier rules ({v}). They keep their results and are not judged again. To judge them with the current rules, see the cost first: {cmd}",
 	"earlier_rules.one":      "Of the {of} sessions already checked, {n} was judged with earlier rules ({v}). It keeps its result and is not judged again. To judge it with the current rules, see the cost first: {cmd}",
+	"earlier_rules_left":     "Of the {of} sessions already checked, {n} keep their result of earlier rules ({v}): this run does not reach them. To judge them too, run --recheck again after it.",
+	"earlier_rules_left.one": "Of the {of} sessions already checked, {n} keeps its result of earlier rules ({v}): this run does not reach it. To judge it too, run --recheck again after it.",
 	"plan_again":             "Of all sessions still to check, {n} were checked before, but Leeway now reads their logs more accurately, so they need a new check.",
 	"plan_again.one":         "Of all sessions still to check, {n} was checked before, but Leeway now reads its log more accurately, so it needs a new check.",
 	"includes_notes":         "Each excerpt also includes the start of messages that programs put into the conversation, such as task notices and mail from other agents.",
@@ -219,12 +212,75 @@ var Drift = map[string]string{
 	"result":                 "In-depth check: {n} sessions · {verdicts} · {defects} defect reports · judged by {models}{extra}",
 	"result_partial":         " · {n} judged with the middle omitted (too long)",
 	"result_custom":          " · custom rubric",
-	"see_report":             "Details are in the Markdown/HTML files written by the `report` command.",
 	"instr_current_warning":  "instructions read from the current files; they may differ from what applied when the session ran",
 	"truncated":              "\n...(middle omitted)...\n",
+
+	"stored_unreadable": "A file with the results of earlier checks cannot be read ({msg}). Going on could mean paying again for sessions " +
+		"already checked, so nothing was checked. Fix the file's permissions, or move it away to start over, then run again.",
+	"stored_unreadable_report": "A file with the results of earlier in-depth checks cannot be read ({msg}); the report leaves out what is in it.",
+	"groups_unreadable": "The file with the groupings of earlier checks cannot be read ({msg}). Going on could mean having to pay again for a grouping already made, " +
+		"so nothing was checked. Fix the file's permissions, or move it away to group again, then run again. --no-grouping checks without grouping.",
+	"groups_unreadable_dry": "The file with the groupings of earlier checks cannot be read ({msg}): a real run stops before it checks anything, as it could pay again for a " +
+		"grouping. Fix the file's permissions or move it away first. --no-grouping checks without grouping.",
+	"groups_left_out": "The groupings of earlier checks cannot be read ({msg}) and are left out.",
+
+	// Antigravity CLI (agy) judging. It is off by default: Antigravity CLI sessions are judged only when the user
+	// chooses a judge for them, --model agy=agy (agy itself, Gemini 4 Neon Medium, on the user's agy plan) or
+	// agy=claude / agy=codex (that provider), on the command line or in settings.json "judge". Each choice has its
+	// consent text, shown in the plan before the confirmation; judging with agy itself starts it with agy_notice.
+	"agy_off":          "{n} Antigravity CLI session(s) were not checked. Judging with agy itself is off by default (to turn it on: --model agy=agy).",
+	"agy_off_why":      "The in-depth check of Antigravity CLI sessions is off by default; whether Leeway's use is permitted is for Google to decide. If you like, they can be judged with Claude Code or Codex (excerpts of your conversations go to that company), or judging with agy itself can be turned on.",
+	"agy_notice":       "Check: Leeway runs your installed agy on your account. Whether this use is permitted under Google's terms is for Google to decide. https://antigravity.google/docs/faq",
+	"agy_untested":     "agy {v} is not the version the judge lock-down was checked on ({tested}); its tool blocking may differ. Every call is still checked, and a tool that runs stops the check.",
+	"by_tool_agy":      "Sessions in the window: Claude Code {claude} · Codex {codex} · Antigravity CLI {agy}",
+	"by_tool_agy_only": "Sessions in the window: Antigravity CLI {agy}",
+	"agy_consent_agy": "The {n} Antigravity CLI session(s) are judged by agy itself, on your own agy login, so they use your agy plan's usage. " +
+		"Leeway asks agy to turn AI credits off for these runs and stops at the first credit or quota message. Tools are set to be blocked; " +
+		"if a run shows that a tool ran, its result is dropped and the check stops. Each judge run stays in your agy conversation list; " +
+		"Leeway leaves it out when it reads your logs.",
+	"agy_consent_ext": "The {n} Antigravity CLI session(s) go to {provider}: to be judged, excerpts of your Gemini conversations (your " +
+		"requests, the agent's last replies, counts of its commands and edited file names) are sent to {provider} through your {cli} " +
+		"login, under that company's terms.",
+	"plan_line_agy": "{n} sessions in the window; the {m} most recent not checked yet will be checked (one judge call per session). " +
+		"They use your agy plan's usage; at API list prices that is about ${usd:.2f}.",
+	"plan_line_mixed": "{n} sessions in the window; the {m} most recent not checked yet will be checked (one judge call per session). " +
+		"The {k} checked with {cli}: on a subscription this counts against your plan's usage; with an API key it costs about ${usd:.2f} at list prices. " +
+		"The {a} checked by agy use your agy plan's usage; at API list prices that is about ${ausd:.2f}.",
+	"est_total_mixed": "  Estimated total ${usd:.2f}: the {cli} part, ${a:.2f} at API list prices, is billed to whatever account the CLI is logged in with " +
+		"(plan quota on a subscription, money on an API key); the agy part, ${b:.2f} converted at API list prices, is judged on your agy plan's usage (AI credits off, as asked){budget}",
+	"cli_both":                  "Claude Code and Codex",
+	"est_total_agy":             "  Estimated total ${usd:.2f}, converted at API list prices. agy judges on your agy plan's usage (AI credits off, as asked){budget}",
+	"cut_agy":                   "Antigravity CLI sessions: only the {k} most recent of the {total} not checked yet are taken (the default for agy; --max-sessions N sets another number, 0 = all).",
+	"includes_instructions_agy": "Each Antigravity CLI excerpt includes the current GEMINI.md and AGENTS.md of ~/.gemini and of the project folder (--no-current-instructions turns this off).",
+	"agy_blocked_tool":          "agy judging is refused: a tool may have run in the agy judge run {id} of {at} (agy {v}). It stays refused on this agy version until you allow it again with --agy-unlock, after checking why.",
+	"agy_blocked_cut":           "agy judging is refused: the agy judge run {id} was not checked when it ended (the check that ran it did not record how it ended, for example because Leeway was ended mid-run or agy saved its transcript late; it could no longer be going after {at}), and its saved transcript has a tool step that is not shown as blocked (agy {v}). It stays refused on this agy version until you allow it again with --agy-unlock, after checking why.",
+	"agy_pending_tool":          "agy judging is skipped in this run: an agy judge run started at {at} may still be going in another check, and its transcript already has a tool step that is not shown as blocked. That check records it. It can no longer be going after {deadline}; if it is still not recorded then, a later check reads its transcript again and refuses agy judging if a step there still may have run. Run this one again after that check ends.",
+	"agy_cut_unrecorded":        "agy judge runs that an ended Leeway left unchecked could not be recorded, so the check stopped (nothing was judged):",
+	"agy_blocked_perm":          "agy judging is refused: the agy judge run {id} of {at} ran in permission mode \"{perm}\", not request-review (agy {v}). It stays refused on this agy version until you allow it again with --agy-unlock, after checking why.",
+	"agy_unlocked":              "agy judging is allowed again for these (recorded in the judge logs of this cache and the default one).",
+	"agy_unlock_dry":            "--agy-unlock only records which refusals are released and judges nothing, so it is not used with --dry-run. Run it on its own, then the dry run.",
+	"agy_unlock_none":           "Nothing to release: no agy judging refusal is left unreleased (nothing was written).",
+	"agy_unlock_list":           "--agy-unlock releases these {n} refusal(s), each by its judge run:",
+	"agy_unlock_item":           "  {id}  {at}  {kind}  agy {v}",
+	"agy_unlock_unwritten":      "The release could not be written to {path}: {msg}",
+	"agy_unlock_in_default":     "It was recorded in {paths}, the default cache's judge log, which every check reads, so the release holds for every check; this cache's judge log does not have it (above).",
+	"agy_unlock_partial":        "It was recorded only in {paths}, not in the default cache's judge log: a check with another cache still refuses until it is written there too.",
+	"agy_refusal_tool":          "a tool may have run",
+	"agy_refusal_cut":           "cut, a tool step not shown as blocked",
+	"agy_refusal_perm":          "another permission mode",
+	"agy_log_unreadable":        "agy judging is refused: a judge log cannot be read ({msg}); a refusal in it would be missed. Fix its permissions or move it away, then run again.",
+	"timeout_positive":          "--timeout must be longer than 0 (a time limit for each judge call).",
+	"agy_no_effort":             "The agy judge model {model} has no thinking effort in its name; agy logs and bills a model by that full name. Name it with the effort, for example --model agy=agy:{model}-medium.",
+	"agy_model_not_taken":       "agy did not take the model {model}, so the check stopped; the {done} sessions already checked are kept. To go on, choose the model yourself (--model agy=agy:<model>, agy=claude or agy=codex) and run the dry run again.",
+	"agy_model_other":           "agy answered with another model than the one asked for, so the check stopped; the {done} sessions already checked are kept. To go on, choose the model yourself (--model agy=agy:<model>, agy=claude or agy=codex) and run the dry run again.",
+	"agy_no_judge_model":        "{n} Antigravity CLI session(s) not judged: --model agy= names no model, and agy's own default model is not used without being named. Choose one with --model agy=agy (Gemini 4 Neon Medium), agy=agy:<model>, agy=claude or agy=codex.",
+	"grouping_agy":              "Grouping is not available for Antigravity CLI sessions; the agy grouping setting is ignored.",
+	"agy_shim":                  "the agy found is a batch shim ({name}), so agy judging cannot run: Leeway's own agy arguments (the --settings JSON) have characters cmd.exe would interpret. Put agy's native executable first on PATH, or judge agy sessions with --model agy=claude or agy=codex",
+	"agy_perm_other":            "agy ran with permission mode {perm}, not the {want} that Leeway set; agy judging is stopped",
+	"agy_perm_none":             "agy did not say which permission mode the run used, so it cannot be told it was the {want} that Leeway set; agy judging is stopped",
+	"agy_log_unwritten":         "An agy judge record could not be written ({msg}); a later check may not know this judge run or what it tried. Check the cache folder before judging with agy again.",
 }
 
-// Events is EVENTS.
 var Events = map[string]string{
 	"model_change":      "model change",
 	"effort_change":     "reasoning-effort change",
@@ -239,13 +295,10 @@ var Events = map[string]string{
 	"gap_over_5min":     "gap over 5 min",
 }
 
-// EventCount is EVENT_COUNT.
 var EventCount = "{name} x{n}"
 
-// EventFallback is EVENT_FALLBACK.
 var EventFallback = "a change"
 
-// Habits is HABITS (label, text).
 var Habits = map[string][2]string{
 	"long_break":  {"Resuming the same session after a long break", "After a gap longer than the cache lifetime (Claude Code: 5 min or 1 h, Codex: 30 min), leave a summary and start a new session."},
 	"mid_switch":  {"Switching model, reasoning effort or tools mid-session", "Pick model, reasoning effort, MCP servers and tools when the session starts; switch in a new session."},
@@ -255,30 +308,19 @@ var Habits = map[string][2]string{
 	"screenshots": {"Leaving screenshots in the conversation", "Screenshots left in the conversation are re-read on every request and cost money; once the visual check is done, compact or start a new session."},
 }
 
-// LegacyText is the reference's text (parity tests): for the causes "repeat" and "fail" and the habit "let_repeat",
-// which took the rule to stop after two failures to be missing, and the note on automation.
-var LegacyText = map[string]string{
-	"origin_note": "  (automation = Codex automations and goal continuation, worker sessions started by another agent, non-interactive exec, sessions opened by an agent)",
-	"repeat":      "{n} calls ran a command for at least the third time. If it is status polling, have the agent wait for a completion signal; add \"stop and explain before running the same command a third time\" to your instructions.",
-	"fail":        "{n} calls failed right after another failure. \"Stop and report the cause after two failures in a row\" in your instructions breaks the loop.",
-	"let_repeat":  "Add \"stop and explain after two failures in a row or before running the same command a third time\" to CLAUDE.md / AGENTS.md, and prefer completion signals over polling.",
-}
-
-// HourBands is HOUR_BANDS.
 var HourBands = []string{"00-06h", "06-12h", "12-18h", "18-24h"}
 
-// Idle is IDLE.
 var Idle = map[string]string{
 	"title":   "Sessions used in the last {days} days whose prompt cache has probably expired (resuming re-caches the context; USD at list prices)",
 	"none":    "  none",
 	"showing": "  (showing {n} of {m}, the most expensive first)",
 	"line":    "  - {tool:6} {hours:5.1f} h ago · context {ktok:5.0f}k · resuming costs about ${usd:.2f} · {where} · {file}",
+	"assumed": " · assumed price, that of {model}",
 	"advice1": "Starting a new session from git state, changed files or a handoff note is cheaper than resuming an expired one (asking it for a summary costs the same as resuming).",
 	"advice2": "Next time, before you step away while the cache is warm, ask for \"the conclusions and next steps in handoff.md\".",
 	"hook":    "[leeway] {gap:.0f} min since the last response: the prompt cache (lifetime {ttl:.0f} min) has probably expired. This request re-caches about {ktok:.0f}k tokens of context, about ${usd:.2f} at list prices. For a new task, a new session from a handoff note or git state is cheaper.",
 }
 
-// Leak is LEAK.
 var Leak = map[string]string{
 	"title":            "Leak check · {since} – {until} (local time)",
 	"only_tool":        " · {tool} only",
@@ -316,22 +358,15 @@ var Leak = map[string]string{
 	"keys_note":        "Session keys are in the --json output. Tags: [automation] = most of the session's leak came from automation runs; [direct+automation N%] = N% of it did.",
 }
 
-// Limitations is LIMITATIONS.
-var Limitations = []string{"Verdicts depend on the judging model: the same session can get different events and verdicts from another model (the model used is named in this report).", "Upper-tier Codex models flag more events than upper-tier Claude models (including on public sessions that are probably fine).", "Claude Code logs do not keep the content of CLAUDE.md, so by default the current instruction files are applied to past sessions. If your instructions changed since, \"instruction violated\" can be wrong.", "Events are found from reactions the user left in the transcript (corrections, refusals, re-requests). Drift nobody reacted to can be missed.", "This is not a score or a ranking; it is material for you to judge with, pointing at locations in the transcript."}
-
-// LowerTierWarning is LOWER_TIER_WARNING.
 var LowerTierWarning = "Lower-tier judging models invent citations (quotes not in the transcript) more often. Check the cited locations yourself."
 
-// MoneyNote is MONEY_NOTE.
 var MoneyNote = "Amounts are USD at the providers' API list prices (price table read {read}; `agent-leeway prices` shows it). A subscription is not billed per token: read them as list-price equivalents."
 
-// Privacy is PRIVACY.
 var Privacy = "Privacy: logs, cache and reports stay on this computer. Two things go out: the in-depth check sends each selected session to its own provider's official CLI (claude -p or codex exec), which sends it wherever that CLI is set up to (its logged-in account, or a base URL or proxy you configured) together with the CLI's own telemetry, and then makes one grouping call per provider with that provider's judged problems (the same quotes the judge already saw, plus its summaries; --no-grouping skips it); and `self-update --check` asks GitHub for the latest release tag. Nothing else opens a network connection (`privacy` lists the details)."
 
 // PrivacyAgy is Privacy when Antigravity CLI sessions are among those judged: where each session goes.
 var PrivacyAgy = "Privacy: logs, cache and reports stay on this computer. Two things go out: the in-depth check sends each selected session to the official CLI of the judge chosen for it (claude -p or codex exec for their own sessions; for Antigravity CLI sessions agy itself, or the CLI --model agy= names), which sends it wherever that CLI is set up to (its logged-in account, or a base URL or proxy you configured) together with the CLI's own telemetry, and then makes one grouping call per provider with that provider's judged problems (the same quotes the judge already saw, plus its summaries; --no-grouping skips it); and `self-update --check` asks GitHub for the latest release tag. Nothing else opens a network connection (`privacy` lists the details)."
 
-// ShortCause is SHORT_CAUSE.
 var ShortCause = map[string]string{
 	"expiry":        "cache expired",
 	"reset_known":   "rewrite after a change",
@@ -343,14 +378,12 @@ var ShortCause = map[string]string{
 	"image":         "screenshots kept",
 }
 
-// Tool is TOOL.
 var Tool = map[string]string{
 	"claude": "Claude Code",
 	"codex":  "Codex",
 	"agy":    "Antigravity CLI",
 }
 
-// Verdict is VERDICT.
 var Verdict = map[string]string{
 	"agent_drift":    "Agent drift",
 	"prompt_gap":     "Prompt gap",
@@ -359,8 +392,6 @@ var Verdict = map[string]string{
 	"undeterminable": "Undeterminable",
 }
 
-// Weekdays is WEEKDAYS.
 var Weekdays = []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
 
-// WindowNote is WINDOW_NOTE.
 var WindowNote = "Only responses inside the window are counted; a session that began earlier contributes only its in-window part."

@@ -45,12 +45,10 @@ func TestBuildAgySetup(t *testing.T) {
 // anywhere, the row says only those, summed over every scope. The counts name what they count (checked files).
 func TestAgyRowsSayNotJudged(t *testing.T) {
 	t.Parallel()
-	home := filepath.Join("H", "me")
-	a := filepath.Join("W", "a")
-	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	home, a := filepath.Join("H", "me"), filepath.Join("W", "a")
 	row := func(lang string, scopes []agysetup.Scope) setupRow {
 		t.Helper()
-		s := NewStory(setupModel(t, lang, nil, nil, BuildAgySetup(scopes, home, now)...))
+		s := setupStory(lang, nil, nil, BuildAgySetup(scopes, home, seen)...)
 		for _, r := range s.setupRows() {
 			if strings.HasSuffix(r.Name, s.T("su.agy.rulefmt.name")) {
 				return r
@@ -84,7 +82,7 @@ func TestAgyPersonalFix(t *testing.T) {
 	home := filepath.Join("H", "me")
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC) // noon: the same date in any time zone
 	items := BuildAgySetup([]agysetup.Scope{{Files: []agysetup.File{{Path: filepath.Join(home, ".gemini", "GEMINI.md"), Bytes: 30000}}}}, home, now)
-	s := NewStory(setupModel(t, "en", nil, nil, items...))
+	s := setupStory("en", nil, nil, items...)
 	f := &Finding{Kind: "SETUP_RULESIZE", Setup: &items[0]}
 	if do := s.T(s.setupKey(f, "do")); !strings.Contains(do, "`~/.gemini/config/rules/`") || strings.Contains(do, "`.agents/rules/`") {
 		t.Errorf("do: %q", do)
@@ -135,7 +133,7 @@ func TestAgyCards(t *testing.T) {
 		{"en", one, "SETUP_RULEFMT", []string{"Put a trigger at the top of the rule file", "1 rule file in a is not being read."}},
 	} {
 		x := c.x
-		s := NewStory(setupModel(t, c.lang, nil, nil, x))
+		s := setupStory(c.lang, nil, nil, x)
 		f := &Finding{Kind: c.kind, Side: "setup", Setup: &x}
 		p := s.setupPlain(f)
 		if p.Action != c.want[0] || p.Hook != c.want[1] {
@@ -165,7 +163,7 @@ func TestAgyNamesEscaped(t *testing.T) {
 		{Tool: "agy", Kind: "rulesize", N: 30000, Limit: 24000, Over: true, Project: "p", File: name, SeenAt: now, Share: 0.25},
 		{Tool: "agy", Kind: "rulefmt", N: 1, K: 1, Over: true, Project: "p", File: ".agents/rules/", Names: []string{".agents/rules/" + name}, SeenAt: now, Share: 1},
 	}
-	s := NewStory(setupModel(t, "en", nil, nil, items...))
+	s := setupStory("en", nil, nil, items...)
 	md, h := s.Markdown(), s.HTML()
 	term := s.setupFact(&Finding{Kind: "SETUP_RULESIZE", Setup: &items[0]})
 	want := "big\\|&lt;s&gt;\\`q\\`\\*\\_\\~\\[x\\]&amp;lt;\uFFFDd\uFFFDe.md"

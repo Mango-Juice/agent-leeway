@@ -1,19 +1,24 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/messages"
@@ -94,18 +99,10 @@ func installMethod(exe string, e installEnv) string {
 	if strings.Contains(exe, "/Cellar/agent-leeway/") || (e.HomebrewCellar != "" && strings.HasPrefix(exe, strings.TrimRight(e.HomebrewCellar, "/")+"/agent-leeway/")) {
 		return methodBrew
 	}
-	if e.Home != "" && filepath.ToSlash(pathDir(exe)) == strings.TrimRight(filepath.ToSlash(e.Home), "/")+"/.local/bin" {
+	if e.Home != "" && path.Dir(exe) == strings.TrimRight(filepath.ToSlash(e.Home), "/")+"/.local/bin" {
 		return methodInstaller
 	}
 	return methodManual
-}
-
-// pathDir is the folder of a slash-separated path (filepath.Dir would use the host's separator).
-func pathDir(p string) string {
-	if i := strings.LastIndex(p, "/"); i >= 0 {
-		return p[:i]
-	}
-	return ""
 }
 
 // updateCommand is the one command that updates a copy installed this way ("" for a manual download).
@@ -149,13 +146,9 @@ type updateInfo struct {
 
 // latestRelease asks GitHub (or LEEWAY_RELEASE_API) for the latest release tag and page.
 func latestRelease(timeout time.Duration) (tag, url string, err error) {
-	api := os.Getenv("LEEWAY_RELEASE_API")
-	if api == "" {
-		api = meta.LatestReleaseAPI()
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cmp.Or(os.Getenv("LEEWAY_RELEASE_API"), meta.LatestReleaseAPI()), nil)
 	if err != nil {
 		return "", "", err
 	}
@@ -170,37 +163,36 @@ func latestRelease(timeout time.Duration) (tag, url string, err error) {
 		TagName string `json:"tag_name"`
 		HTMLURL string `json:"html_url"`
 	}
-	if (resp.StatusCode == 403 || resp.StatusCode == 429) && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.StatusCode == 429) {
+	if resp.StatusCode == 429 || resp.StatusCode == 403 && resp.Header.Get("X-RateLimit-Remaining") == "0" {
 		return "", "", errRateLimit
 	}
 	if resp.StatusCode != 200 {
 		return "", "", fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&rel) != nil || !tagRE.MatchString(rel.TagName) {
-		return "", "", fmt.Errorf("no valid release tag in the answer")
+		return "", "", errors.New("no valid release tag in the answer")
 	}
 	// the release page only when it is this repository's own; else the list of releases
-	url = meta.ReleasesURL() + "/latest"
-	if strings.HasPrefix(rel.HTMLURL, meta.ReleasesURL()+"/tag/") && printable(rel.HTMLURL) == rel.HTMLURL && !strings.ContainsAny(rel.HTMLURL, " \t\r\n\"'<>") {
-		url = rel.HTMLURL
+	page := rel.HTMLURL
+	if strings.HasPrefix(page, meta.ReleasesURL()+"/tag/") && utf8.RuneCountInString(page) <= 200 &&
+		!strings.ContainsAny(page, " \"'<>") && !strings.ContainsFunc(page, unicode.IsControl) {
+		return rel.TagName, page, nil
 	}
-	return rel.TagName, url, nil
+	return rel.TagName, meta.ReleasesURL() + "/latest", nil
 }
 
 func cmdSelfUpdate(args []string, out, errw io.Writer) int {
-	fs := flag.NewFlagSet("self-update", flag.ContinueOnError)
-	fs.SetOutput(errw)
+	fs := newFlags("self-update", errw)
 	check := fs.Bool("check", false, "look up the latest release and print the one command that updates this copy (downloads nothing)")
 	asJSON := fs.Bool("json", false, "print {current, latest, newer, method, command, url} as JSON")
 	lang := fs.String("lang", "", "language: en or ko (default: settings, then the system language)")
 	if err := fs.Parse(args); err != nil {
 		return helpRC(err)
 	}
-	updLang = config.Language(*lang)
-	messages.SetLang(updLang)
+	messages.SetLang(config.Language(*lang))
 	T := messages.Cli
 	if !*check {
-		fmt.Fprintln(errw, py.Format(T["upd_no_replace"], map[string]any{"name": config.Name}))
+		say(errw, py.Fill(T["upd_no_replace"], "name", config.Name))
 		return 2
 	}
 	tag, url, err := latestRelease(10 * time.Second)
@@ -209,19 +201,19 @@ func cmdSelfUpdate(args []string, out, errw io.Writer) int {
 		if errors.Is(err, errRateLimit) {
 			why = T["upd_rate_limit"]
 		}
-		msg := py.Format(T["upd_failed"], map[string]any{"err": why})
+		msg := py.Fill(T["upd_failed"], "err", why)
 		if *asJSON { // a script gets {"error": ...} and the exit code
-			printOut(out, jsonLine(map[string]string{"error": msg}))
+			say(out, jsonLine(map[string]string{"error": msg}))
 		}
 		fmt.Fprintln(errw, msg)
 		return 1
 	}
 	info := makeInfo(tag, url)
 	if *asJSON {
-		printOut(out, jsonLine(info))
+		say(out, jsonLine(info))
 		return 0
 	}
-	fmt.Fprint(out, updateText(info))
+	fmt.Fprint(out, updateText(info, config.Language(*lang)))
 	return 0
 }
 
@@ -244,51 +236,56 @@ func jsonLine(v any) string {
 }
 
 // updateText is the explicit check's answer: up to date, or the newer version and the one command for this copy.
-func updateText(i updateInfo) string {
-	T := messages.Cli
+func updateText(i updateInfo, lang string) string {
+	vs := i.Latest
+	if lang == "ko" {
+		vs += iga(vs)
+	}
 	f := func(k string) string {
-		return py.Format(T[k], map[string]any{"name": config.Name, "cur": i.Current, "v": i.Latest, "vs": subj(i.Latest), "url": i.URL})
+		return py.Fill(messages.Cli[k], "name", config.Name, "cur", i.Current, "v", i.Latest, "vs", vs, "url", i.URL) + "\n"
 	}
-	if !i.Newer {
-		return f("upd_current") + "\n"
+	switch {
+	case !i.Newer:
+		return f("upd_current")
+	case i.Method == methodManual: // the one link is the download page
+		return f("upd_newer_short") + f("upd_manual") + "  " + i.URL + "\n"
 	}
-	var b strings.Builder
-	if i.Method == methodManual { // the one link is the download page
-		b.WriteString(f("upd_newer_short") + "\n" + f("upd_manual") + "\n  " + i.URL + "\n")
-		return b.String()
-	}
-	b.WriteString(f("upd_newer") + "\n")
+	run, lag := "upd_run_pkg", "upd_lag_"+i.Method
 	switch i.Method {
 	case methodInstaller:
-		b.WriteString(f("upd_run_installer") + "\n  " + i.Command + "\n")
+		run, lag = "upd_run_installer", ""
 	case methodScoopAll:
-		b.WriteString(f("upd_run_admin") + "\n  " + i.Command + "\n" + f("upd_lag_scoop") + "\n")
-	default:
-		b.WriteString(f("upd_run_pkg") + "\n  " + i.Command + "\n" + f("upd_lag_"+i.Method) + "\n")
+		run, lag = "upd_run_admin", "upd_lag_scoop"
 	}
-	return b.String()
-}
-
-// updLang is the language of this run's messages.
-var updLang = "en"
-
-// subj is a version as the subject of a sentence: in Korean with its particle (0.1.6이, 0.1.5가).
-func subj(v string) string {
-	if updLang == "ko" {
-		return v + iga(v)
+	s := f("upd_newer") + f(run) + "  " + i.Command + "\n"
+	if lag != "" {
+		s += f(lag)
 	}
-	return v
+	return s
 }
 
 // iga is the Korean subject particle after a version number, by how its last digit is read (일, 이, 삼, ...):
 // 0.1.6이, 0.1.5가.
 func iga(v string) string {
-	if v == "" {
-		return "이"
-	}
-	switch v[len(v)-1] {
-	case '2', '4', '5', '9':
+	if strings.ContainsAny(v[len(v)-1:], "2459") {
 		return "가"
 	}
 	return "이"
+}
+
+// newer reports whether version a is newer than b (v-prefixed dotted numbers, at most four; a pre-release suffix sorts
+// lower).
+func newer(a, b string) bool {
+	parse := func(v string) []int {
+		core, pre, _ := strings.Cut(strings.TrimPrefix(v, "v"), "-")
+		n := make([]int, 5)
+		for i, p := range strings.SplitN(core, ".", 4) {
+			n[i], _ = strconv.Atoi(p)
+		}
+		if pre != "" {
+			n[4] = -1
+		}
+		return n
+	}
+	return slices.Compare(parse(a), parse(b)) > 0
 }

@@ -1,7 +1,7 @@
 package report
 
 import (
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -11,10 +11,9 @@ import (
 	"github.com/Mango-Juice/agent-leeway/internal/secrets"
 )
 
-// Theme is a stored grouping (drift.GroupAll; stored as drift.ThemeValue writes it) checked against this report's
-// events: member ids that do not exist here or whose session belongs to another tool are dropped, the sessions
-// are recomputed from the rest, and the theme is kept only when they are two or more. The report shows the
-// member events' stored user quotes, never text from the grouping call except the label and the draft rule.
+// Theme is a stored grouping (drift.GroupAll) checked against this report's events: member ids that do not exist here or
+// belong to another tool are dropped, and it is kept only when two or more sessions are left. The report shows the
+// members' stored quotes, never text of the grouping call except the label and the draft rule.
 type Theme struct {
 	Tool, Label, DraftRule string
 	Events                 []*Event
@@ -22,8 +21,8 @@ type Theme struct {
 	InFile                 bool // a member event cites a rule from an instruction file, also one outside the period
 }
 
-// Themes maps the newest usable grouping of each tool onto the events of recs.
-func Themes(groups []py.Value, recs []*Record) []*Theme {
+// themes maps the newest usable grouping of each tool onto the events of recs.
+func themes(groups []py.Value, recs []*Record) []*Theme {
 	if len(groups) == 0 {
 		return nil
 	}
@@ -36,18 +35,13 @@ func Themes(groups []py.Value, recs []*Record) []*Theme {
 	latest := drift.LatestGroups(groups)
 	var out []*Theme
 	for _, tool := range config.ToolNames() {
-		g, ok := latest[tool]
-		if !ok {
-			continue
-		}
-		for _, t := range g.Get("themes").A {
-			th := ValidTheme(t, byID)
-			if th != nil {
+		for _, t := range latest[tool].Get("themes").A {
+			if th := ValidTheme(t, byID); th != nil {
 				out = append(out, th)
 			}
 		}
 	}
-	sort.SliceStable(out, func(a, b int) bool { return out[a].Sessions > out[b].Sessions })
+	slices.SortStableFunc(out, func(a, b *Theme) int { return b.Sessions - a.Sessions })
 	return out
 }
 
@@ -55,21 +49,13 @@ func Themes(groups []py.Value, recs []*Record) []*Theme {
 func ValidTheme(t py.Value, byID map[string]*Event) *Theme {
 	th := &Theme{Tool: t.Get("tool").S, Label: strings.TrimSpace(secrets.Mask(t.Get("label").S)),
 		DraftRule: strings.TrimSpace(secrets.Mask(t.Get("draft_rule").S)), InFile: t.Get(drift.InFileField).Truthy()}
-	sess := map[string]bool{}
-	seen := map[*Event]bool{}
 	for _, id := range t.Get("events").A {
-		e := byID[id.S]
-		if e == nil || e.Rec.Tool != th.Tool || seen[e] {
-			continue
-		}
-		seen[e] = true
-		th.Events = append(th.Events, e)
-		sess[e.Rec.Key] = true
-		if e.InstrInFile() {
-			th.InFile = true
+		if e := byID[id.S]; e != nil && e.Rec.Tool == th.Tool && !slices.Contains(th.Events, e) {
+			th.Events = append(th.Events, e)
+			th.InFile = th.InFile || e.InstrInFile()
 		}
 	}
-	th.Sessions = len(sess)
+	th.Sessions = sessionsOf(th.Events, anyEvent)
 	if th.Sessions < 2 || th.Label == "" {
 		return nil
 	}

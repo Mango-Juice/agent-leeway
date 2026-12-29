@@ -10,7 +10,7 @@ import (
 
 // Note is something a log certainly says about the course of a conversation besides the user's turns: a message a
 // program put into it, what the user typed while the agent was at work, or a turn in plan mode. Notes stand apart from
-// the turns, which the reference counts.
+// the turns, which are counted.
 type Note struct {
 	TS   int64
 	Line int    // see Turn
@@ -77,8 +77,8 @@ func (b *builder) acted() {
 	}
 }
 
-// turn adds a turn of the user. One that is a program's message as a whole stays in the list, as the reference has it,
-// and is marked. So does the message of a Codex turn whose trigger says that a program began it (b.unsaid).
+// turn adds a turn of the user. One that is a program's message as a whole stays in the list and is
+// marked. So does the message of a Codex turn whose trigger says that a program began it (b.unsaid).
 func (b *builder) turn(t Turn) {
 	t.Line = b.line
 	if r := Request(b.tool, t.Text); b.unsaid && t.Kind == "human" || agentMail(r) || b.tool == "codex" && codexWrapped(r) {
@@ -163,8 +163,8 @@ func AfterNotices(s string) string {
 // id. It is the user's only when the log says so; it is a program's when the log says so or it is a whole agent mail. Of
 // any other the log does not tell who wrote it: it is left out, as before.
 func (b *builder) claudeQueued(a py.Value, ts int64) {
-	id := strName(a.Get("source_uuid"))
-	if !isStr(a.Get("type"), "queued_command") || b.queued[id] {
+	id := a.Get("source_uuid").S
+	if a.Get("type").S != "queued_command" || b.queued[id] {
 		return
 	}
 	text := claudeText(a.Get("prompt"))
@@ -172,9 +172,9 @@ func (b *builder) claudeQueued(a py.Value, ts int64) {
 	switch {
 	case strings.TrimSpace(text) == "":
 		return
-	case claudeProgram(origin, text), isStr(a.Get("commandMode"), "task-notification"), agentMail(text):
+	case claudeProgram(origin, text), a.Get("commandMode").S == "task-notification", agentMail(text):
 		b.program(ts, text)
-	case isStr(origin, "human"):
+	case origin.S == "human":
 		b.readWith(ts)
 		b.working = true
 		b.note(Note{TS: ts, Kind: NoteTyped, Text: strings.Clone(text)})
@@ -216,31 +216,25 @@ func codexWrapped(s string) bool {
 func (b *builder) codexTurn(p py.Value, ts int64) {
 	b.working, b.unsaid = false, false
 	b.task = started
-	b.plan = isStr(p.Get("collaboration_mode_kind"), "plan")
+	b.plan = p.Get("collaboration_mode_kind").S == "plan"
 	if codexProgram(b.trigger) {
 		b.program(ts, "")
 		b.unsaid = true
 	}
 }
 
-// taskOver ends the Codex task under way: a message after it is not one sent while the agent worked.
-func (b *builder) taskOver() { b.task = noTask }
-
 // claudeText is a message's text: a string, or its text parts.
 func claudeText(content py.Value) string {
-	switch content.K {
-	case py.Str:
+	if content.K == py.Str {
 		return content.S
-	case py.Arr:
-		var parts []string
-		for _, c := range content.A {
-			if c.K == py.Obj && isStr(c.Get("type"), "text") {
-				parts = append(parts, textOrEmpty(c.Get("text"), c.Has("text")))
-			}
-		}
-		return strings.Join(parts, "\n")
 	}
-	return ""
+	var parts []string
+	for _, c := range content.A {
+		if c.Get("type").S == "text" {
+			parts = append(parts, textOf(c.Get("text")))
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 // keptNotes are the notes that stand: without the programs' messages the agent never acted on, as a notice after its last

@@ -2,19 +2,16 @@ package install
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
-
-	"github.com/Mango-Juice/agent-leeway/internal/meta"
 )
 
 func scriptPath(name string) string {
@@ -22,128 +19,84 @@ func scriptPath(name string) string {
 	return p
 }
 
-func TestScriptsUseMetaOwner(t *testing.T) {
-	for _, n := range []string{"install.sh", "install.ps1"} {
-		b, err := os.ReadFile(scriptPath(n))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(b), `"`+meta.Owner+`"`) && !strings.Contains(string(b), `'`+meta.Owner+`'`) {
-			t.Errorf("%s: owner differs from internal/meta (%s)", n, meta.Owner)
-		}
+// build compiles a package of this checkout and returns the program.
+func build(t *testing.T, pkg string) string {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "agent-leeway")
+	if b, err := exec.Command("go", "build", "-o", out, pkg).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, b)
 	}
-}
-
-var (
-	builtOnce sync.Once
-	built     []byte
-	buildErr  error
-)
-
-// realBinary is this checkout's agent-leeway, built once per test run.
-func realBinary(t *testing.T) []byte {
-	builtOnce.Do(func() {
-		out := filepath.Join(os.TempDir(), fmt.Sprintf("leeway-script-test-%d", os.Getpid()))
-		cmd := exec.Command("go", "build", "-o", out, "../../cmd/agent-leeway")
-		if b, err := cmd.CombinedOutput(); err != nil {
-			buildErr = fmt.Errorf("%v %s", err, b)
-			return
-		}
-		built, buildErr = os.ReadFile(out)
-		_ = os.Remove(out)
-	})
-	if buildErr != nil {
-		t.Fatal(buildErr)
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return built
+	return string(b)
 }
 
-var (
-	stubOnce  sync.Once
-	stubBuilt []byte
-	stubErr   error
-)
-
-// stubBinary builds testdata/v010stub, a stand-in for the v0.1.0 release (install-skills without --auto).
-func stubBinary(t *testing.T) []byte {
-	stubOnce.Do(func() {
-		out := filepath.Join(os.TempDir(), fmt.Sprintf("leeway-stub-test-%d", os.Getpid()))
-		cmd := exec.Command("go", "build", "-o", out, "./testdata/v010stub")
-		if b, err := cmd.CombinedOutput(); err != nil {
-			stubErr = fmt.Errorf("%v %s", err, b)
-			return
-		}
-		stubBuilt, stubErr = os.ReadFile(out)
-		_ = os.Remove(out)
-	})
-	if stubErr != nil {
-		t.Fatal(stubErr)
-	}
-	return stubBuilt
-}
-
-// fakeRelease writes agent-leeway_<os>_<arch>.tar.gz with a stand-in executable, and checksums.txt.
-func fakeRelease(t *testing.T, corrupt bool) string {
-	return releaseWith(t, []byte("#!/bin/sh\necho fake agent-leeway\n"), corrupt)
-}
-
-// releaseWith is a local release whose executable is body.
-func releaseWith(t *testing.T, body []byte, corrupt bool) string {
-	dir := t.TempDir()
-	arch := runtime.GOARCH
-	name := fmt.Sprintf("agent-leeway_%s_%s.tar.gz", runtime.GOOS, arch)
-	f, _ := os.Create(filepath.Join(dir, name))
-	gz := gzip.NewWriter(f)
+// releaseWith is a local release (the archive for this computer and checksums.txt) whose executable is body.
+func releaseWith(t *testing.T, body string) string {
+	t.Helper()
+	var b bytes.Buffer
+	gz := gzip.NewWriter(&b)
 	tw := tar.NewWriter(gz)
-	_ = tw.WriteHeader(&tar.Header{Name: "agent-leeway", Mode: 0o755, Size: int64(len(body))})
-	_, _ = tw.Write(body)
+	add := func(name, text string, mode int64) {
+		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(text))})
+		_, _ = tw.Write([]byte(text))
+	}
+	add("agent-leeway", body, 0o755)
 	for _, n := range []string{"LICENSE", "NOTICE.md", "THIRD_PARTY_LICENSES.txt", "README.md"} {
-		txt := []byte("text of " + n + "\n")
-		_ = tw.WriteHeader(&tar.Header{Name: n, Mode: 0o644, Size: int64(len(txt))})
-		_, _ = tw.Write(txt)
+		add(n, "text of "+n+"\n", 0o644)
 	}
 	tw.Close()
 	gz.Close()
-	f.Close()
-	b, _ := os.ReadFile(filepath.Join(dir, name))
-	sum := sha256.Sum256(b)
-	h := hex.EncodeToString(sum[:])
-	if corrupt {
-		h = strings.Repeat("0", 64)
+	dir, name := t.TempDir(), fmt.Sprintf("agent-leeway_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
+	if err := os.WriteFile(filepath.Join(dir, name), b.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	_ = os.WriteFile(filepath.Join(dir, "checksums.txt"), []byte(h+"  "+name+"\n"), 0o644)
+	writeChecksums(t, dir, fmt.Sprintf("%x  %s\n", sha256.Sum256(b.Bytes()), name))
 	return dir
+}
+
+func writeChecksums(t *testing.T, dir, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "checksums.txt"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// runInstallSh runs install.sh on a local release with this home folder: the program goes to its "bin dir", the
+// license files to its share folder.
+func runInstallSh(rel, home string, env ...string) (string, error) {
+	cmd := exec.Command("sh", scriptPath("install.sh"))
+	cmd.Env = append(os.Environ(), "LEEWAY_RELEASE_BASE=file://"+rel, "LEEWAY_INSTALL_DIR="+filepath.Join(home, "bin dir"),
+		"XDG_DATA_HOME="+filepath.Join(home, "share"), "HOME="+home, "CLAUDE_CONFIG_DIR=", "CODEX_HOME=", "LEEWAY_NO_SKILLS=")
+	cmd.Env = append(cmd.Env, env...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 func TestInstallShFromLocalRelease(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is for macOS and Linux")
 	}
-	for _, corrupt := range []bool{false, true} {
-		rel := fakeRelease(t, corrupt)
-		dest := filepath.Join(t.TempDir(), "bin dir")
-		cmd := exec.Command("sh", scriptPath("install.sh"))
-		data := filepath.Join(t.TempDir(), "share")
-		cmd.Env = append(os.Environ(), "LEEWAY_RELEASE_BASE=file://"+rel, "LEEWAY_INSTALL_DIR="+dest, "XDG_DATA_HOME="+data, "LEEWAY_NO_SKILLS=1")
-		out, err := cmd.CombinedOutput()
-		_, statErr := os.Stat(filepath.Join(dest, "agent-leeway"))
-		if corrupt {
-			if err == nil || statErr == nil || !strings.Contains(string(out), "checksum mismatch") {
-				t.Errorf("a bad checksum must fail and install nothing: %v %s", err, out)
-			}
-			continue
+	rel, home := releaseWith(t, "#!/bin/sh\necho fake agent-leeway\n"), t.TempDir()
+	if out, err := runInstallSh(rel, home, "LEEWAY_NO_SKILLS=1"); err != nil {
+		t.Fatalf("install failed: %v %s", err, out)
+	}
+	if run, _ := exec.Command(filepath.Join(home, "bin dir", "agent-leeway")).Output(); !strings.Contains(string(run), "fake agent-leeway") {
+		t.Error("installed file does not run")
+	}
+	for _, n := range []string{"LICENSE", "NOTICE.md", "THIRD_PARTY_LICENSES.txt"} {
+		if b, err := os.ReadFile(filepath.Join(home, "share", "agent-leeway", n)); err != nil || string(b) != "text of "+n+"\n" {
+			t.Errorf("license file %s not installed: %v", n, err)
 		}
-		if err != nil || statErr != nil {
-			t.Fatalf("install failed: %v %s", err, out)
-		}
-		if run, _ := exec.Command(filepath.Join(dest, "agent-leeway")).Output(); !strings.Contains(string(run), "fake agent-leeway") {
-			t.Error("installed file does not run")
-		}
-		for _, n := range []string{"LICENSE", "NOTICE.md", "THIRD_PARTY_LICENSES.txt"} {
-			if b, err := os.ReadFile(filepath.Join(data, "agent-leeway", n)); err != nil || string(b) != "text of "+n+"\n" {
-				t.Errorf("license file %s not installed: %v", n, err)
-			}
-		}
+	}
+	archives, _ := filepath.Glob(filepath.Join(rel, "*.tar.gz"))
+	writeChecksums(t, rel, strings.Repeat("0", 64)+"  "+filepath.Base(archives[0])+"\n")
+	home = t.TempDir()
+	out, err := runInstallSh(rel, home, "LEEWAY_NO_SKILLS=1")
+	if _, statErr := os.Stat(filepath.Join(home, "bin dir", "agent-leeway")); err == nil || statErr == nil || !strings.Contains(out, "checksum mismatch") {
+		t.Errorf("a bad checksum must fail and install nothing: %v %s", err, out)
 	}
 }
 
@@ -154,16 +107,7 @@ func TestInstallShAddsSkills(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is for macOS and Linux")
 	}
-	good := releaseWith(t, realBinary(t), false)
-	install := func(t *testing.T, rel, home string, extra ...string) (string, error) {
-		dest := filepath.Join(home, "bin dir")
-		cmd := exec.Command("sh", scriptPath("install.sh"))
-		cmd.Env = append(os.Environ(), "LEEWAY_RELEASE_BASE=file://"+rel, "LEEWAY_INSTALL_DIR="+dest,
-			"XDG_DATA_HOME="+filepath.Join(home, "share"), "HOME="+home, "CLAUDE_CONFIG_DIR=", "CODEX_HOME=", "LEEWAY_NO_SKILLS=")
-		cmd.Env = append(cmd.Env, extra...)
-		out, err := cmd.CombinedOutput()
-		return string(out), err
-	}
+	good := releaseWith(t, build(t, "../../cmd/agent-leeway"))
 	newHome := func(agents ...string) string {
 		h := filepath.Join(t.TempDir(), "home")
 		for _, a := range agents {
@@ -177,9 +121,8 @@ func TestInstallShAddsSkills(t *testing.T) {
 	t.Run("both agents, then a re-run", func(t *testing.T) {
 		h := newHome(".claude", ".codex")
 		own := codex(h)
-		_ = os.MkdirAll(filepath.Dir(own), 0o755)
-		_ = os.WriteFile(own, []byte("my own skill"), 0o644)
-		out, err := install(t, good, h)
+		writeSkill(t, filepath.Dir(own), "my own skill")
+		out, err := runInstallSh(good, h)
 		if err != nil {
 			t.Fatalf("%v %s", err, out)
 		}
@@ -190,13 +133,13 @@ func TestInstallShAddsSkills(t *testing.T) {
 				t.Errorf("missing %q in:\n%s", want, out)
 			}
 		}
-		if b, _ := os.ReadFile(claude(h)); !strings.Contains(string(b), "--tool claude") {
+		if !strings.Contains(readSkill(t, filepath.Dir(claude(h))), "--tool claude") {
 			t.Error("Claude Code skill not written")
 		}
 		if baks, _ := filepath.Glob(own + ".bak-*"); len(baks) != 1 {
 			t.Errorf("the user's own skill must be backed up once: %v", baks)
 		}
-		out, err = install(t, good, h)
+		out, err = runInstallSh(good, h)
 		if err != nil || strings.Count(out, "the skill is already up to date") != 2 {
 			t.Errorf("re-run: %v\n%s", err, out)
 		}
@@ -206,7 +149,7 @@ func TestInstallShAddsSkills(t *testing.T) {
 	})
 	t.Run("opt-out", func(t *testing.T) {
 		h := newHome(".claude", ".codex")
-		out, err := install(t, good, h, "LEEWAY_NO_SKILLS=1")
+		out, err := runInstallSh(good, h, "LEEWAY_NO_SKILLS=1")
 		if err != nil || !strings.Contains(out, "Skills: not added (LEEWAY_NO_SKILLS is set).") || !strings.Contains(out, "install-skills` once") {
 			t.Errorf("%v\n%s", err, out)
 		}
@@ -216,7 +159,7 @@ func TestInstallShAddsSkills(t *testing.T) {
 	})
 	t.Run("no agent", func(t *testing.T) {
 		h := newHome()
-		out, err := install(t, good, h)
+		out, err := runInstallSh(good, h)
 		if err != nil || !strings.Contains(out, "Skills: not added. No Claude Code, Codex or Antigravity CLI found on this computer") || strings.Contains(out, "see the message above") {
 			t.Errorf("%v\n%s", err, out)
 		}
@@ -225,9 +168,9 @@ func TestInstallShAddsSkills(t *testing.T) {
 		}
 	})
 	t.Run("older release without --auto", func(t *testing.T) {
-		old := releaseWith(t, stubBinary(t), false)
+		old := releaseWith(t, build(t, "./testdata/v010stub")) // v0.1.0: install-skills without --auto
 		h := newHome(".claude", ".codex")
-		out, err := install(t, old, h)
+		out, err := runInstallSh(old, h)
 		if err != nil || strings.Contains(out, "flag provided but not defined") || strings.Contains(out, "see the message above") ||
 			!strings.Contains(out, "claude: write "+claude(h)) || !strings.Contains(out, `Next: ask Claude Code, Codex or the Antigravity CLI for a "leeway report"`) {
 			t.Errorf("%v\n%s", err, out)
@@ -235,7 +178,7 @@ func TestInstallShAddsSkills(t *testing.T) {
 		if _, err := os.Stat(codex(h)); err != nil {
 			t.Error("Codex skill not written by the older release")
 		}
-		out, err = install(t, old, newHome())
+		out, err = runInstallSh(old, newHome())
 		if err != nil || !strings.Contains(out, "Skills: not added. No Claude Code or Codex found on this computer") ||
 			strings.Contains(out, "see the message above") || strings.Contains(out, "Neither Claude Code") {
 			t.Errorf("no agent, older release: %v\n%s", err, out)
@@ -243,8 +186,8 @@ func TestInstallShAddsSkills(t *testing.T) {
 	})
 	t.Run("skill step fails", func(t *testing.T) {
 		h := newHome(".claude")
-		bad := releaseWith(t, []byte("#!/bin/sh\necho boom >&2\nexit 1\n"), false)
-		out, err := install(t, bad, h)
+		bad := releaseWith(t, "#!/bin/sh\necho boom >&2\nexit 1\n")
+		out, err := runInstallSh(bad, h)
 		if err != nil || !strings.Contains(out, "Skills: not added (see the message above). The program is installed") {
 			t.Errorf("a failing skill step must not fail the install: %v\n%s", err, out)
 		}

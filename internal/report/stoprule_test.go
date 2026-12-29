@@ -157,48 +157,38 @@ func TestHasStopRule(t *testing.T) {
 func TestStopRuleAlreadyThere(t *testing.T) {
 	t.Parallel()
 	for _, lang := range []string{"en", "ko"} {
-		build := func(has map[string]bool) (*Model, *Story, *Finding) {
-			R := leakReport(100, leak.Habit{Habit: "let_repeat", Causes: []string{"repeat", "fail"}, USD: 9, Count: 3},
-				leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 3, Count: 1})
-			m := NewModel(Input{Leak: R, Advice: advice.Builtin(), Lang: lang, StopRule: has})
-			s := NewStory(m)
-			return m, s, s.Leak[0]
+		build := func(has map[string]bool) (*Story, *Finding, Plain) {
+			s := newStory(Input{Leak: leakReport(100, habit("let_repeat", 9, 3), habit("long_break", 3, 1)), Lang: lang, StopRule: has})
+			return s, s.Leak[0], s.Plain(s.Leak[0])
 		}
-		paste := advice.Builtin().Get("leak.let_repeat").Tools["claude"].Instruction[lang]
-		_, s, f := build(nil)
-		if len(f.Tools) != 2 || s.Plain(f).Action != s.T("pl.let_repeat.action") {
+		s, f, p := build(nil)
+		ask, kept := s.T("pl.let_repeat.action"), s.T("rule_kept")
+		if len(f.Tools) != 2 || p.Action != ask {
 			t.Fatalf("%s: without the rule: tools %v", lang, f.Tools)
 		}
-		_, s, f = build(map[string]bool{"claude": true})
-		if s.Plain(f).Action != s.T("pl.let_repeat.action") || s.Plain(f).Why != s.T("pl.let_repeat.why") || s.X.Action(f.Advice[0]) != s.T("rule_kept") || s.X.Action(f.Advice[1]) == s.T("rule_kept") {
-			t.Errorf("%s: rule in one file: %+v", lang, s.Plain(f))
+		s, f, p = build(map[string]bool{"claude": true})
+		if p.Action != ask || p.Why != s.T("pl.let_repeat.why") || s.X.Action(f.Advice[0]) != kept || s.X.Action(f.Advice[1]) == kept || s.X.Action(s.Leak[1].Advice[0]) == kept {
+			t.Errorf("%s: rule in one file: %+v", lang, p)
 		}
-		if md := s.Markdown(); strings.Count(md, s.T("rule_kept")) != 1 || !strings.Contains(md, "**Claude Code:** "+s.T("rule_kept")) {
+		if md := s.Markdown(); strings.Count(md, kept) != 1 || !strings.Contains(md, "**Claude Code:** "+kept) {
 			t.Errorf("%s: Markdown with the rule in one file", lang)
 		}
-		_, s2, f2 := build(map[string]bool{"codex": true}) // three quarters of the cost
-		if p := s2.Plain(f2); p.Action != s2.T("pl.let_repeat.action.kept") || p.Why != s2.T("pl.let_repeat.why.kept.one", "tools", "Codex") || s2.X.Action(f2.Advice[0]) == s2.T("rule_kept") {
+		s, f, p = build(map[string]bool{"codex": true}) // three quarters of the cost
+		if p.Action != s.T("pl.let_repeat.action.kept") || p.Why != s.T("pl.let_repeat.why.kept", "tools", "Codex", "n", 1) || s.X.Action(f.Advice[0]) == kept {
 			t.Errorf("%s: rule in the file of the tool with most of the cost: %+v", lang, p)
 		}
-		if a := s.X.Action(s.Leak[1].Advice[0]); s.Leak[1].Habit != "long_break" || a == s.T("rule_kept") {
-			t.Errorf("%s: another habit's advice changed: %q", lang, a)
-		}
-		m, s, f := build(map[string]bool{"claude": true, "codex": true})
-		if p := s.Plain(f); p.Action != s.T("pl.let_repeat.action.kept") || !strings.HasPrefix(p.Why, map[string]string{"en": "The instruction files of Claude Code and Codex already have this rule, ", "ko": "Claude Code와 Codex의 지침 파일에 이미 있는 규칙인데도 "}[lang]) {
+		s, f, p = build(map[string]bool{"claude": true, "codex": true})
+		if p.Action != s.T("pl.let_repeat.action.kept") || !strings.HasPrefix(p.Why, map[string]string{"en": "The instruction files of Claude Code and Codex already have this rule, ", "ko": "Claude Code와 Codex의 지침 파일에 이미 있는 규칙인데도 "}[lang]) {
 			t.Errorf("%s: rule in both files: %+v", lang, p)
 		}
-		for name, out := range map[string]string{"md": s.Markdown(), "html": s.HTML(), "leak": TerminalLeak(m)} {
-			if strings.Contains(out, paste) || strings.Contains(out, s.T("pl.let_repeat.action")) {
-				t.Errorf("%s %s still asks for the rule", lang, name)
-			}
+		has(t, lang, files(s)["html"], kept)
+		for name, out := range map[string]string{"md": s.Markdown(), "html": files(s)["html"], "leak": TerminalLeak(s.M)} {
+			lacks(t, lang+" "+name, out, advice.Builtin().Get("leak.let_repeat").Tools["claude"].Instruction[lang], ask)
 		}
 		for _, a := range f.Advice {
 			if len(a.A.How) != 0 {
 				t.Errorf("%s: %s: still points at the file to paste in: %v", lang, a.Tool, a.A.How)
 			}
-		}
-		if !strings.Contains(s.HTML(), E(s.T("rule_kept"))) {
-			t.Errorf("%s: the card does not say the rule is there", lang)
 		}
 	}
 	if a := advice.Builtin().Get("leak.let_repeat").Tools["claude"]; a.Instruction["en"] == "" {
@@ -221,7 +211,7 @@ func TestStopRuleByCost(t *testing.T) {
 		"one tool on the card":  {map[string]float64{"claude": 2}, "", true, "The instruction file of Claude Code already has this rule, "},
 		"less with a small one": {map[string]float64{"claude": 2, "codex": 1.9, "agy": 0.2}, "", false, ""},
 	} {
-		R := leakReport(100, leak.Habit{Habit: "let_repeat", Causes: []string{"repeat", "fail"}, USD: 9, Count: 3})
+		R := leakReport(100, habit("let_repeat", 9, 3))
 		R.Sessions = nil
 		for tool, usd := range c.usd {
 			share := 0.0
@@ -230,7 +220,7 @@ func TestStopRuleByCost(t *testing.T) {
 			}
 			R.Sessions = append(R.Sessions, leak.SessionLeak{Key: tool + ":s", Tool: tool, ByCause: map[string]float64{"repeat": usd}, AutoShare: share})
 		}
-		s := NewStory(NewModel(Input{Leak: R, Advice: advice.Builtin(), Lang: "en", StopRule: map[string]bool{"claude": true}}))
+		s := newStory(Input{Leak: R, StopRule: map[string]bool{"claude": true}})
 		if p := s.Plain(s.Leak[0]); (p.Action == s.T("pl.let_repeat.action.kept")) != c.kept || !strings.HasPrefix(p.Why, c.why) {
 			t.Errorf("%s: %+v", name, p)
 		}

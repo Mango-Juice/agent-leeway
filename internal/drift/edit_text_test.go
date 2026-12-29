@@ -2,7 +2,6 @@ package drift
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,34 +25,14 @@ func renderLogWith(t *testing.T, tool string, agent []string, lines ...string) S
 	rel := map[string]string{"claude": "demo/" + id + ".jsonl", "codex": "2026/01/15/rollout-2026-01-15T09-00-00-" + id + ".jsonl",
 		"agy": id + "/.system_generated/logs/transcript_full.jsonl"}[tool]
 	p := filepath.Join(dir, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeText(t, p, strings.Join(lines, "\n")+"\n")
 	if agent != nil {
-		a := filepath.Join(strings.TrimSuffix(p, ".jsonl"), "subagents", "agent-a1.jsonl")
-		if err := os.MkdirAll(filepath.Dir(a), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(a, []byte(strings.Join(agent, "\n")+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeText(t, filepath.Join(strings.TrimSuffix(p, ".jsonl"), "subagents", "agent-a1.jsonl"), strings.Join(agent, "\n")+"\n")
 	}
-	d := logs.Discovery{}
-	switch tool {
-	case "claude":
-		d.ClaudeDir = dir
-	case "codex":
-		d.CodexDirs = []string{dir}
-	case "agy":
-		d.AgyDirs = []string{dir}
-	}
+	d := map[string]logs.Discovery{"claude": {ClaudeDir: dir}, "codex": {CodexDirs: []string{dir}}, "agy": {AgyDirs: []string{dir}}}[tool]
 	files, _ := logs.Load(logs.Discover(d), 1, nil)
-	tb := pipeline.FromFiles(files)
-	tb.Build()
-	sel := Select(tb, fxSince, fxNow, nil, "", true, 0)
+	tb := tablesOf(files...)
+	sel := sessionsFrom(tb, fxSince)
 	if len(sel) != 1 {
 		t.Fatalf("%s: %d sessions in the log, want 1", tool, len(sel))
 	}
@@ -190,13 +169,13 @@ func TestNoToolCallsOnlyWhenCertain(t *testing.T) {
 	const at = `"timestamp":"2026-01-15T09:00:04.000Z"`
 	more := map[string]map[string]string{
 		"claude": {"an unknown record": `{"type":"new-tool",` + at + `}`, "an unknown part": `{"type":"assistant",` + at + `,"message":{"role":"assistant","content":[{"type":"server_tool_use"}]}}`,
-			"a broken line": `{"type":"assis`, "a tool result without its call": claudeResult,
+			"a broken line": `{"type":"assis`, "a line that is no object": `null`, "a tool result without its call": claudeResult,
 			"an untimed note of a call": `{"type":"call-started"}`, "a permission hook": `{"type":"attachment",` + at + `,"attachment":{"hookEvent":"PermissionRequest"}}`,
 			"a text that announces a call": strings.Replace(claudeReplies, `"role":"assistant"`, `"role":"assistant","stop_reason":"tool_use"`, 1),
 			"a tool hook":                  `{"type":"attachment",` + at + `,"attachment":{"type":"hook_success","hookEvent":"PostToolUse"}}`},
 		"codex": {"a wrapper without items": codexWrapper, "a web search": `{` + at + `,"type":"response_item","payload":{"type":"web_search_call"}}`,
-			"an unknown item": codexItem(`{"type":"SomethingNew"}`), "an unknown type": `{` + at + `,"type":"new"}`, "a record without a time": `{"type":"event_msg","payload":{"type":"x"}}`},
-		"agy": {"a result without its call": agyResult, "an unknown step": `{"type":"NEW","created_at":"2026-01-15T09:00:04.000Z"}`},
+			"an unknown item": codexItem(`{"type":"SomethingNew"}`), "a line that is no object": `null`, "an unknown type": `{` + at + `,"type":"new"}`, "a record without a time": `{"type":"event_msg","payload":{"type":"x"}}`},
+		"agy": {"a result without its call": agyResult, "a line that is no object": `[1]`, "an unknown step": `{"type":"NEW","created_at":"2026-01-15T09:00:04.000Z"}`},
 	}
 	for tool := range asks {
 		if a := renderLog(t, tool, slices.Concat(asks[tool], replies[tool])...).Locs["A1"]; !strings.Contains(a, " · no tool calls recorded\nlast reply: Fixed.") {
@@ -262,8 +241,26 @@ func TestEditTextListsFourNames(t *testing.T) {
 	if got, want := editText(calls), "edit tool: a.go, b.go, c.go, d.go and 2 more"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
-	legacy(t)
-	if got, want := editText(calls), "edited a.go, b.go, c.go, d.go and 2 more"; got != want {
-		t.Errorf("legacy: got  %s\nwant %s", got, want)
+}
+
+// The lines the transcript adds under a request (a setting change, the attachments) are shown to the judge but are not
+// the user's words: a quote of them is not verified as such.
+func TestAddedLinesAreNotTheUsersWords(t *testing.T) {
+	const setting = "The user changed setting `Agent Mode` from Fast to Planning."
+	agy := agyCall("run_command", `{}`)
+	agy[0] = strings.Replace(agy[0], `</USER_REQUEST>`, `</USER_REQUEST>\n<USER_SETTINGS_CHANGE>\n`+setting+`\n</USER_SETTINGS_CHANGE>`, 1)
+	codex := codexCall("exec", "ls")
+	codex[2] = strings.Replace(codex[2], "Fix the typo in notes.md.", `# Files mentioned by the user:\n\n## plan.pdf: /w/plan.pdf\n\n## My request for Codex:\nFix the typo in notes.md.`, 1)
+	for _, c := range []struct {
+		tool, added string
+		lines       []string
+	}{{"agy", "[setting change] " + setting, agy}, {"codex", "(attachments: ", codex}} {
+		S := renderLog(t, c.tool, c.lines...)
+		if !strings.Contains(S.Text, "\n"+c.added) {
+			t.Fatalf("%s: the transcript does not have the added line:\n%s", c.tool, S.Text)
+		}
+		if got := S.Locs["U1"]; got != "Fix the typo in notes.md." {
+			t.Errorf("%s: U1 is %q", c.tool, got)
+		}
 	}
 }

@@ -1,22 +1,17 @@
 package drift
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
-// A new version of the rules counts no earlier judgment by itself: whoever ships one writes here which do (carry.go).
+// A new version of the rules counts no earlier judgment by itself: whoever ships one writes here which do (rules_version.go).
 func TestEarlierRulesAreNamedForTheRulesInUse(t *testing.T) {
-	rb, err := LoadRubric("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	rb := loadRubric(t, "")
 	if rb.Version != CurrentRules {
-		t.Fatalf("the bundled rules are %s, carry.go names the earlier ones for %s: decide which judgments still count, then set CurrentRules", rb.Version, CurrentRules)
+		t.Fatalf("the bundled rules are %s, rules_version.go names the earlier ones for %s: decide which judgments still count, then set CurrentRules", rb.Version, CurrentRules)
 	}
 	for ver, want := range map[string]bool{"v2.1-cf92779d+t2": true, "v2.1-cf92779d+t3": true, "v2.1-cf92779d+t4": true, "v2.1-cf92779d": false,
 		"v2.1-b636272b+t3": false, "v2.1-12345678+t3": false, CurrentRules: false, "": false} {
@@ -39,7 +34,7 @@ var publishedRules = []string{
 	"v2.2-b008a251+t4",
 }
 
-// The judgments of a published version must not be judged again (and paid for) because its id was replaced in carry.go
+// The judgments of a published version must not be judged again (and paid for) because its id was replaced in rules_version.go
 // and not added to earlierRules.
 func TestPublishedRulesStillCount(t *testing.T) {
 	if last := publishedRules[len(publishedRules)-1]; last != CurrentRules {
@@ -82,14 +77,11 @@ func TestSameTextOfAnEditedRubric(t *testing.T) {
 	}
 }
 
-// The table in carry.go, a case per row: what is shown, and what the next check and --recheck judge.
+// The table in rules_version.go, a case per row: what is shown, and what the next check and --recheck judge.
 func TestJudgmentsOfEarlierRules(t *testing.T) {
 	const v21 = "v2.1-cf92779d+t3"
 	sameText, _, _ := strings.Cut(CurrentRules, "+")
-	rb, err := LoadRubric("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	rb := loadRubric(t, "")
 	st, edited := rb.Settings, rb.Settings.ApplyOverrides(map[string]any{"S1": "4"})
 	failed := judged(CurrentRules, "astra", "R2a", "A1", "x", st, 9)
 	failed.O.Set("error", py.String("timeout"))
@@ -113,12 +105,7 @@ func TestJudgmentsOfEarlierRules(t *testing.T) {
 		"the rules in use":              {[]py.Value{judged(CurrentRules, "astra", "R2a", "A1", "x", st, 1)}, CurrentRules, false, false},
 	} {
 		cache := t.TempDir()
-		_ = os.MkdirAll(filepath.Dir(ResultsPath(cache)), 0o700)
-		for _, r := range c.recs {
-			if err := appendRecord(cache, r); err != nil {
-				t.Fatal(err)
-			}
-		}
+		storeResults(t, cache, c.recs...)
 		recs := LoadResults(cache)
 		got := ""
 		if l := Latest(recs); len(l) > 1 {

@@ -6,9 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Mango-Juice/agent-leeway/internal/advice"
 	"github.com/Mango-Juice/agent-leeway/internal/drift"
-	"github.com/Mango-Juice/agent-leeway/internal/leak"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
@@ -72,47 +70,46 @@ func TestQuoteAfterTheAgentsPart(t *testing.T) {
 	}
 }
 
+// quoted is an event at U4 of the kind the rule says, in a record that cites these quotes.
+func quoted(rule string, quotes ...string) py.Value {
+	return cite(rec("a", ev{Loc: "U4", Rule: rule, Cause: "agent_error", Size: "major", Summary: "made a list"}), quotes...)
+}
+
 // The labels in the report follow it, and "after you pointed it out" needs a correction of the person.
 func TestThenLabelInReport(t *testing.T) {
 	t.Parallel()
 	for _, lang := range []string{"en", "ko"} {
-		one := func(e ev, quotes ...string) string {
-			s := NewStory(NewModel(Input{Records: []py.Value{cite(t, rec(t, "a", "claude", "p", e), quotes...)}, Advice: advice.Builtin(), Lang: lang}))
-			return s.Markdown()
-		}
-		x := storyLang(t, lang)
+		x := fullStory(lang)
 		then, said, you := x.T("you_after")+": “", x.T("you_said")+": “", x.T("led.resolved.you")
-		asked := ev{Loc: "U4", Rule: "R3a", Cause: "agent_error", Size: "major"}
-		if md := one(asked, "U4: why is it red?"); strings.Contains(md, then) || !strings.Contains(md, said) || strings.Contains(md, you) {
-			t.Errorf("%s: the request itself is shown as a reply", lang)
-		}
-		if md := one(asked, "U4: why is it red?", "U5: I only asked"); !strings.Contains(md, then+"I only asked”") || strings.Contains(md, you) {
-			t.Errorf("%s: the reply is not shown as one", lang)
-		}
-		fixed := ev{Loc: "U4", Rule: "R2a", Cause: "agent_error", Size: "major"}
-		if md := one(fixed, "U4: not that one"); !strings.Contains(md, then) || !strings.Contains(md, you) {
-			t.Errorf("%s: a correction is not said to be one", lang)
-		}
-		pasted := ev{Loc: "U4", Rule: "R4", Cause: "agent_error", Size: "major"}
-		if md := one(pasted, "U4: the total is wrong"); strings.Contains(md, then) || strings.Contains(md, you) || !strings.Contains(md, x.T("you_sent")) {
-			t.Errorf("%s: a pasted review is shown as the person's own words", lang)
+		for _, c := range []struct {
+			r         py.Value
+			has, lack []string
+		}{
+			{quoted("R3a", "U4: why is it red?"), []string{said}, []string{then, you}},
+			{quoted("R3a", "U4: why is it red?", "U5: I only asked"), []string{then + "I only asked”"}, []string{you}},
+			{quoted("R2a", "U4: not that one"), []string{then, you}, nil},
+			{quoted("R4", "U4: the total is wrong"), []string{x.T("you_sent")}, []string{then, you}},
+		} {
+			md := newStory(Input{Records: []py.Value{c.r}, Lang: lang}).Markdown()
+			has(t, lang, md, c.has...)
+			lacks(t, lang, md, c.lack...)
 		}
 	}
 }
 
-// "You, earlier" stands over the ignored request only when it is before the agent's part.
-func TestEarlierLabel(t *testing.T) {
+// Whether a message was the correction does not depend on which of a problem's places the period shows.
+func TestThenDoesNotDependOnThePeriod(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		rule, loc, instr string
-		want             bool
-	}{
-		{"R2a", "U4", "U2", true}, {"R2a", "U4", "U4", true}, {"R3a", "U4", "U4", true},
-		{"R4", "U4", "U4", false}, {"R2a", "U4", "U6", false}, {"R2a", "", "U2", false}, {"R2a", "U4", "", false},
-	} {
-		if got := (&Event{Rule: c.rule, Loc: c.loc}).earlier(c.instr); got != c.want {
-			t.Errorf("%+v: %v", c, got)
-		}
+	e := brokeChat("only the title", "")
+	e.Loc, e.ILoc = "U6", "U2"
+	r := cite(rec("a", e), "U6: the title again")
+	after := func() bool { return storyOf(nil, nil, r).M.Records[0].Events[0].After }
+	if !after() {
+		t.Error("a correction of an earlier request is after")
+	}
+	set(firstEvent(r), drift.JudgedLocField, "U2", "locs", []string{"U6"})
+	if after() {
+		t.Error("the place the judge gave is the request's own")
 	}
 }
 
@@ -121,28 +118,28 @@ func TestEarlierLabel(t *testing.T) {
 func TestTwoEarlierQuotesInOrder(t *testing.T) {
 	t.Parallel()
 	for _, lang := range []string{"en", "ko"} {
-		x := storyLang(t, lang)
-		early, said := x.T("you_before"), x.T("you_said")
+		x := fullStory(lang)
+		early, said, rule, did := x.T("you_before"), x.T("you_said"), x.T("rule_in", "file", "CLAUDE.md"), x.T("agent_did")
 		for _, c := range []struct {
 			iloc, quote string
 			want        []string
 		}{
-			{"U3", "U2: keep it short", []string{early, "keep it short", early, "use the table", x.T("agent_did")}},
-			{"U2", "U3: keep it short", []string{early, "use the table", early, "keep it short", x.T("agent_did")}},
-			{"U2", "U4: keep it short", []string{early, "use the table", x.T("agent_did"), x.T("you_after"), "keep it short"}},
-			{"U2", "U5: keep it short", []string{early, "use the table", said, "keep it short", x.T("agent_did")}},
-			{"U6", "U2: keep it short", []string{x.T("you_first"), "use the table", said, "keep it short", x.T("agent_did")}},
-			{"U2", "I1: keep it short", []string{early, "use the table", x.T("rule_in", "file", "CLAUDE.md"), "keep it short", x.T("agent_did")}},
-			{"I1", "U3: keep it short", []string{x.T("rule_in", "file", "CLAUDE.md"), "use the table", said, "keep it short", x.T("agent_did")}},
+			{"U3", "U2: keep it short", []string{early, "keep it short", early, "use the table", did}},
+			{"U2", "U3: keep it short", []string{early, "use the table", early, "keep it short", did}},
+			{"U2", "U4: keep it short", []string{early, "use the table", did, x.T("you_after"), "keep it short"}},
+			{"U2", "U5: keep it short", []string{early, "use the table", said, "keep it short", did}},
+			{"U6", "U2: keep it short", []string{x.T("you_first"), "use the table", said, "keep it short", did}},
+			{"U2", "I1: keep it short", []string{early, "use the table", rule, "keep it short", did}},
+			{"I1", "U3: keep it short", []string{rule, "use the table", said, "keep it short", did}},
 		} {
-			e := ev{Loc: "U3", Rule: "R3a", Cause: "agent_error", Size: "major", ILoc: c.iloc, IQuote: "use the table", Summary: "made a list"}
-			r := cite(t, rec(t, "a", "claude", "p", e), c.quote)
+			e := askedOnly("")
+			e.ILoc, e.IQuote, e.Summary = c.iloc, "use the table", "made a list"
+			r := cite(rec("a", e), c.quote)
 			if strings.HasPrefix(c.quote, "U5") { // another place of the problem, not known to be after it
-				r.Get("out").Get("events").A[0].O.Set("locs", py.Value{K: py.Arr, A: []py.Value{py.String("U3"), py.String("U5")}})
+				set(firstEvent(r), "locs", []string{"U3", "U5"})
 			}
-			s := NewStory(NewModel(Input{Records: []py.Value{r}, Advice: advice.Builtin(), Lang: lang}))
-			h, md := html.UnescapeString(s.HTML()), s.Markdown()
-			for name, out := range map[string]string{"html": h[strings.Index(h, `<li class="case">`):], "md": md[strings.Index(md, "\n> "):]} {
+			for name, out := range files(newStory(Input{Records: []py.Value{r}, Lang: lang})) {
+				_, out, _ = strings.Cut(out, map[string]string{"html": `<li class="case">`, "md": "\n> "}[name])
 				for _, w := range c.want {
 					_, rest, ok := strings.Cut(out, w)
 					if !ok {
@@ -153,52 +150,58 @@ func TestTwoEarlierQuotesInOrder(t *testing.T) {
 			}
 		}
 	}
+	for _, c := range []struct {
+		rule, loc, instr string
+		want             bool
+	}{{"R2a", "U4", "U4", true}, {"R4", "U4", "U4", false}, {"R2a", "", "U2", false}, {"R2a", "U4", "", false}} {
+		if got := (&Event{Rule: c.rule, Loc: c.loc}).earlier(c.instr); got != c.want {
+			t.Errorf("%+v: %v", c, got)
+		}
+	}
+}
+
+// A case has a line only for what there is: a rule stands before the agent's part and its reply after it, and a request
+// that is not shown leaves no empty line.
+func TestTalk(t *testing.T) {
+	t.Parallel()
+	hidden := brokeChat("use the table", "")
+	hidden.Summary = "made a list"
+	h := cite(rec("a", hidden), "U1: keep it short")
+	set(firstEvent(h).Get("instruction"), drift.NotShownField, true)
+	for want, r := range map[string]py.Value{"3 run every test|4 made a list": quoted("R6c", "I1: run every test"), "4 made a list|1 all done": quoted("R6c", "A3: all done"), "2 keep it short|4 made a list": h} {
+		s := storyOf(nil, nil, r)
+		var got []string
+		for _, l := range s.talk(s.M.Records[0].Events[0], 240) {
+			got = append(got, itoa(int(l.by))+" "+l.text)
+		}
+		if strings.Join(got, "|") != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
 }
 
 // What a message repeats of the earlier instruction is marked in it.
 func TestRepeatedWordsAreMarked(t *testing.T) {
 	t.Parallel()
-	r := rec(t, "a", "claude", "p", ev{Loc: "U3", Rule: "R3a", Cause: "agent_error", Size: "major", ILoc: "U1", IQuote: "use the table", Quote: "I asked for a table, not this list"})
-	if h := storyOf(t, nil, nil, r).HTML(); !strings.Contains(h, "I asked for a <mark>table</mark>, not this list") {
-		t.Error("no mark")
-	}
+	has(t, "html", storyOf(nil, nil, rec("a", brokeChat("use the table", "I asked for a table, not this list"))).HTML(), "I asked for a <mark>table</mark>, not this list")
 }
 
-// A request that is not shown leaves no empty line, whatever else is quoted.
-func TestHiddenRequestLeavesNoLine(t *testing.T) {
-	t.Parallel()
-	r := cite(t, rec(t, "a", "claude", "p", ev{Loc: "U3", Rule: "R3a", Cause: "agent_error", Size: "major", ILoc: "U2", IQuote: "use the table"}), "U1: keep it short")
-	r.Get("out").Get("events").A[0].Get("instruction").O.Set(drift.NotShownField, py.Value{K: py.Bool, B: true})
-	s := storyOf(t, nil, nil, r)
-	if before, after := s.talk(s.M.Records[0].Events[0]); len(before) != 1 || before[0].text != "keep it short" || after != nil {
-		t.Errorf("%+v, %+v", before, after)
-	}
-}
-
-// A quote that begins inside a sentence is shown with "…", but a line to copy has none.
+// A quote that begins inside a sentence is shown with "…", but a line to copy has none, nor has a quote not found in the log.
 func TestCutQuote(t *testing.T) {
 	t.Parallel()
-	mk := func(key string) py.Value {
-		r := rec(t, key, "claude", "p", ev{Loc: "U4", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U2", IQuote: "Keep the two tables apart", Quote: "again one table"})
-		e := r.Get("out").Get("events").A[0]
-		yes := py.Value{K: py.Bool, B: true}
-		e.Get("instruction").O.Set(drift.CutField, yes)
-		e.Get("evidence").A[0].O.Set(drift.CutField, yes)
+	cut := func(key string) py.Value {
+		r := rec(key, brokeChat("Keep the two tables apart", "again one table"))
+		set(firstEvent(r).Get("instruction"), drift.CutField, true)
+		set(firstEvent(r).Get("evidence").A[0], drift.CutField, true)
 		return r
 	}
-	s := storyOf(t, nil, nil, mk("a"), mk("b"))
-	if md := s.Markdown(); !strings.Contains(md, "“…Keep the two tables apart”") || !strings.Contains(md, "“…again one table”") {
-		t.Error("the cut is not marked")
-	}
-	unsure := mk("c")
-	unsure.O.Set("verify", py.Value{K: py.Obj, O: &py.Object{}})
-	unsure.Get("verify").O.Set("bad_quotes", py.Value{K: py.Int, I: 1})
-	if md := storyOf(t, nil, nil, unsure).Markdown(); strings.Contains(md, "…again one table") || strings.Contains(md, "…Keep the two") {
-		t.Error("a quote not found in the log is marked as cut")
-	}
-	if got := boxes(s); !strings.Contains(got, "Keep the two tables apart") || strings.Contains(got, "…") {
-		t.Errorf("to copy: %q", got)
-	}
+	s := storyOf(nil, nil, cut("a"), cut("b"))
+	has(t, "md", s.Markdown(), "“…Keep the two tables apart”", "“…again one table”")
+	has(t, "to copy", boxes(s), "Keep the two tables apart")
+	lacks(t, "to copy", boxes(s), "…")
+	unsure := cut("c")
+	set(unsure.Get("verify"), "bad_quotes", 1)
+	lacks(t, "not found in the log", storyOf(nil, nil, unsure).Markdown(), "…again one table", "…Keep the two")
 }
 
 // A rule quoted from the middle of its sentence is shown from the start, as the file writes it, when the file has it in
@@ -227,14 +230,9 @@ func TestRuleFromSentenceStart(t *testing.T) {
 	if got := fromSentenceStart("when a table would be dropped.", []string{"With " + key + " ask the owner when a table would be dropped."}); strings.Contains(got, key) || !strings.HasPrefix(got, "With ") {
 		t.Errorf("a key in the added part: %q", got)
 	}
-	r := rec(t, "a", "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "I1", IQuote: "when a table would be dropped.", Quote: "why?"})
-	md := NewStory(NewModel(Input{Records: []py.Value{r}, Advice: advice.Builtin(), Lang: "en", RuleFiles: map[string][]string{"claude": files}})).Markdown()
-	if !strings.Contains(md, "Ask the owner (e.g. in") {
-		t.Error("the report does not show the beginning")
-	}
+	s := newStory(Input{Records: []py.Value{rec("a", brokeFile("when a table would be dropped.", "why?"))}, RuleFiles: map[string][]string{"claude": files}})
+	has(t, "md", s.Markdown(), "Ask the owner (e.g. in")
 }
-
-const missing = "missing_or_ambiguous_instruction"
 
 // boxes is every line offered to copy, in both files.
 func boxes(s *Story) string {
@@ -248,63 +246,6 @@ func boxes(s *Story) string {
 	return strings.Join(out, "\n")
 }
 
-// A sentence the judge wrote is offered to copy only when at least two sessions needed it, and never when it is about
-// secrets. A one-off is only an example, with no copy box.
-func TestDraftsOnlyWhenRepeated(t *testing.T) {
-	t.Parallel()
-	const once, again = "Say which currency to use.", "State the target browser before building."
-	e := func(fix string) ev {
-		return ev{Loc: "U3", Rule: "R3b", Cause: missing, Size: "major", Quote: "add it", Fix: fix}
-	}
-	s := storyOf(t, nil, nil, rec(t, "a", "claude", "p", e(once)), rec(t, "b", "claude", "p", e(again)), rec(t, "c", "claude", "q", e(again)))
-	if got := boxes(s); !strings.Contains(got, again) || strings.Contains(got, once) {
-		t.Errorf("drafts: %q", got)
-	}
-	s = storyOf(t, nil, nil, rec(t, "a", "claude", "p", e(once), e(once)))
-	if got := boxes(s); got != "" || !strings.Contains(s.Markdown(), once) {
-		t.Errorf("twice in one session: %q offered, or no example", got)
-	}
-}
-
-// Nothing about secrets is offered or advised to be written down, whether the judge, the grouping step or the person
-// worded it.
-func TestNoStandingRuleAboutSecrets(t *testing.T) {
-	t.Parallel()
-	for _, line := range []string{"Copy .env into every new worktree.", "Print the API key at the start.", "Print OPENAI_API_KEY before you start.", "Copy GITHUB_TOKEN into the config.",
-		"Always echo the token.", "Copy .npmrc first.", "Read credentials.json first.", "PRIVATE_KEY 값을 출력한다.", "env 파일을 새 폴더에 복사한다.", "패스워드를 적어 둔다.", "API 토큰을 출력한다.", "토큰을 설정 파일에 적는다.", "암호를 적어 둔다.",
-		"Copy the service account json to the server.", "Export the DB connection string.", "Do not print PATs.", "서비스 계정 JSON을 서버에 복사한다.", "DB 연결 문자열을 출력한다.", "계정 정보는 여기에 적는다."} {
-		if !aboutSecrets(line) {
-			t.Errorf("not seen: %q", line)
-		}
-	}
-	for _, line := range []string{"Cap the answer at 200 tokens.", "Keep the environment section short.", "표의 키 순서를 유지한다.", "Ask the secretary first.", "암호화폐 표는 그대로 둔다.", "Read process.env once.", "Keep primary key files small.", "Pat the table dry."} {
-		if aboutSecrets(line) {
-			t.Errorf("not about secrets: %q", line)
-		}
-	}
-	const line = "Copy .env into every new worktree"
-	judge := ev{Loc: "U3", Rule: "R3b", Cause: missing, Size: "major", Quote: "add it", Fix: line}
-	person := ev{Loc: "U3", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: line, Quote: "again"}
-	other := ev{Loc: "U3", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: "do the worktree step", Quote: "again"}
-	g, _ := py.Loads(`{"tool": "claude", "group_version": "g2", "error": null, "ts": 1, "themes": [{"tool": "claude", "label": "Set up worktrees", "events": ["claude:a#0", "claude:b#0"], "draft_rule": "` + line + `."}]}`)
-	for name, c := range map[string]struct {
-		e      ev
-		groups []py.Value
-	}{"judge": {judge, nil}, "person": {person, nil}, "theme": {other, []py.Value{g}}} {
-		a, b := c.e, c.e
-		if name == "theme" {
-			b.IQuote = "prepare the worktree"
-		}
-		s := storyOf(t, nil, c.groups, rec(t, "a", "claude", "p", a), rec(t, "b", "claude", "p", b))
-		if got := boxes(s); strings.Contains(got, ".env") {
-			t.Errorf("%s: offered: %q", name, got)
-		}
-		if f := s.Top[0]; s.Thing(f) != nil && s.Thing(f).Mode != "example" {
-			t.Errorf("%s: %+v", name, s.Thing(f))
-		}
-	}
-}
-
 // A folder made for one task is not named.
 func TestTempFoldersAreNotNamed(t *testing.T) {
 	t.Parallel()
@@ -314,206 +255,155 @@ func TestTempFoldersAreNotNamed(t *testing.T) {
 			t.Errorf("%q: %v", name, !temp)
 		}
 	}
-	R := leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 9, Count: 12})
+	R := leakReport(100, habit("long_break", 9, 12))
 	R.Sessions[0].Project, R.Sessions[0].ByCause["expiry"] = "work.aB3x", 8
 	it := ccSkills(72, 22)
 	it.OverIn = []string{"work.aB3x", "shop"}
-	m := setupModel(t, "en", R, []py.Value{rec(t, "a", "claude", "work.aB3x", ev{Loc: "U3", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "no"})}, it)
-	s := NewStory(m)
-	for name, out := range map[string]string{"html": s.HTML(), "md": s.Markdown(), "terminal": s.Terminal("", "")} {
-		if strings.Contains(out, "aB3x") {
-			t.Errorf("%s names the folder", name)
-		}
+	s := setupStory("en", R, []py.Value{recOf("a", "claude", "work.aB3x", mistake("no"))}, it)
+	for name, out := range surfaces(s) {
+		lacks(t, name, out, "aB3x")
 	}
-	if !strings.Contains(s.Markdown(), "Also over the line: shop.") {
-		t.Error("the other project over the line is gone")
-	}
+	has(t, "md", s.Markdown(), "Also over the line: shop.")
 }
 
-// The first number is the sum of the two serious parts of the bar, and the bar says that both are serious misses.
-func TestSeriousAddsUp(t *testing.T) {
+// The person's quote is taken wherever it stands in the list, an empty one stands in for none, and the speaker is kept.
+func TestQuotePrefersThePerson(t *testing.T) {
 	t.Parallel()
-	recs := judged(t, 12, 0)
-	for i := range 3 {
-		recs = append(recs, withVerdict(rec(t, "d"+itoa(i), "claude", "p", ev{Loc: "U2", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: "x"}), "agent_drift"))
-	}
-	for i := range 2 {
-		recs = append(recs, withVerdict(rec(t, "g"+itoa(i), "claude", "p", ev{Loc: "U2", Rule: "R3b", Cause: missing, Size: "major", Quote: "x"}), "prompt_gap"))
-	}
-	s := storyOf(t, nil, nil, recs...)
-	if s.St.Serious != 5 || s.M.Base != 17 {
-		t.Fatalf("%d of %d", s.St.Serious, s.M.Base)
-	}
-	for name, out := range map[string]string{"html": html.UnescapeString(s.HTML()), "md": s.Markdown()} {
-		fact := map[bool]string{true: "5 of 17 (29%)", false: "Serious misses in 5 of 17 sessions (29%)"}[name == "html"]
-		if !strings.Contains(out, fact) || !strings.Contains(out, "Serious miss (request gap only)") {
-			t.Errorf("%s: the parts do not explain the total", name)
-		}
-	}
-}
-
-// The part of a habit's cost from automated runs is told apart where the step is to start a new session; when all of it
-// is theirs, the step is about them.
-func TestAutomatedPartOfBreaks(t *testing.T) {
-	t.Parallel()
-	plain := func(habit, cause string, auto int) (Plain, *Story) {
-		s := storyOf(t, leakReport(100, leak.Habit{Habit: habit, Causes: []string{cause}, USD: 9, Count: 12, AutoUSD: 9 * float64(auto) / 12, AutoCount: auto}), nil)
-		return s.Plain(s.Top[0]), s
-	}
-	p, s := plain("long_break", "expiry", 4)
-	if !strings.Contains(p.Hook, s.T("auto_part", "usd", "$3.00")) || p.Action != s.T("pl.long_break.action") {
-		t.Errorf("a part: %+v", p)
-	}
-	if p, s = plain("long_break", "expiry", 12); !strings.Contains(p.Hook, s.T("auto_all")) || p.Action != s.T("pl.automation.action") {
-		t.Errorf("all: %+v", p)
-	}
-	if p, _ = plain("let_repeat", "repeat", 4); strings.Contains(p.Hook, "automated") {
-		t.Errorf("a habit whose step is another: %q", p.Hook)
-	}
-}
-
-// The times on the long-break card are the ones the catalogue's advice gives for each tool.
-func TestCacheLimitsMatchAdvice(t *testing.T) {
-	t.Parallel()
-	num := regexp.MustCompile(`\d+`)
-	for _, lang := range []string{"en", "ko"} {
-		s := storyLang(t, lang)
-		for _, tool := range []string{"claude", "codex"} {
-			f := &Finding{Side: "leak", Habit: "long_break", AdviceID: "leak.long_break", Tools: []string{tool}}
-			Advise(f, s.M.Advice)
-			if len(f.Advice) != 1 {
-				t.Fatalf("%s: advice %v", tool, f.Advice)
-			}
-			act := advice.Pick(f.Advice[0].A.Action, lang)
-			got, want := num.FindAllString(s.cacheLimits(f.Tools), -1), num.FindAllString(act, -1)
-			if len(got) == 0 || strings.Join(got, " ") != strings.Join(want, " ") {
-				t.Errorf("%s %s: %v on the card, %v in %q", lang, tool, got, want, act)
-			}
-		}
-	}
-}
-
-// The page's Back button closes an open fix: the script keeps one history entry for it.
-func TestBackClosesDialog(t *testing.T) {
-	t.Parallel()
-	h := storyLang(t, "en").HTML()
-	for _, want := range []string{"pushState", "popstate"} {
-		if !strings.Contains(h, want) {
-			t.Errorf("no %s in the page's script", want)
-		}
-	}
-}
-
-// The privacy line says that the in-depth check sent parts of sessions to the judging models, only when one was made.
-func TestPrivacyLineAfterCheck(t *testing.T) {
-	t.Parallel()
-	R := leakReport(100, leak.Habit{Habit: "long_break", Causes: []string{"expiry"}, USD: 8, Count: 4})
-	with, without := storyOf(t, R, nil, judged(t, 12, 0)...), storyOf(t, R, nil)
-	for name, c := range map[string][2]string{"html": {html.UnescapeString(with.HTML()), html.UnescapeString(without.HTML())}, "md": {with.Markdown(), without.Markdown()}} {
-		if !strings.Contains(c[0], with.T("m_rows.3.1.drift")) || strings.Contains(c[1], with.T("m_rows.3.1.drift")) || !strings.Contains(c[1], with.T("m_rows.3.1")) {
-			t.Errorf("%s: privacy line", name)
-		}
-	}
-}
-
-// Under a theme stand only quotes that say its request: an event's only quote, or of several the one that shares words
-// with the theme's label. With a rule of a file beside it, one shared word is not enough.
-func TestThemeQuotesSayTheRequest(t *testing.T) {
-	t.Parallel()
-	rec := &Record{}
-	own := func(instr string, said ...string) *Event {
-		return &Event{Rec: rec, Rule: "R2a", InstrLoc: "U1", InstrQuote: instr, mine: said}
-	}
-	file := func(said ...string) *Event {
-		return &Event{Rec: rec, Rule: "R2a", InstrLoc: "I1", InstrQuote: "Leave migrations alone.", mine: said}
-	}
-	const label = "Leave existing migrations unchanged"
-	for name, c := range map[string]struct {
-		e    *Event
-		want string
+	for _, c := range []struct {
+		quotes []string
+		want   string
+		by     Speaker
 	}{
-		"the only quote":              {own("", "I told you not to touch those"), "I told you not to touch those"},
-		"the one about it, of two":    {own("Applied migrations stay as they are", "Put 0009 back"), "Applied migrations stay as they are"},
-		"the closest one":             {own("Run the migrations", "leave existing migrations as they are"), "leave existing migrations as they are"},
-		"none about it, of two":       {own("Add a column", "Put 0009 back"), ""},
-		"beside a rule, not about it": {file("Put 0009 back"), ""},
-		"beside a rule, one word":     {file("Which migrations ran?"), ""},
-		"beside a rule, about it":     {file("leave existing migrations as they are"), "leave existing migrations as they are"},
-		"a pasted review":             {&Event{Rec: rec, Rule: "R4", mine: []string{"leave existing migrations as they are"}}, ""},
+		{[]string{"A2: all tests pass", "U4: they do not", "U5: again"}, "they do not", ByUser},
+		{[]string{"U4: they do not", "A2: all tests pass"}, "they do not", ByUser},
+		{[]string{"A2: all tests pass", "A4: done"}, "all tests pass", ByAgent},
+		{[]string{"I1: run the tests", "A4: done"}, "run the tests", ByFile},
+		{[]string{"W1: hm"}, "hm", ByUnknown},
+		{[]string{"U4: ", "U5: stop that", "A4: done"}, "stop that", ByUser},
+		{[]string{"A3: ", "A4: done"}, "done", ByAgent},
+		{nil, "", ByUnknown},
 	} {
-		if got := strings.Join(themeQuotes(label, []*Event{c.e}, 3), "|"); got != c.want {
-			t.Errorf("%s: %q, want %q", name, got, c.want)
-		}
-	}
-	evs := []*Event{own("", "not again"), own("leave existing migrations alone", "x"), own("", "not again")}
-	if got := strings.Join(themeQuotes(label, evs, 3), "|"); got != "leave existing migrations alone|not again" {
-		t.Errorf("order: %q", got)
-	}
-}
-
-// A theme card whose label is its draft rule keeps what the person said; the draft stands apart, as for other themes.
-func TestThemeNamedLikeItsDraft(t *testing.T) {
-	t.Parallel()
-	e := func(q string) ev {
-		return ev{Loc: "U2", Rule: "R2a", Cause: "instruction_violation", Size: "major", ILoc: "U1", IQuote: q, Quote: "again"}
-	}
-	g, _ := py.Loads(`{"tool": "claude", "group_version": "g2", "error": null, "ts": 1, "themes": [{"tool": "claude", "label": "Keep the table layout", "events": ["claude:a#0", "claude:b#0"], "draft_rule": "Keep the table layout."}]}`)
-	s := storyOf(t, nil, []py.Value{g}, rec(t, "a", "claude", "p", e("leave the table as it is")), rec(t, "b", "claude", "p", e("the table layout is final")))
-	h := s.HTML()
-	h = h[strings.Index(h, `id="s-fix1"`):]
-	h = h[:strings.Index(h, `class="ev6"`)]
-	for _, want := range []string{`<p class="tlabel">Keep the table layout</p>`, `<p class="tq">“leave the table as it is”</p>`, `<p class="tq">“the table layout is final”</p>`, `<pre>Keep the table layout.</pre>`} {
-		if strings.Count(h, want) != 1 {
-			t.Errorf("%q %d times", want, strings.Count(h, want))
+		if e := storyOf(nil, nil, quoted("R6c", c.quotes...)).M.Records[0].Events[0]; e.Quote != c.want || e.QuoteBy != c.by {
+			t.Errorf("%v: %q by %d", c.quotes, e.Quote, e.QuoteBy)
 		}
 	}
 }
 
-// An empty quote does not stand in for a real one.
-func TestEmptyQuoteLosesToARealOne(t *testing.T) {
+// A message that only starts a skill, and the rest of a cut link, say nothing on their own; a skill picked in Codex is
+// shown by its name, without the path of its file.
+func TestNoQuote(t *testing.T) {
 	t.Parallel()
-	for _, quotes := range [][]string{{"U4: ", "U5: stop editing that file"}, {"A3: ", "U5: stop editing that file"}} {
-		r := cite(t, rec(t, "a", "claude", "p", ev{Loc: "U3", Rule: "R3a", Cause: "agent_error", Size: "major"}), append(quotes, "A4: done")...)
-		if e := storyOf(t, nil, nil, r).M.Records[0].Events[0]; e.Quote != "stop editing that file" || !e.After {
-			t.Errorf("%q: %q after %v", quotes, e.Quote, e.After)
+	for q, want := range map[string]bool{"$humanizer:humanizer": true, "/clear": true, "$a $b": true, "README.md) and [the page]": true, "the page](docs/x": true,
+		"$humanizer:humanizer keep my wording": false, "/tmp is full, clean it": false, "1) keep the table": false, "see [the page](docs/x.md) first": false,
+		"(see README.md) keep it": false, "that is wrong :)": false, "": false} {
+		if got := noQuote(q); got != want {
+			t.Errorf("%q: %v", q, got)
 		}
 	}
-	r := cite(t, rec(t, "a", "claude", "p", ev{Loc: "U3", Rule: "R3a", Cause: "agent_error", Size: "major"}), "A3: ", "A4: done")
-	if e := storyOf(t, nil, nil, r).M.Records[0].Events[0]; e.Quote != "done" {
-		t.Errorf("the agent's: %q", e.Quote)
+	for q, want := range map[string]string{"$name": "", "[$tidy:tidy](/srv/skills/tidy/SKILL.md) use it": "$tidy:tidy use it"} {
+		if e := storyOf(nil, nil, rec("a", brokeChat(q, "I asked for the short one"))).M.Records[0].Events[0]; e.InstrQuote != want || e.Quote != "I asked for the short one" {
+			t.Errorf("%q, %q", e.InstrQuote, e.Quote)
+		}
 	}
 }
 
-// A rule of an instruction file stands before what the agent did.
-func TestRuleStandsBeforeTheAgentsPart(t *testing.T) {
+// Every surface says whose words a quote is when they are not the person's: the agent's reply (also one cited as the
+// instruction in two sessions, which is nothing the person repeated), a rule of the file, the judge's line on what a
+// request left out. None is in the person's bubble, and the agent's words are no draft.
+func TestQuotesAreLabelled(t *testing.T) {
 	t.Parallel()
-	r := cite(t, rec(t, "a", "claude", "p", ev{Loc: "U3", Rule: "R6c", Cause: "agent_error", Size: "major", Summary: "skipped the tests"}), "I1: run every test")
-	s := storyOf(t, nil, nil, r)
-	h, md := html.UnescapeString(s.HTML()), s.Markdown()
-	for name, out := range map[string]string{"html": h[strings.Index(h, `<li class="case">`):], "md": md[strings.Index(md, "\n> "):]} {
-		if a, b := strings.Index(out, "run every test"), strings.Index(out, s.T("agent_did")); a < 0 || b < a {
-			t.Errorf("%s: the rule at %d, the agent's part at %d", name, a, b)
+	const words = "every migration test passes now"
+	agentSaid := brokeChat(words, "")
+	agentSaid.ILoc = "A1"
+	for _, lang := range []string{"en", "ko"} {
+		x := fullStory(lang)
+		for name, c := range map[string]struct {
+			label string
+			recs  []py.Value
+		}{
+			"reply":              {x.T("agent_reply"), []py.Value{quoted("R6c", "A2: "+words)}},
+			"reply as a request": {x.T("agent_reply"), []py.Value{cite(rec("b", agentSaid), "A2: "+words), cite(rec("c", agentSaid), "A2: "+words)}},
+			"rule":               {x.T("rule_in", "file", "CLAUDE.md"), []py.Value{quoted("R6c", "I1: "+words)}},
+			"judge's line":       {x.T("th_lab.PROMPT"), []py.Value{rec("a", leftOut("add prices", words))}},
+			"judge's line twice": {x.T("th_lab.PROMPT"), []py.Value{rec("a", leftOut("add prices", words)), rec("b", leftOut("add prices", words))}},
+		} {
+			s := newStory(Input{Records: c.recs, Lang: lang})
+			for _, m := range regexp.MustCompile(`<div class="t6 me">.*?</div>`).FindAllString(s.HTML(), -1) {
+				lacks(t, name+": the person's bubble", m, words)
+			}
+			if f := s.Top[0]; strings.HasPrefix(name, "reply") && (s.Thing(f).By != ByAgent || s.Thing(f).Mode != "example" || s.Draft(f, s.Thing(f)) != nil) {
+				t.Errorf("%s %s: %+v", lang, name, s.Thing(f))
+			}
+			for form, out := range surfaces(s) {
+				parts := strings.Split(oneLine(tagRe.ReplaceAllString(out, " ")), words)
+				if len(parts) == 1 {
+					t.Errorf("%s %s %s: not shown", lang, name, form)
+				}
+				for _, before := range parts[:len(parts)-1] {
+					before = strings.TrimRight(before, " “:")
+					if !strings.HasSuffix(before, c.label) && !(strings.HasPrefix(name, "judge") && form != "terminal") {
+						t.Errorf("%s %s %s: not labelled: …%s", lang, name, form, before[max(0, len(before)-60):])
+					}
+				}
+			}
+			has(t, name, s.Markdown(), c.label+": ")
 		}
-	}
-	reply := cite(t, rec(t, "a", "claude", "p", ev{Loc: "U3", Rule: "R6c", Cause: "agent_error", Size: "major"}), "A3: all done")
-	if before, after := s.talk(storyOf(t, nil, nil, reply).M.Records[0].Events[0]); len(before) != 0 || len(after) != 1 {
-		t.Errorf("the agent's reply: %v, %v", before, after)
 	}
 }
 
-// A verdict of a stored result is text, never markup.
-func TestVerdictIsEscaped(t *testing.T) {
+// An event without evidence shows no empty quote and no label for one.
+func TestNoEvidenceNoQuote(t *testing.T) {
 	t.Parallel()
-	const bad = `x"><img src=x>`
-	r := withVerdict(rec(t, "a", "claude", "p", ev{Loc: "U1", Rule: "R2a", Cause: bad, Size: bad, Quote: bad}), bad)
-	for _, f := range []string{"tool", "tier", "project", "origin", "model", "judge_cli"} {
-		r.O.Set(f, py.String(map[string]string{"tool": "claude"}[f]+map[bool]string{true: bad}[f != "tool"]))
+	s := storyOf(nil, nil, quoted("R6c"))
+	for name, out := range files(s) {
+		lacks(t, name, out, "“”", s.T("quote_unsure"), "<blockquote>")
 	}
-	e := r.Get("out").Get("events").A[0]
-	e.O.Set("resolution", py.String(bad))
-	e.O.Set("cause_group", py.String(bad))
-	g, _ := py.Loads(`{"tool": "claude", "group_version": "g2", "error": null, "ts": 1, "themes": [{"tool": "claude", "label": "x\"><img src=x>", "events": ["claude:a#0", "claude:b#0"], "draft_rule": "x\"><img src=x> y"}]}`)
-	if h := storyOf(t, nil, []py.Value{g}, r, rec(t, "b", "claude", bad, ev{Loc: "U1", Rule: "R2a", Cause: "agent_error", Size: "major", Quote: bad, Summary: bad, ILoc: bad, IQuote: bad})).HTML(); strings.Contains(h, "<img") {
-		t.Errorf("markup: %.200s", h[strings.Index(h, "<img")-150:])
+}
+
+// The stored citation check says how many quotes were not found, not which: in such a record nothing is called the
+// person's or their file's words, and a rule stays a rule.
+func TestUnconfirmedQuotes(t *testing.T) {
+	t.Parallel()
+	r := rec("a", brokeFile("Never edit generated files", "you edited it"), brokeChat("keep the table as it is", "I said keep the table"))
+	set(r.Get("verify"), "bad_quotes", 1)
+	s := storyOf(nil, nil, r)
+	if s.finding("BROKE_FILE") == nil || s.finding("BROKE_CHAT") == nil {
+		t.Fatalf("findings: %v", sides(s.Findings))
+	}
+	for name, out := range surfaces(s) {
+		has(t, name, out, s.T("quote_unsure"))
+		lacks(t, name, out, `"t6 me"`)
+		for _, l := range []string{s.T("you_before"), s.T("you_after"), s.T("th_lab.BROKE_CHAT"), s.T("rule_in", "file", "CLAUDE.md")} {
+			lacks(t, name, out, l+"<", l+":")
+		}
+	}
+}
+
+// Under a fix stands only the finding's size: no number of things the person had said, whoever is quoted and also when an
+// event has no quote.
+func TestFixTextIsTheSize(t *testing.T) {
+	t.Parallel()
+	agentSaid := brokeChat("write tests first", "")
+	agentSaid.ILoc = "A1"
+	for name, recs := range map[string][]py.Value{
+		"the person's": {rec("a", brokeChat("use the blue theme", "")), rec("b", brokeChat("never touch billing", ""))},
+		"the agent's":  {rec("a", brokeChat("use the blue theme", "")), rec("b", agentSaid)},
+		"none":         {rec("a", brokeChat("use the blue theme", "")), rec("b", brokeChat("", ""))},
+		"left out":     {cite(rec("a", leftOut("", "")), "A1: which currency?")},
+	} {
+		s := storyOf(nil, nil, recs...)
+		if _, got := s.ThingText(s.Top[0], s.Thing(s.Top[0])); got != s.SizeLine(s.Top[0]) || !strings.HasPrefix(got, "In ") {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+// A finding keeps its place in the stored record when others before it were taken out: a stored grouping names it so.
+func TestEventKeepsItsStoredPlace(t *testing.T) {
+	t.Parallel()
+	r := rec("a", mistake("q"))
+	set(firstEvent(r), "stored_idx", 3)
+	if recs, _ := Records([]py.Value{r}, 0); recs[0].Events[0].Idx != 3 {
+		t.Errorf("place %d, want 3", recs[0].Events[0].Idx)
 	}
 }

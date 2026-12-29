@@ -1,0 +1,31 @@
+Leak per $100 of spend by cause (before -> after). USD at API list prices.
+Windows: from 2025-11-21 / from 2025-12-21 · spend $0.33 -> $5.36
+Window lengths: 30.0 days -> 30.0 days
+     0.00 ->    6.53  (+6.53)  count 0 -> 4  Cache expired (resumed after a long break)
+     0.00 ->   10.82  (+10.82)  count 0 -> 5  Cache rewritten mid-session (after a model/settings/tool change)
+     0.00 ->    2.99  (+2.99)  count 0 -> 1  Cache rewritten mid-session (cause unknown)
+     3.03 ->    0.93  (-2.10)  count 1 -> 5  Same command repeated (3rd run onward)
+     6.06 ->    0.93  (-5.13)  count 3 -> 8  Consecutive failures
+     0.00 ->    0.37  (+0.37)  count 0 -> 2  Unchanged file read again
+     0.00 ->   24.81  (+24.81)  count 0 -> 3  Oversized tool output (over 10k tokens)
+     0.00 ->    0.00  (+0.00)  count 0 -> 0  Screenshots left in the conversation
+     9.09 ->   47.57  (+38.48)  total
+By habit, all sessions (direct and automation): per $100 of spend (before -> after)
+     0.00 ->    6.58  (+6.58)  Resuming the same session after a long break
+     0.00 ->   10.88  (+10.88)  Switching model, reasoning effort or tools mid-session
+     8.43 ->    1.81  (-6.62)  Letting the agent repeat or retry the same command
+     0.00 ->    0.37  (+0.37)  Not telling the agent where the key files are (it re-reads them)
+     0.00 ->   24.89  (+24.89)  Letting long logs and outputs into the context whole
+     0.00 ->    0.00  (+0.00)  Leaving screenshots in the conversation
+Direct conversations: spend $0.26 -> $5.26, leak per $100 7.69 -> 48.10 (+40.41)
+       0.00 ->    6.54  (+6.54)  Resuming the same session after a long break
+       0.00 ->   11.08  (+11.08)  Switching model, reasoning effort or tools mid-session
+       7.31 ->    1.69  (-5.63)  Letting the agent repeat or retry the same command
+       0.00 ->    0.38  (+0.38)  Not telling the agent where the key files are (it re-reads them)
+       0.00 ->   25.36  (+25.36)  Letting long logs and outputs into the context whole
+       0.00 ->    0.00  (+0.00)  Leaving screenshots in the conversation
+Automation runs: spend $0.07 -> $0.10, leak per $100 14.29 -> 20.00 (+5.71)
+    $0.00 -> $0.01  Cache expired (resumed after a long break)
+    $0.01 -> $0.00  Same command repeated (3rd run onward)
+    $0.00 -> $0.01  Consecutive failures
+Note: a change in how you work (kind of task, model, session length) moves these numbers regardless of habits.

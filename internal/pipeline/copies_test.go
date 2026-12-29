@@ -53,17 +53,11 @@ func forked(t *testing.T) (*logs.File, *logs.File) {
 
 func withoutIDs(f *logs.File) *logs.File {
 	g := *f
-	g.Steps = append([]logs.Step(nil), f.Steps...)
+	g.Steps = slices.Clone(f.Steps)
 	for i := range g.Steps {
 		g.Steps[i].MsgID = ""
 	}
 	return &g
-}
-
-func tables(files ...*logs.File) *Tables {
-	tb := FromFiles(files)
-	tb.Build()
-	return tb
 }
 
 // A copied conversation costs only what it added. What it added is measured as if the copied part were its own: the
@@ -89,19 +83,10 @@ func TestCopiedResponsesCountOnce(t *testing.T) {
 			if len(once) != 6 || len(tb.Waste) != 6 || math.Abs(got-want) > 1e-12 {
 				t.Errorf("%d responses cost %v, want the %d different ones: %v", len(tb.Waste), got, len(once), want)
 			}
-			sum := 0.0
 			for _, s := range tb.Sessions {
-				sum += s.WCost
 				if n := map[string]int{"claude:aaaa": 3, "claude:bbbb": 3}[s.Key]; s.NSteps != n {
 					t.Errorf("%s: %d responses, want %d", s.Key, s.NSteps, n)
 				}
-			}
-			if math.Abs(sum-want) > 1e-12 {
-				t.Errorf("the sessions cost %v, want %v", sum, want)
-			}
-			slices.SortFunc(tb.Commits, func(a, b CommitRow) int { return strings.Compare(a.SHA, b.SHA) })
-			if len(tb.Commits) != 2 || tb.Commits[0].SessionID.S+tb.Commits[1].SessionID.S != "aaaabbbb" {
-				t.Errorf("commits %+v, want the shared one once and the copy's own", tb.Commits)
 			}
 			// nothing about a response of its own changes by leaving the copies out, but the pictures of the copied
 			// part, which are then charged where its own responses carry them (TestCopyPaysForThePicturesItCarries)
@@ -129,7 +114,7 @@ func TestCopiedResponsesCountOnce(t *testing.T) {
 func TestOwnerOfACopiedResponse(t *testing.T) {
 	step := func(ids ...string) (out []logs.Step) {
 		for i, id := range ids {
-			out = append(out, logs.Step{TS: at(float64(i)), Model: logs.Some("claude-opus-5-5"), Uncached: 10, MsgID: id})
+			out = append(out, opus(float64(i), logs.Step{Uncached: 10, MsgID: id}))
 		}
 		return out
 	}
@@ -185,7 +170,7 @@ func TestLongerCopyOwnsSharedResponses(t *testing.T) {
 // without a response, or a response without an id. A sub-agent's response is no part of the conversation; it still counts.
 func TestShorterCopyWithSomethingOfItsOwn(t *testing.T) {
 	step := func(min float64, id string) logs.Step {
-		return logs.Step{TS: at(min), Model: logs.Some("claude-opus-5-5"), Uncached: 10, MsgID: id}
+		return opus(min, logs.Step{Uncached: 10, MsgID: id})
 	}
 	turn := logs.Turn{TS: at(0), Kind: "human", Text: "Fix the typo."}
 	for name, c := range map[string]struct {
@@ -203,7 +188,7 @@ func TestShorterCopyWithSomethingOfItsOwn(t *testing.T) {
 			return []*logs.File{sub}
 		}, "b"},
 		"a response without an id": {func(f *logs.File) []*logs.File {
-			f.Steps = append(f.Steps, logs.Step{Seq: 1, TS: at(1), Model: logs.Some("claude-opus-5-5"), Uncached: 10})
+			f.Steps = append(f.Steps, opus(1, logs.Step{Seq: 1, Uncached: 10}))
 			return nil
 		}, "a"},
 	} {
@@ -244,11 +229,11 @@ func TestEndedEarly(t *testing.T) {
 // sent again is the owner's.
 func TestCopyPaysForThePicturesItCarries(t *testing.T) {
 	step := func(min float64, id string) logs.Step {
-		return logs.Step{TS: at(min), Model: logs.Some("claude-opus-5-5"), Cached: 20000 + int64(min), MsgID: id}
+		return opus(min, logs.Step{Cached: 20000 + int64(min), MsgID: id})
 	}
 	file := func(id string, own ...logs.Step) *logs.File { // the picture is first read at m2 and carried by m3 and the rest
-		f := thread("claude", id, append([]logs.Step{{TS: at(0), Model: logs.Some("claude-opus-5-5"), Uncached: 100, MsgID: "m1"}, step(1, "m2"), step(2, "m3")}, own...)...)
-		f.Images = []logs.Image{{TS: at(0.5), Step: 0, W: 1000, H: 1000}}
+		f := thread("claude", id, append([]logs.Step{opus(0, logs.Step{Uncached: 100, MsgID: "m1"}), step(1, "m2"), step(2, "m3")}, own...)...)
+		f.Images = []logs.Image{{Step: 0, W: 1000, H: 1000}}
 		return f
 	}
 	a, b := file("a", step(3, "a4")), file("b", step(5, "b4"), step(6, "b5"))

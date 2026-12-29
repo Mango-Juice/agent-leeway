@@ -1,35 +1,27 @@
 package drift
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
-	"sort"
+	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/Mango-Juice/agent-leeway/internal/config"
 	"github.com/Mango-Juice/agent-leeway/internal/messages"
-	"github.com/Mango-Juice/agent-leeway/internal/proc"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
-// The grouping step: after judging, one call per provider groups that
-// provider's judged problems by meaning ("you asked for this in 4 sessions"). Events from Claude Code sessions go
-// only to the claude CLI and events from Codex sessions only to the codex CLI, with the same lock-down command
-// line, preflight, timeout and budget as the judge. The model only names groups and lists member ids: the code
-// checks every id, keeps an event in at most one theme, drops themes that span fewer than two sessions, and the
-// report shows the stored user quotes, never text from this call. `report` reads stored groupings and never calls.
+// The grouping step: after judging, one call per provider groups that provider's judged problems by meaning ("you asked
+// for this in 4 sessions"), through the session's own CLI like the judge. The model only names groups and lists member
+// ids; the code checks them (CheckThemes), and the report shows the stored user quotes, never text from this call.
 
-// GroupVersion identifies the grouping prompt (GroupSystem). Pinned by TestGroupPromptIsPinned.
-// g2, the second grouping prompt: a theme must be a request the person stated in their own words, and each member
-// carries the words that state it, checked in code; themes stored by the first prompt (g1) are no longer used
-// (docs/validation.md, "Grouping").
+// GroupVersion identifies the grouping prompt (GroupSystem). Themes stored by the first prompt (g1), which did not ask
+// for the words that state the request, are no longer used (docs/validation.md, "Grouping by meaning").
 const GroupVersion = "g2"
 
 // GroupSystem is the grouping instruction.
@@ -68,63 +60,40 @@ const (
 
 // GroupEvent is one judged problem sent to the grouping call.
 type GroupEvent struct {
-	ID, Session      string // short ids used in the prompt ("e3", "s2")
-	Key, Tier        string // the judged record
-	Idx              int    // position of the event in the record's events
-	Loc, Rule, Cause string
-	Instruction      string   // the cited instruction quote, as the judge saw it
-	Quotes           []string // the person's quotes (evidence at U# locations), as the judge saw them
-	Summary          string
+	ID, Session          string // short ids used in the prompt ("e3", "s2")
+	Key                  string // the judged record's session
+	Idx                  int    // position of the event in the record's events
+	Rule, Cause, Summary string
+	Instruction          string   // the cited instruction quote, as the judge saw it
+	Quotes               []string // the person's quotes (evidence at U# locations), as the judge saw them
 }
 
-// isProblem says whether a judged event can become a finding (the report's kinds); undeterminable causes are
-// left out.
-func isProblem(rule, cause string) bool {
-	switch rule {
-	case "R6a", "R6b", "R6c", "R3a":
-		return true
-	}
-	switch cause {
-	case "missing_or_ambiguous_instruction", "instruction_violation", "agent_error":
-		return true
-	}
-	return false
+// isProblem says whether a judged event can become a finding (the report's kinds); undeterminable causes are left out.
+func isProblem(e py.Value) bool {
+	return slices.Contains([]string{"R6a", "R6b", "R6c", "R3a"}, e.Get("rule").S) ||
+		slices.Contains([]string{"missing_or_ambiguous_instruction", "instruction_violation", "agent_error"}, e.Get("cause").S)
 }
-
-// UserLoc says whether a cited location is a turn of the person (U#), not the agent's (A#) or an instruction file (I#).
-func UserLoc(loc string) bool { return strings.HasPrefix(loc, "U") }
 
 // GroupInput collects one provider's judged problems from the latest successful record of each session,
 // in a stable order (session key, then event order).
 func GroupInput(records []py.Value, tool string) []GroupEvent {
-	var recs []py.Value
-	for _, r := range Latest(records) {
-		if r.Get("tool").S == tool {
-			recs = append(recs, r)
-		}
-	}
-	sort.SliceStable(recs, func(a, b int) bool {
-		if ka, kb := recs[a].Get("key").S, recs[b].Get("key").S; ka != kb {
-			return ka < kb
-		}
-		return recs[a].Get("tier").S < recs[b].Get("tier").S
+	recs := slices.DeleteFunc(Latest(records), func(r py.Value) bool { return r.Get("tool").S != tool })
+	slices.SortStableFunc(recs, func(a, b py.Value) int {
+		return cmp.Or(cmp.Compare(a.Get("key").S, b.Get("key").S), cmp.Compare(a.Get("tier").S, b.Get("tier").S))
 	})
 	var out []GroupEvent
 	sess := map[string]string{}
 	for _, r := range recs {
 		key := r.Get("key").S
-		for i, e := range listOf(r.Get("out").Get("events")) {
-			rule, cause := e.Get("rule").S, e.Get("cause").S
-			if !isProblem(rule, cause) {
+		for i, e := range eventsOf(r.Get("out")) {
+			if !isProblem(e) {
 				continue
 			}
-			sid, ok := sess[key]
-			if !ok {
-				sid = "s" + itoa(len(sess)+1)
-				sess[key] = sid
+			if sess[key] == "" {
+				sess[key] = "s" + strconv.Itoa(len(sess)+1)
 			}
-			ge := GroupEvent{ID: "e" + itoa(len(out)+1), Session: sid, Key: key, Tier: r.Get("tier").S, Idx: EventIdx(e, i), Loc: e.Get("loc").S,
-				Rule: rule, Cause: cause, Summary: e.Get("summary").S}
+			ge := GroupEvent{ID: "e" + strconv.Itoa(len(out)+1), Session: sess[key], Key: key, Idx: EventIdx(e, i),
+				Rule: e.Get("rule").S, Cause: e.Get("cause").S, Summary: e.Get("summary").S}
 			if in := e.Get("instruction"); UserLoc(in.Get("loc").S) || strings.HasPrefix(in.Get("loc").S, "I") { // not the agent's words
 				ge.Instruction = in.Get("quote").S
 			}
@@ -139,42 +108,25 @@ func GroupInput(records []py.Value, tool string) []GroupEvent {
 	return out
 }
 
-func itoa(n int) string { return py.PyStr(py.Value{K: py.Int, I: int64(n)}) }
-
 // Groupable says whether a call can find anything: at least two problems from at least two sessions.
-func Groupable(evs []GroupEvent) bool {
+func Groupable(evs []GroupEvent) bool { return sessionsIn(evs) >= 2 }
+
+func sessionsIn(evs []GroupEvent) int {
 	s := map[string]bool{}
 	for _, e := range evs {
 		s[e.Session] = true
 	}
-	return len(evs) >= 2 && len(s) >= 2
+	return len(s)
 }
 
 // GroupPrompt is the grouping call's input: the items as one JSON object.
 func GroupPrompt(evs []GroupEvent) string {
 	var items []py.Value
 	for _, e := range evs {
-		o := &py.Object{}
-		o.Set("id", py.String(e.ID))
-		o.Set("session", py.String(e.Session))
-		o.Set("rule", py.String(e.Rule))
-		o.Set("cause", py.String(e.Cause))
-		if e.Instruction != "" {
-			o.Set("instruction", py.String(e.Instruction))
-		} else {
-			o.Set("instruction", py.Value{})
-		}
-		var qs []py.Value
-		for _, q := range e.Quotes {
-			qs = append(qs, py.String(q))
-		}
-		o.Set("person_said", arrOf(qs))
-		o.Set("summary", py.String(e.Summary))
-		items = append(items, py.Value{K: py.Obj, O: o})
+		items = append(items, py.NewObject("id", e.ID, "session", e.Session, "rule", e.Rule, "cause", e.Cause,
+			"instruction", orNull(e.Instruction), "person_said", e.Quotes, "summary", e.Summary))
 	}
-	o := &py.Object{}
-	o.Set("items", arrOf(items))
-	return py.DumpsOpt(py.Value{K: py.Obj, O: o}, py.DumpOpts{Indent: 1})
+	return py.DumpsOpt(py.NewObject("items", items), py.DumpOpts{Indent: 1})
 }
 
 // GroupHash keys the cache: the prompt version and text, the judging tier and the input.
@@ -196,87 +148,41 @@ type Dropped struct {
 }
 
 // CheckThemes validates the model's answer against the input: ids must exist; an event is in at most one theme
-// (later themes lose it); a theme must span at least two sessions; label and rule have length limits. ok is
-// false when the answer is not a JSON object with a themes list.
+// (later themes lose it), and only with words of the person's own that state the request (StatedIn); a theme must span at
+// least two sessions; label and rule have length limits. ok is false when the answer is not a JSON object with a themes
+// list.
 func CheckThemes(text string, evs []GroupEvent) (themes []Theme, dropped []Dropped, ok bool) {
-	v, parsed := Parse(text)
-	if !parsed || v.K != py.Obj || v.Get("themes").K != py.Arr {
+	v, _ := Parse(text)
+	if v.Get("themes").K != py.Arr {
 		return nil, nil, false
 	}
-	byID := map[string]GroupEvent{}
-	for _, e := range evs {
-		byID[e.ID] = e
-	}
+	byID := eventsByID(evs)
 	used := map[string]bool{}
 	for i, t := range v.Get("themes").A {
 		label := strings.Join(strings.Fields(t.Get("label").S), " ")
 		drop := func(reason string) { dropped = append(dropped, Dropped{label, reason}) }
-		if i >= MaxThemes {
-			drop("more than " + itoa(MaxThemes) + " themes")
+		switch {
+		case i >= MaxThemes:
+			drop("more than " + strconv.Itoa(MaxThemes) + " themes")
 			continue
-		}
-		if label == "" {
+		case label == "":
 			drop("no label")
 			continue
-		}
-		if utf8.RuneCountInString(label) > MaxThemeLabel {
-			drop("label longer than " + itoa(MaxThemeLabel) + " characters")
+		case utf8.RuneCountInString(label) > MaxThemeLabel:
+			drop("label longer than " + strconv.Itoa(MaxThemeLabel) + " characters")
 			continue
 		}
-		ids := listOf(t.Get("events"))
-		var keep []string
-		bad, dup := "", false
-		for _, x := range ids {
-			id := strings.TrimSpace(x.S)
-			if _, ok := byID[id]; !ok || x.K != py.Str {
-				bad = py.PyStr(x)
-				break
-			}
-			if used[id] {
-				dup = true
-				continue
-			}
-			if !slices.Contains(keep, id) {
-				keep = append(keep, id)
-			}
-		}
-		if bad != "" {
-			drop("unknown event id " + py.Head(bad, 20))
-			continue
-		}
-		// keep only members whose stated words are found in that member's own person-side text
-		stated := t.Get("stated")
-		var verified []string
-		unstated := 0
-		for _, id := range keep {
-			if StatedIn(stated.Get(id).S, byID[id]) {
-				verified = append(verified, id)
-			} else {
-				unstated++
-			}
-		}
-		sess := map[string]bool{}
-		for _, id := range verified {
-			sess[byID[id].Session] = true
-		}
-		if len(sess) < 2 {
-			switch {
-			case unstated > 0:
-				drop("not stated in the person's own words in two sessions (" + itoa(unstated) + " member(s) without matching words)")
-			case dup:
-				drop("its events are already in an earlier theme")
-			default:
-				drop("fewer than two sessions")
-			}
+		keep, unstated, problem := themeMembers(t, byID, used)
+		if problem != "" {
+			drop(problem)
 			continue
 		}
 		if unstated > 0 {
-			dropped = append(dropped, Dropped{label, itoa(unstated) + " member(s) removed: their stated words are not in their own quotes"})
+			drop(strconv.Itoa(unstated) + " member(s) removed: their stated words are not in their own quotes")
 		}
-		keep = verified
 		rule := strings.Join(strings.Fields(t.Get("rule").S), " ")
 		if utf8.RuneCountInString(rule) > MaxThemeRule {
-			dropped = append(dropped, Dropped{label, "rule longer than " + itoa(MaxThemeRule) + " characters (theme kept without it)"})
+			drop("rule longer than " + strconv.Itoa(MaxThemeRule) + " characters (theme kept without it)")
 			rule = ""
 		}
 		for _, id := range keep {
@@ -287,132 +193,51 @@ func CheckThemes(text string, evs []GroupEvent) (themes []Theme, dropped []Dropp
 	return themes, dropped, true
 }
 
-// GroupsPath is where grouping results are stored (one JSON line per call).
-func GroupsPath(cache string) string { return filepath.Join(cache, "drift", "groups.jsonl") }
-
-// LoadGroups reads the stored grouping records.
-func LoadGroups(cache string) []py.Value { return loadJSONL(GroupsPath(cache)) }
-
-// ThemeValue is a theme as stored: the tool, the label, the member events as
-// "<session key>#<index in out.events>", the sessions they span, and the optional draft rule.
-func ThemeValue(tool string, t Theme, byID map[string]GroupEvent) py.Value {
-	o := &py.Object{}
-	o.Set("tool", py.String(tool))
-	o.Set("label", py.String(t.Label))
-	var ids, ss []py.Value
-	seen := map[string]bool{}
-	for _, id := range t.Events {
-		e := byID[id]
-		ids = append(ids, py.String(e.Key+"#"+itoa(e.Idx)))
-		if !seen[e.Key] {
-			seen[e.Key] = true
-			ss = append(ss, py.String(e.Key))
+// themeMembers are the ids of a theme's events that stay in it: known, in no earlier theme (used) and with the
+// person's own words. unstated counts those without such words; problem says why the theme cannot stand at all. An unknown
+// id is such a problem. An empty one only ends the list: the ids before it count, those after it are not read, so one stray
+// "" does not throw away a grouping that was paid for.
+func themeMembers(t py.Value, byID map[string]GroupEvent, used map[string]bool) (keep []string, unstated int, problem string) {
+	var seen []string
+	var members []GroupEvent
+	dup := false
+	for _, x := range listOf(t.Get("events")) {
+		id := strings.TrimSpace(x.S)
+		e, known := byID[id]
+		if x.K == py.Str && x.S == "" {
+			break
 		}
-	}
-	o.Set("events", arrOf(ids))
-	o.Set("sessions", arrOf(ss))
-	o.Set("n_sessions", py.Value{K: py.Int, I: int64(len(ss))})
-	if t.Rule != "" {
-		o.Set("draft_rule", py.String(t.Rule))
-	} else {
-		o.Set("draft_rule", py.Value{})
-	}
-	return py.Value{K: py.Obj, O: o}
-}
-
-// LatestGroups is the newest usable grouping record per tool (no error, current prompt version).
-func LatestGroups(recs []py.Value) map[string]py.Value {
-	out := map[string]py.Value{}
-	for _, r := range recs {
-		if r.Get("error").Truthy() || r.Get("group_version").S != GroupVersion {
+		if !known {
+			return nil, 0, "unknown event id " + py.Head(py.PyStr(x), 20)
+		}
+		dup = dup || used[id]
+		if used[id] || slices.Contains(seen, id) {
 			continue
 		}
-		p := r.Get("tool").S
-		if old, ok := out[p]; !ok || num(r.Get("ts")) >= num(old.Get("ts")) {
-			out[p] = r
-		}
-	}
-	return out
-}
-
-// CurrentGroups is groups without the theme members that may name a problem of another record than the one shown
-// now. A member is named by its place in the session's record ("key#0"), so it is dropped when the session was
-// judged again after the grouping, or when the grouping was made of a record given up since (groupedGivenUp).
-func CurrentGroups(groups, records []py.Value) []py.Value {
-	judgedAt := map[string]float64{}
-	for _, r := range Latest(records) {
-		k := r.Get("key").S
-		judgedAt[k] = max(judgedAt[k], num(r.Get("ts")))
-	}
-	out := make([]py.Value, 0, len(groups))
-	for _, g := range groups {
-		givenUp := groupedGivenUp(g, records)
-		var themes []py.Value
-		for _, t := range listOf(g.Get("themes")) {
-			var keep []py.Value
-			for _, id := range listOf(t.Get("events")) {
-				key, _, _ := strings.Cut(id.S, "#")
-				if judgedAt[key] <= num(g.Get("ts")) && !givenUp[key] {
-					keep = append(keep, id)
-				}
-			}
-			themes = append(themes, withField(t, "events", arrOf(keep)))
-		}
-		out = append(out, withField(g, "themes", arrOf(themes)))
-	}
-	return out
-}
-
-// groupedGivenUp are the sessions of which a grouping took in a record that is given up (GivenUp): their last
-// record of some tier when it was made. So are sessions in which two models, or two spellings of one, found problems,
-// which earlier versions grouped as two judges: which of them a member meant is not certain. A grouping made with these
-// inputRules (correctedField) has none of them.
-func groupedGivenUp(g py.Value, records []py.Value) map[string]bool {
-	out := map[string]bool{}
-	if made := g.Get(correctedField); made.K == py.Int && made.I >= inputRules {
-		return out
-	}
-	type session struct{ key, tier string }
-	last, judge := map[session]py.Value{}, map[string]string{}
-	for _, r := range records {
-		if !Succeeded(r) || ResultTime(r) > ResultTime(g) {
+		seen = append(seen, id)
+		if !StatedIn(t.Get("stated").Get(id).S, e) {
+			unstated++
 			continue
 		}
-		k := session{r.Get("key").S, r.Get("tier").S}
-		by := k.tier
-		if p := strings.Split(r.Get("run_id").S, "|"); len(p) == 4 {
-			by += "|" + p[1]
-		}
-		if slices.ContainsFunc(listOf(r.Get("out").Get("events")), func(e py.Value) bool { return isProblem(e.Get("rule").S, e.Get("cause").S) }) {
-			if was, ok := judge[k.key]; ok && was != by {
-				out[k.key] = true
-			}
-			judge[k.key] = by
-		}
-		if old, ok := last[k]; !ok || num(r.Get("ts")) >= num(old.Get("ts")) {
-			last[k] = r
-		}
+		keep, members = append(keep, id), append(members, e)
 	}
-	for k, r := range last {
-		if GivenUp(r) {
-			out[k.key] = true
-		}
+	switch {
+	case sessionsIn(members) >= 2:
+		return keep, unstated, ""
+	case unstated > 0:
+		return nil, 0, "not stated in the person's own words in two sessions (" + strconv.Itoa(unstated) + " member(s) without matching words)"
+	case dup:
+		return nil, 0, "its events are already in an earlier theme"
 	}
-	return out
+	return nil, 0, "fewer than two sessions"
 }
 
-// correctedField holds the inputRules a stored grouping was made with: since there are any, given-up records are left out
-// of its input.
-const correctedField = "without_given_up"
-
-// withField is a shallow copy of an object with one field set.
-func withField(v py.Value, k string, x py.Value) py.Value {
-	if v.K != py.Obj {
-		return v
+func eventsByID(evs []GroupEvent) map[string]GroupEvent {
+	byID := map[string]GroupEvent{}
+	for _, e := range evs {
+		byID[e.ID] = e
 	}
-	o := &py.Object{Keys: slices.Clone(v.O.Keys), Vals: slices.Clone(v.O.Vals)}
-	o.Set(k, x)
-	return py.Value{K: py.Obj, O: o}
+	return byID
 }
 
 // GroupEstimateUSD is the estimated cost of one grouping call for n judged sessions: about 450 tokens of input
@@ -427,179 +252,136 @@ func GroupEstimateUSD(tier string, nSessions int) (usd float64, ok bool) {
 
 // GroupOutcome is what the grouping step did per provider.
 type GroupOutcome struct {
-	Lines []string // one line per provider, for the run log
-	Spent float64
-	Stop  string // a limit or configuration problem: the run should say so
-	// Unsaved: a grouping result could not be written (said in Lines): the run ends with exit code 1
-	Unsaved bool
+	Lines   []string // one line per provider, for the run log
+	Spent   float64
+	Stop    string // a limit or configuration problem: the run should say so
+	Unsaved bool   // a grouping result could not be written (said in Lines): the run ends with exit code 1
 }
 
 // GroupAll runs the grouping step for each provider with judged problems in records. spent is what the run has
 // already cost (for the budget check). A provider whose input is unchanged since its last stored grouping is not
 // called again.
 func GroupAll(ctx context.Context, cache string, records []py.Value, tiers map[string]string, o Options, spent float64) GroupOutcome {
-	if o.Timeout <= 0 {
-		o.Timeout = DefaultTimeout
-	}
-	if o.Now == nil {
-		o.Now = func() float64 { return float64(time.Now().UnixNano()) / 1e9 }
-	}
-	var out GroupOutcome
-	stored := LoadGroups(cache)
+	o.setDefaults()
+	g := &grouping{Options: o, cache: cache, stored: LoadGroups(cache), before: spent}
 	for _, tool := range config.GroupedTools() {
-		tier, ok := tiers[tool]
-		if !ok {
-			continue
-		}
-		evs := GroupInput(records, tool)
-		name := messages.Tool[tool]
-		if !Groupable(evs) {
-			out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_nothing"], "tool", name))
-			continue
-		}
-		prompt := GroupPrompt(evs)
-		hash := GroupHash(tier, prompt)
-		cached := false
-		for _, r := range stored {
-			if r.Get("input_hash").S == hash && !r.Get("error").Truthy() {
-				cached = true
-			}
-		}
-		if cached {
-			out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_unchanged"], "tool", name))
-			continue
-		}
-		sessions := map[string]bool{}
-		for _, e := range evs {
-			sessions[e.Session] = true
-		}
-		est, _ := GroupEstimateUSD(tier, len(sessions))
-		if o.Budget > 0 && spent+out.Spent+est > o.Budget {
-			out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_budget"], "tool", name, "b", o.Budget))
-			continue
-		}
-		text, u, sec, err := Call(ctx, tier, GroupSystem, prompt, o.Timeout)
-		switch st := stopOf(err); st.kind {
-		case stopCancel:
-			out.Stop = "cancelled"
-			return out
-		case stopLimit:
-			out.Stop = "usage limit: " + py.Head(st.limit.Msg, 120)
-			out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_limit"], "tool", name))
-			return out
-		case stopModel:
-			// the grouping model was refused: skip grouping for this tool (no switch); judged results stay
-			out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_refused"], "tool", name, "model", ModelName(tier)))
-			continue
-		case stopConfig:
-			out.Stop = py.Head(st.cfg.Msg, 300)
-			out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_not_run"], "tool", name, "msg", out.Stop))
-			return out
-		}
-		rec := &py.Object{}
-		rec.Set("tool", py.String(tool))
-		rec.Set("tier", py.String(tier))
-		rec.Set("group_version", py.String(GroupVersion))
-		rec.Set(correctedField, py.Value{K: py.Int, I: inputRules})
-		rec.Set("input_hash", py.String(hash))
-		rec.Set("n_events", py.Value{K: py.Int, I: int64(len(evs))})
-		errText := ""
-		var themes []Theme
-		var dropped []Dropped
-		usd := py.Value{}
-		if err != nil {
-			if errors.Is(err, proc.ErrTimeout) {
-				errText = "timeout after " + o.Timeout.String()
-			} else {
-				errText = py.Head(err.Error(), 300)
-			}
-			out.Spent += est // a failed call may still have been billed: count its estimate
-		} else {
-			if x, ok := config.JudgeUSD(tier, u); ok {
-				usd = py.Value{K: py.Float, F: x}
-				out.Spent += x
-			} else {
-				out.Spent += est
-			}
-			var okParse bool
-			themes, dropped, okParse = CheckThemes(text, evs)
-			if !okParse {
-				errText = "PARSE_ERROR"
-			}
-		}
-		byID := map[string]GroupEvent{}
-		for _, e := range evs {
-			byID[e.ID] = e
-		}
-		var tv, dv []py.Value
-		for _, t := range themes {
-			tv = append(tv, ThemeValue(tool, t, byID))
-		}
-		for _, d := range dropped {
-			do := &py.Object{}
-			do.Set("label", py.String(d.Label))
-			do.Set("reason", py.String(d.Reason))
-			dv = append(dv, py.Value{K: py.Obj, O: do})
-		}
-		rec.Set("themes", arrOf(tv))
-		rec.Set("dropped", arrOf(dv))
-		if errText != "" {
-			rec.Set("error", py.String(errText))
-		} else {
-			rec.Set("error", py.Value{})
-		}
-		uo := &py.Object{}
-		uo.Set("input", numV(u.Input))
-		uo.Set("cache_read", numV(u.CacheRead))
-		uo.Set("cache_write", numV(u.CacheWrite))
-		uo.Set("output", numV(u.Output))
-		uo.Set("model", py.String(u.Model))
-		rec.Set("usage", py.Value{K: py.Obj, O: uo})
-		rec.Set("usd", usd)
-		rec.Set("seconds", py.Value{K: py.Float, F: py.Round(sec, 1)})
-		if v, ok := o.CLIVersions[tool]; ok {
-			rec.Set("judge_cli", py.String(v))
-		} else {
-			rec.Set("judge_cli", py.Value{})
-		}
-		rec.Set("ts", py.Value{K: py.Float, F: o.Now()})
-		saveErr := appendGroup(cache, py.Value{K: py.Obj, O: rec})
-		switch {
-		case saveErr != nil: // paid for but not on disk: the run does not end as a success
-			out.Unsaved = true
-			out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_unsaved"], "tool", name, "msg", saveErr.Error()))
-		case errText != "":
-			out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_failed"], "tool", name, "msg", py.Head(errText, 80)))
-		default:
-			if len(dropped) > 0 {
-				out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_done_dropped"], "tool", name, "n", len(themes), "d", len(dropped)))
-			} else {
-				out.Lines = append(out.Lines, fmtMsg(messages.Drift["group_done"], "tool", name, "n", len(themes)))
-			}
+		if tier, ok := tiers[tool]; ok && g.Stop == "" {
+			g.group(ctx, tool, tier, GroupInput(records, tool))
 		}
 	}
-	return out
+	return g.GroupOutcome
 }
 
-func appendGroup(cache string, rec py.Value) error {
-	recMu.Lock()
-	defer recMu.Unlock()
-	_ = os.MkdirAll(filepath.Dir(GroupsPath(cache)), 0o700) // a failure shows in the write
-	return appendJSONL(GroupsPath(cache), rec)
+// grouping is the state of one GroupAll run.
+type grouping struct {
+	Options
+	GroupOutcome
+	cache  string
+	stored []py.Value
+	before float64 // what the run cost before the grouping
+}
+
+func (g *grouping) say(tool, key string, kv ...any) {
+	g.Lines = append(g.Lines, py.Fill(messages.Drift[key], append(kv, "tool", messages.Tool[tool])...))
+}
+
+// group makes one provider's grouping call when there is something new to group and the budget allows it.
+func (g *grouping) group(ctx context.Context, tool, tier string, evs []GroupEvent) {
+	if !Groupable(evs) {
+		g.say(tool, "group_nothing")
+		return
+	}
+	prompt := GroupPrompt(evs)
+	hash := GroupHash(tier, prompt)
+	if slices.ContainsFunc(g.stored, func(r py.Value) bool { return r.Get("input_hash").S == hash && !r.Get("error").Truthy() }) {
+		g.say(tool, "group_unchanged")
+		return
+	}
+	est, _ := GroupEstimateUSD(tier, sessionsIn(evs))
+	if g.Budget > 0 && g.before+g.Spent+est > g.Budget {
+		g.say(tool, "group_budget", "b", g.Budget)
+		return
+	}
+	a, err := Call(ctx, tier, GroupSystem, prompt, g.Timeout)
+	if endsCheck(err) {
+		g.notMade(tool, tier, err)
+		return
+	}
+	rec := py.NewObject("tool", tool, "tier", tier, "group_version", GroupVersion, correctedField, inputRules, "input_hash", hash, "n_events", len(evs))
+	if usd, ok := addThemes(rec, a.Text, evs, tier, a.Usage, failureText(err, g.Timeout)).Num(); ok {
+		g.Spent += usd
+	} else {
+		g.Spent += est // a failed call may still have been billed
+	}
+	py.SetAll(rec, "seconds", py.Round(a.Seconds, 1), "judge_cli", g.cliVersion(tool), "ts", g.Now())
+	g.save(tool, rec)
+}
+
+// notMade says why a call that ends the check gave no grouping. All but a refused model stop the other providers too.
+func (g *grouping) notMade(tool, tier string, err error) {
+	var lim *ErrLimit
+	var model *ErrModel
+	var cfg *ErrConfig
+	switch {
+	case errors.Is(err, context.Canceled):
+		g.Stop = "cancelled"
+	case errors.As(err, &lim):
+		g.Stop = "usage limit: " + py.Head(lim.Msg, 120)
+		g.say(tool, "group_limit")
+	case errors.As(err, &model): // skip grouping for this tool (no switch of models); judged results stay
+		g.say(tool, "group_refused", "model", ModelName(tier))
+	case errors.As(err, &cfg):
+		g.Stop = py.Head(cfg.Msg, 300)
+		g.say(tool, "group_not_run", "msg", g.Stop)
+	}
+}
+
+// save stores a grouping record and says what came of the call.
+func (g *grouping) save(tool string, rec py.Value) {
+	themes, dropped := len(listOf(rec.Get("themes"))), len(listOf(rec.Get("dropped")))
+	err := appendJSONL(GroupsPath(g.cache), rec)
+	switch {
+	case err != nil: // paid for but not on disk: the run does not end as a success
+		g.Unsaved = true
+		g.say(tool, "group_unsaved", "msg", err.Error())
+	case rec.Get("error").Truthy():
+		g.say(tool, "group_failed", "msg", py.Head(rec.Get("error").S, 80))
+	case dropped > 0:
+		g.say(tool, "group_done_dropped", "n", themes, "d", dropped)
+	default:
+		g.say(tool, "group_done", "n", themes)
+	}
+}
+
+// addThemes stores what a grouping call answered: the themes that pass CheckThemes, the dropped ones, its error
+// (errText, or an answer that cannot be read), its usage and its list price, which it returns (null when not known).
+func addThemes(rec py.Value, text string, evs []GroupEvent, tier string, u config.Usage, errText string) (usd py.Value) {
+	var themes, dropped []py.Value
+	if errText == "" {
+		if x, ok := config.JudgeUSD(tier, u); ok {
+			usd = py.ValueOf(x)
+		}
+		ts, ds, ok := CheckThemes(text, evs)
+		if !ok {
+			errText = "PARSE_ERROR"
+		}
+		for _, t := range ts {
+			themes = append(themes, ThemeValue(rec.Get("tool").S, t, eventsByID(evs)))
+		}
+		for _, d := range ds {
+			dropped = append(dropped, py.NewObject("label", d.Label, "reason", d.Reason))
+		}
+	}
+	py.SetAll(rec, "themes", themes, "dropped", dropped, "error", orNull(errText), "usage", usageValue(u), "usd", usd)
+	return usd
 }
 
 // StatedIn says whether words the model returned as stating the request occur in the event's person-side text
-// (the cited instruction or the person's quotes), after collapsing whitespace and ignoring case and the
-// surrounding quote marks. At least 4 characters are required.
+// (the cited instruction or the person's quotes), whatever the whitespace, the case and the surrounding quote marks. At
+// least 4 characters are required.
 func StatedIn(words string, e GroupEvent) bool {
-	w := strings.ToLower(Norm(py.String(words)))
-	if utf8.RuneCountInString(w) < 4 {
-		return false
-	}
-	for _, src := range append([]string{e.Instruction}, e.Quotes...) {
-		if src != "" && strings.Contains(strings.ToLower(Norm(py.String(src))), w) {
-			return true
-		}
-	}
-	return false
+	w := strings.ToLower(NormStr(words))
+	return utf8.RuneCountInString(w) >= 4 && slices.ContainsFunc(append([]string{e.Instruction}, e.Quotes...), func(src string) bool {
+		return strings.Contains(strings.ToLower(NormStr(src)), w)
+	})
 }

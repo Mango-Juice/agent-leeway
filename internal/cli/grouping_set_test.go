@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,12 +33,7 @@ func TestGroupingSetReachesTheGrouping(t *testing.T) {
 			t.Setenv("LEEWAY_CODEX_DIR", none)
 			t.Setenv("LEEWAY_"+strings.ToUpper(tool)+"_DIR", filepath.Join(set, "logs"))
 			cache := filepath.Join(tmp, "cache")
-			if err := os.MkdirAll(filepath.Join(cache, "drift"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(drift.ResultsPath(cache), []byte(readFile(t, drift.ResultsPath(filepath.Join(set, "cache")))), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			writeFile(t, drift.ResultsPath(cache), readFile(t, drift.ResultsPath(filepath.Join(set, "cache"))))
 			_, errs, _ := run(t, "drift", "--group-only", "--tool", tool, "--since", "30d", "--no-current-instructions", "--yes", "--lang", "en")
 			gs := drift.LoadGroups(cache)
 			if len(gs) != 1 {

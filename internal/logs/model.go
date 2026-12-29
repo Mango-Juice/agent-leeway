@@ -4,16 +4,17 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"math"
-	"strconv"
+	"strings"
+	"time"
 
 	"github.com/Mango-Juice/agent-leeway/internal/py"
 )
 
-// NaT marks a missing or unparseable timestamp (pandas NaT). Comparisons with it are false, as in pandas,
-// except where noted.
+// NaT marks a missing or unreadable timestamp. As the smallest int64 it sorts before every time: code that compares
+// times says what it does with it.
 const NaT int64 = math.MinInt64
 
-// NS is a nullable string (None in Python).
+// NS is a string that may be absent.
 type NS struct {
 	S  string
 	OK bool
@@ -22,7 +23,7 @@ type NS struct {
 // Some returns a present string.
 func Some(s string) NS { return NS{s, true} }
 
-// FromValue converts a JSON value: strings stay, null is absent, anything else is its Python str().
+// FromValue converts a JSON value: strings stay, null is absent, anything else is its text (py.PyStr).
 func FromValue(v py.Value) NS {
 	switch v.K {
 	case py.Null:
@@ -33,10 +34,17 @@ func FromValue(v py.Value) NS {
 	return NS{py.PyStr(v), true}
 }
 
-// Truthy is Python truthiness of the string (absent or empty is false).
+// fill sets n to v when n is absent or empty.
+func (n *NS) fill(v py.Value) {
+	if !n.Truthy() {
+		*n = FromValue(v)
+	}
+}
+
+// Truthy says that the string is there and not empty.
 func (n NS) Truthy() bool { return n.OK && n.S != "" }
 
-// Tri is a Python value that is None, False or True (the call "failed" flag).
+// Tri is yes, no or not known (whether a call failed).
 type Tri uint8
 
 const (
@@ -64,26 +72,17 @@ type Thread struct {
 	// Workspace is the Antigravity CLI workspace stored in a conversation's database, set only when the transcript
 	// gives no folder (Cwd stays unset): it names the project and nothing else (no instruction files are looked up
 	// from it, so the judge's input does not change)
-	Workspace    NS
-	Start, End   int64 // from the earliest and latest timestamp strings (compared as strings, as Python does)
-	Model        NS
-	Version      NS
-	NAborted     int
-	NCompactions int
-	CostUSD      py.Value // number or null
-	LinesAdded   py.Value
-	HasFinalMsg  bool
-	Originator   NS
-	Entrypoint   NS
+	Workspace  NS
+	Start, End int64 // from the earliest and latest timestamp strings (compared as strings)
+	Model      NS
+	Version    NS
+	Originator NS
+	Entrypoint NS
 	// LaunchSource is Codex's session_meta "source" when it is a plain value (cli, vscode, exec, mcp, ...).
 	LaunchSource NS
 	// TypedPrompts counts Claude user prompts recorded as typed at the keyboard (promptSource typed,
 	// suggestion_accepted or queued), which only the interactive terminal UI records.
 	TypedPrompts int
-	NSteps       int
-	NCalls       int
-	NHumanTurns  int
-	Bytes        int64
 }
 
 // Step is one model response.
@@ -95,7 +94,6 @@ type Step struct {
 	Cached          int64
 	CacheWrite      int64
 	Output          int64
-	Reasoning       int64
 	InputTotal      int64
 	AfterCompaction bool
 	// Model is the model recorded on this response (Claude: the message's model; Codex: the turn's model).
@@ -118,7 +116,6 @@ type Call struct {
 	Path     NS
 	Failed   Tri
 	OutChars int
-	InChars  int // -1: not recorded (NaN in the reference)
 	Step     int // -1 while waiting for the response that issued it
 	Cwd      NS
 	HasCwd   bool
@@ -142,15 +139,6 @@ type Turn struct {
 	Midway bool
 }
 
-// Commit is a commit hash printed by `git commit` in a session.
-type Commit struct {
-	TS     int64
-	SHA    string
-	Branch string
-	Cwd    NS
-	Step   int // the response whose command printed it (Claude Code only)
-}
-
 // Event is something that can precede a cache rewrite (model change, tool list change, new request, ...).
 type Event struct {
 	TS   int64
@@ -164,7 +152,6 @@ type File struct {
 	Calls    []Call
 	Turns    []Turn
 	Notes    []Note
-	Commits  []Commit
 	Events   []Event
 	Stats    Stats
 	Setup    *Setup // nil when the file says nothing about the setup
@@ -174,246 +161,80 @@ type File struct {
 	JudgeMarker, JudgeFolder bool
 }
 
-// H is the reference's h(): the first 16 hex digits of the SHA-1 of the UTF-8 text
-// (lone surrogates become "?", as encode('utf-8', 'replace') does).
+// H is a short hash of a text: the first 16 hex digits of the SHA-1 of its UTF-8, a lone surrogate as "?". Stored
+// records hold it, so it must not change.
 func H(s string) string {
 	sum := sha1.Sum([]byte(py.ReplaceSurrogates(s, "?")))
 	return hex.EncodeToString(sum[:])[:16]
 }
 
 // callKey is the target of a call known only by its arguments (a search, an MCP call): the hash of the arguments
-// as Python's json.dumps(ensure_ascii=True, sort_keys=True) writes them, the reference's key, which the cache and
-// the reference tables are matched on.
+// as ASCII JSON with sorted keys. The cache keeps it, so another spelling needs a new cacheVersion.
 func callKey(args py.Value) string {
 	return H(py.DumpsOpt(args, py.DumpOpts{EnsureASCII: true, SortKeys: true}))
 }
 
-// ParseTime parses an ISO 8601 timestamp as pandas.to_datetime(format='ISO8601', utc=True) does for the
-// forms the logs use: date, optional time with fraction, optional Z or offset (no offset means UTC).
-// Returns NaT when it cannot be read.
+// isoLayouts are the forms ParseTime reads, the usual one first.
+var isoLayouts = func() []string {
+	out := []string{time.RFC3339}
+	for _, clock := range []string{"T15:04:05", " 15:04:05", "T15:04", " 15:04", "T15", " 15", ""} {
+		for _, zone := range []string{"Z07:00", "Z0700", "Z07", ""} {
+			out = append(out, time.DateOnly+clock+zone)
+		}
+	}
+	return out
+}()
+
+// ParseTime reads an ISO 8601 timestamp in the forms the logs use: a date, optionally a time with a fraction, and
+// optionally Z or an offset (without one it is UTC). It returns NaT when it cannot be read.
 func ParseTime(s string) int64 {
-	n := len(s)
-	if n < 10 || s[4] != '-' || s[7] != '-' {
+	if s == "" {
 		return NaT
 	}
-	num := func(a, b int) (int, bool) {
-		if b > n {
-			return 0, false
-		}
-		v := 0
-		for i := a; i < b; i++ {
-			c := s[i]
-			if c < '0' || c > '9' {
-				return 0, false
-			}
-			v = v*10 + int(c-'0')
-		}
-		return v, true
+	if utc, ok := strings.CutSuffix(s, "z"); ok {
+		s = utc + "Z"
 	}
-	y, ok1 := num(0, 4)
-	mo, ok2 := num(5, 7)
-	d, ok3 := num(8, 10)
-	if !ok1 || !ok2 || !ok3 || mo < 1 || mo > 12 || d < 1 || d > daysIn(y, mo) {
-		return NaT
-	}
-	var hh, mm, ss int
-	var frac int64
-	i := 10
-	if i < n && (s[i] == 'T' || s[i] == ' ') {
-		var ok bool
-		if hh, ok = num(i+1, i+3); !ok || i+3 >= n+1 {
-			return NaT
-		}
-		i += 3
-		if i < n && s[i] == ':' {
-			if mm, ok = num(i+1, i+3); !ok {
-				return NaT
-			}
-			i += 3
-			if i < n && s[i] == ':' {
-				if ss, ok = num(i+1, i+3); !ok {
-					return NaT
-				}
-				i += 3
-				if i < n && (s[i] == '.' || s[i] == ',') {
-					j := i + 1
-					digits := 0
-					for j < n && s[j] >= '0' && s[j] <= '9' {
-						if digits < 9 {
-							frac = frac*10 + int64(s[j]-'0')
-						}
-						digits++
-						j++
-					}
-					if digits == 0 {
-						return NaT
-					}
-					for k := digits; k < 9; k++ {
-						frac *= 10
-					}
-					i = j
-				}
-			}
-		}
-		if hh > 23 || mm > 59 || ss > 59 {
-			return NaT
+	for _, layout := range isoLayouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UnixNano()
 		}
 	}
-	off := 0
-	if i < n {
-		switch s[i] {
-		case 'Z', 'z':
-			i++
-		case '+', '-':
-			sign := 1
-			if s[i] == '-' {
-				sign = -1
-			}
-			oh, ok := num(i+1, i+3)
-			if !ok {
-				return NaT
-			}
-			i += 3
-			om := 0
-			if i < n && s[i] == ':' {
-				i++
-			}
-			if i+2 <= n {
-				if v, ok := num(i, i+2); ok {
-					om = v
-					i += 2
-				}
-			}
-			off = sign * (oh*3600 + om*60)
-		}
-	}
-	if i != n {
-		return NaT
-	}
-	days := daysFromCivil(y, mo, d)
-	secs := days*86400 + int64(hh*3600+mm*60+ss) - int64(off)
-	return secs*1e9 + frac
-}
-
-func daysIn(y, m int) int {
-	switch m {
-	case 2:
-		if y%4 == 0 && (y%100 != 0 || y%400 == 0) {
-			return 29
-		}
-		return 28
-	case 4, 6, 9, 11:
-		return 30
-	}
-	return 31
-}
-
-// daysFromCivil: days since 1970-01-01 (proleptic Gregorian).
-func daysFromCivil(y, m, d int) int64 {
-	if m <= 2 {
-		y--
-	}
-	era := y / 400
-	if y < 0 && y%400 != 0 {
-		era = (y - 399) / 400
-	}
-	yoe := y - era*400
-	mp := (m + 9) % 12
-	doy := (153*mp+2)/5 + d - 1
-	doe := yoe*365 + yoe/4 - yoe/100 + doy
-	return int64(era)*146097 + int64(doe) - 719468
+	return NaT
 }
 
 // tsOf converts a raw "timestamp" value.
-func tsOf(v py.Value) int64 {
-	if v.K != py.Str {
-		return NaT
-	}
-	return ParseTime(v.S)
-}
+func tsOf(v py.Value) int64 { return ParseTime(v.S) }
 
 // maxTokens clamps token counts so a corrupt value cannot overflow or turn negative (conversion of an
 // out-of-range float to int64 differs between processors).
 const maxTokens = 1 << 53
 
-func intOf(v py.Value) int64 {
-	f, ok := v.Num()
-	if !ok {
+// tokenCount is a number of tokens, 0 when it is missing or no number.
+func tokenCount(v py.Value) int64 {
+	f, _ := v.Num()
+	if math.IsNaN(f) {
 		return 0
 	}
-	switch {
-	case f != f: // NaN
-		return 0
-	case f > maxTokens:
-		return maxTokens
-	case f < -maxTokens:
-		return -maxTokens
-	}
-	if v.K == py.Int && v.Big == "" {
-		return v.I
-	}
-	return int64(f)
+	return int64(max(-maxTokens, min(f, maxTokens)))
 }
 
-// orZero is Python's "d.get(k, 0) or 0" for a number.
-func orZero(v py.Value) int64 {
-	if !v.Truthy() {
-		return 0
-	}
-	return intOf(v)
-}
+var emptyObj = py.Value{K: py.Obj, O: &py.Object{}}
 
-// Equal is Python == for decoded JSON values (dict order does not matter; 1 == 1.0 == True).
-func Equal(a, b py.Value) bool {
-	if fa, ok := a.Num(); ok {
-		if fb, ok2 := b.Num(); ok2 {
-			if a.Big != "" || b.Big != "" {
-				return a.K == b.K && a.Big == b.Big
-			}
-			return fa == fb
-		}
-		return false
-	}
-	if a.K != b.K {
-		return false
-	}
-	switch a.K {
-	case py.Null:
-		return true
-	case py.Str:
-		return a.S == b.S
-	case py.Arr:
-		if len(a.A) != len(b.A) {
-			return false
-		}
-		for i := range a.A {
-			if !Equal(a.A[i], b.A[i]) {
-				return false
-			}
-		}
-		return true
-	case py.Obj:
-		if len(a.O.Keys) != len(b.O.Keys) {
-			return false
-		}
+// equal compares decoded JSON values: the order of an object's keys does not matter, and 5 equals 5.0 except inside
+// an array.
+func equal(a, b py.Value) bool {
+	if a.K == py.Obj && b.K == py.Obj && len(a.O.Keys) == len(b.O.Keys) {
 		for i, k := range a.O.Keys {
-			bv, ok := b.O.Get(k)
-			if !ok || !Equal(a.O.Vals[i], bv) {
+			if other, ok := b.O.Get(k); !ok || !equal(a.O.Vals[i], other) {
 				return false
 			}
 		}
 		return true
 	}
-	return false
-}
-
-// key is a map key for a Python value used as a dict key (call ids, message ids).
-func key(v py.Value) string {
-	if v.K == py.Str {
-		return "s" + v.S
+	x, isNumber := a.Num()
+	if y, ok := b.Num(); ok && isNumber && a.Big == b.Big {
+		return x == y
 	}
-	if f, ok := v.Num(); ok && v.Big == "" {
-		return "n" + strconv.FormatFloat(f, 'g', -1, 64)
-	}
-	return "r" + py.Repr(v)
+	sorted := py.DumpOpts{SortKeys: true}
+	return py.DumpsOpt(a, sorted) == py.DumpsOpt(b, sorted)
 }

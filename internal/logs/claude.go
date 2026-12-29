@@ -2,6 +2,7 @@ package logs
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Mango-Juice/agent-leeway/internal/py"
@@ -31,311 +32,293 @@ func IsSubagentPath(path string) bool {
 	return strings.Contains(filepath.ToSlash(path), "/subagents/")
 }
 
-func strName(v py.Value) string {
-	if v.K == py.Str {
-		return v.S
-	}
-	return ""
+// claudeReader reads the records of one transcript in order.
+type claudeReader struct {
+	*builder
+	sub        bool // a sub-agent's transcript
+	setup      *Setup
+	stepOf     map[string]int // message id -> step: one response is logged as a record per content block
+	callByID   map[string]int
+	compaction bool // the next response starts from a summary
+	events     []Event
+	lastModel  py.Value
+	lastShape  py.Value
+	otherSID   py.Value // the first session id a record that is no turn names
 }
 
 // ParseClaude reads one Claude Code transcript.
 func ParseClaude(path string) (*File, error) {
-	b := &builder{tool: "claude", path: path}
 	sub := IsSubagentPath(path)
+	r := &claudeReader{builder: &builder{tool: "claude", path: path}, sub: sub, setup: newSetup(),
+		stepOf: map[string]int{}, callByID: map[string]int{}}
 	var st Stats
-	seenMsg := map[string]int{}
-	callByID := map[string]int{}
-	compaction := false
-	var events []Event
-	var lastModel, lastShape, anySID py.Value
-	su := newSetup()
 	err := ReadLines(path, &st, func(o py.Value) {
-		b.line = st.line
-		if o.K != py.Obj {
-			st.NotObject++
-			return
-		}
-		typ := o.Get("type")
-		ts := o.Get("timestamp")
-		if typ.K == py.Str && !claudeTypes[typ.S] {
+		r.line = st.line
+		if typ := o.Get("type"); typ.K == py.Str && !claudeTypes[typ.S] {
 			st.unknown("claude:" + typ.S)
 		}
-		// events that can precede a cache rewrite (cache_causes.claude_events: every line with a timestamp)
-		if ts.Truthy() {
-			et := tsOf(ts)
-			switch {
-			case isStr(typ, "api-request-shape"):
-				h := o.Get("shapeHash")
-				if !lastShape.IsNull() && !Equal(h, lastShape) {
-					events = append(events, Event{et, "shape_change"}) // system prompt / tool list changed
-				}
-				lastShape = h
-			case isStr(typ, "assistant"):
-				mdl := o.Get("message").Get("model")
-				if mdl.Truthy() && !isStr(mdl, "<synthetic>") {
-					if !lastModel.IsNull() && !Equal(mdl, lastModel) {
-						events = append(events, Event{et, "model_change"})
-					}
-					lastModel = mdl
-				}
-			case isStr(typ, "user") && isStr(o.Get("origin").Get("kind"), "human"):
-				events = append(events, Event{et, "new_user_turn"})
-			}
-		}
-		// the session id comes from a turn: a metadata record may name another session (derived-from names its origin).
-		// A file whose turns name none takes the first one any record names, as before, so it is not left out.
-		if sid := o.Get("sessionId"); sid.Truthy() {
-			if inStrs(typ, "user", "assistant") {
-				if b.meta.sessionID.IsNull() {
-					b.meta.sessionID = sid
-				}
-			} else if anySID.IsNull() {
-				anySID = sid
-			}
-		}
-		if isStr(typ, "cost-state") {
-			b.meta.costUSD, b.meta.linesAdded = o.Get("totalCostUSD"), o.Get("totalLinesAdded")
-			return
-		}
-		if isStr(typ, "system") && isStr(o.Get("subtype"), "compact_boundary") {
-			b.meta.nCompactions++
-			compaction = true
-			return
-		}
-		if isStr(typ, "attachment") {
-			su.claudeAttachment(o.Get("attachment"), tsOf(ts))
-			if !sub {
-				b.claudeQueued(o.Get("attachment"), tsOf(ts))
-			}
-			return
-		}
-		if !inStrs(typ, "user", "assistant") {
-			return
-		}
-		if o.Get("cwd").Truthy() && !b.meta.cwd.Truthy() {
-			b.meta.cwd = o.Get("cwd")
-		}
-		b.meta.version = b.meta.version.Or(o.Get("version"))
-		b.meta.entrypoint = b.meta.entrypoint.Or(o.Get("entrypoint"))
-		b.ts(ts)
-		m := o.Get("message")
-		if isStr(typ, "assistant") {
-			mid := m.Get("id").Or(o.Get("uuid"))
-			b.acted()
-			if r := m.Get("stop_reason"); r.Truthy() && !inStrs(r, "tool_use", "pause_turn") {
-				b.working = false
-			}
-			b.meta.model = b.meta.model.Or(m.Get("model"))
-			mk := key(mid)
-			if _, seen := seenMsg[mk]; !seen && !isStr(m.Get("model"), "<synthetic>") {
-				u := m.Get("usage")
-				b.addStep(ts, orZero(u.Get("input_tokens")), orZero(u.Get("cache_read_input_tokens")), orZero(u.Get("cache_creation_input_tokens")),
-					orZero(u.Get("output_tokens")), orZero(u.Get("output_tokens_details").Get("thinking_tokens")), compaction)
-				compaction = false
-				st := &b.steps[len(b.steps)-1]
-				st.Model = FromValue(m.Get("model"))
-				st.MsgID = strName(m.Get("id"))
-				cc := u.Get("cache_creation")
-				st.CW5m, st.CW1h = orZero(cc.Get("ephemeral_5m_input_tokens")), orZero(cc.Get("ephemeral_1h_input_tokens"))
-				seenMsg[mk] = len(b.steps) - 1
-			}
-			step, ok := seenMsg[mk]
-			if !ok {
-				step = -1
-			}
-			content := m.Get("content")
-			if content.K != py.Arr {
-				return
-			}
-			for _, c := range content.A {
-				if c.K != py.Obj {
-					continue
-				}
-				if isStr(c.Get("type"), "text") && c.Get("text").Truthy() {
-					b.meta.hasFinalMsg = true
-				}
-				if !isStr(c.Get("type"), "tool_use") {
-					continue
-				}
-				nameV := c.Get("name")
-				name := strName(nameV)
-				inp := c.Get("input").Or(py.Value{K: py.Obj, O: &py.Object{}})
-				kind, target, path_ := "tool", FromValue(nameV), NS{}
-				switch {
-				case nameV.K == py.Str && claudeReadTools[name]:
-					pv := inp.Get("file_path").Or(inp.Get("notebook_path"))
-					path_ = FromValue(pv)
-					kind, target = "read", Some("read:"+py.PyStr(pv)+":"+py.PyStr(inp.Get("offset"))+":"+py.PyStr(inp.Get("limit")))
-				case nameV.K == py.Str && claudeEditTools[name]:
-					pv := inp.Get("file_path").Or(inp.Get("notebook_path"))
-					path_ = FromValue(pv)
-					kind, target = "edit", Some("edit:"+py.PyStr(pv))
-				case name == "Bash" && nameV.K == py.Str:
-					cmdV := inp.Get("command")
-					if !inp.Has("command") {
-						cmdV = py.String("")
-					}
-					cmd := py.PyStr(cmdV)
-					kind = "exec"
-					if strings.Contains(cmd, "git commit") {
-						kind = "commit"
-					}
-					target = Some("cmd:" + H(cmd))
-					if mm := claudeRead.FindStringSubmatch(cmd); mm != nil {
-						kind, path_, target = "read", Some(mm[1]), Some("read:"+H(cmd))
-					}
-				case nameV.K == py.Str && claudeSearchTools[name]:
-					kind, target = "search", Some("search:"+callKey(inp))
-				case name == "Skill" && nameV.K == py.Str:
-					su.skillUse(inp)
-				case inStrs(nameV, "Agent", "Task", "SendMessage"):
-					kind = "agent"
-				case nameV.K == py.Str && strings.HasPrefix(name, "mcp__"):
-					kind, target = "mcp", Some("mcp:"+callKey(inp))
-				}
-				ci := b.addCall(Call{TS: tsOf(ts), CallID: FromValue(c.Get("id")), Name: FromValue(nameV), Kind: kind, Target: target,
-					Path: path_, InChars: py.Len(py.Dumps(inp))}, step)
-				callByID[key(c.Get("id"))] = ci
-			}
-			return
-		}
-		// user line
-		content := m.Get("content")
-		if content.K == py.Arr {
-			hasResult := false
-			for _, c := range content.A {
-				if c.K == py.Obj && isStr(c.Get("type"), "tool_result") {
-					hasResult = true
-					break
-				}
-			}
-			if hasResult {
-				for _, c := range content.A {
-					if !(c.K == py.Obj && isStr(c.Get("type"), "tool_result")) {
-						continue
-					}
-					ci, ok := callByID[key(c.Get("tool_use_id"))]
-					step := b.lastStep()
-					if ok && b.calls[ci].Step >= 0 {
-						step = b.calls[ci].Step
-					}
-					if blocks := c.Get("content"); blocks.K == py.Arr {
-						for _, x := range blocks.A {
-							if im, ok := claudeImage(x, tsOf(ts), step); ok {
-								b.images = append(b.images, im)
-							}
-						}
-					}
-					if !ok {
-						continue
-					}
-					text := outText(c.Get("content"))
-					call := &b.calls[ci]
-					call.OutChars = py.Len(text)
-					call.Failed = TriOf(c.Get("is_error").Truthy())
-					if call.Kind == "commit" {
-						n := len(b.commits)
-						b.addCommits(text, ts, FromValue(o.Get("cwd")))
-						for i := n; i < len(b.commits); i++ {
-							b.commits[i].Step = call.Step
-						}
-					}
-				}
-				return
-			}
-		}
-		if content.K == py.Arr && !o.Get("isCompactSummary").Truthy() { // an image pasted into a message
-			for _, x := range content.A {
-				if im, ok := claudeImage(x, tsOf(ts), b.lastStep()); ok {
-					b.images = append(b.images, im)
-				}
-			}
-		}
-		if content.K != py.Str && content.K != py.Arr {
-			return
-		}
-		text := claudeText(content)
-		s := py.LStrip(text)
-		// a typed skill counts wherever it is logged: a meta record (Claude desktop), a sub-agent, a scheduled prompt,
-		// in any text block (an opened-file note may come first)
-		if !o.Get("isCompactSummary").Truthy() {
-			if content.K == py.Arr {
-				for _, c := range content.A {
-					if c.K == py.Obj && isStr(c.Get("type"), "text") {
-						su.typedUse(py.LStrip(py.PyStr(c.Get("text"))))
-					}
-				}
-			} else {
-				su.typedUse(s)
-			}
-		}
-		origin := o.Get("origin").Get("kind")
-		if !sub && s != "" && claudeProgram(origin, s) {
-			b.program(tsOf(ts), text)
-			return
-		}
-		if o.Get("isMeta").Truthy() || sub || o.Get("isCompactSummary").Truthy() {
-			return
-		}
-		if inStrs(o.Get("promptSource"), "typed", "suggestion_accepted", "queued") {
-			b.meta.typedPrompts++
-		}
-		if origin.Truthy() && !isStr(origin, "human") {
-			return
-		}
-		if strings.HasPrefix(s, "[Request interrupted by user") {
-			b.meta.nAborted++
-			b.turn(Turn{TS: tsOf(ts), Kind: "interrupt"})
-			return
-		}
-		if strings.HasPrefix(s, "<local-command-stdout>") || strings.HasPrefix(s, "<local-command-stderr>") {
-			b.localCommand()
-		}
-		if s == "" || strings.HasPrefix(s, "<local-command") || strings.HasPrefix(s, "<system-reminder>") || strings.HasPrefix(s, "<task-notification") ||
-			strings.HasPrefix(s, "Caveat:") || strings.HasPrefix(s, "<command-stdout") {
-			return
-		}
-		kind := "human"
-		if strings.HasPrefix(s, "<command-name>") {
-			kind = "slash"
-		}
-		if b.queued[strName(o.Get("uuid"))] { // it counts where it came first
-			b.turns = append(b.turns, Turn{TS: tsOf(ts), Kind: kind, Text: text, Line: b.line, Noted: true})
-			b.working = true // it is handed over now
-			return
-		}
-		b.turn(Turn{TS: tsOf(ts), Kind: kind, Text: text})
-		if isStr(o.Get("permissionMode"), "plan") {
-			b.note(Note{TS: tsOf(ts), Kind: NotePlan})
-		}
+		r.record(o)
 	})
 	if err != nil {
 		return nil, err
 	}
-	if b.meta.sessionID.IsNull() {
-		b.meta.sessionID = anySID
+	if !r.th.SessionID.OK {
+		r.th.SessionID = FromValue(r.otherSID)
 	}
+	r.th.Source = Some("user")
 	if sub {
-		b.meta.source = py.String("subagent")
-		b.meta.parentID = b.meta.sessionID
-	} else {
-		b.meta.source = py.String("user")
+		r.th.Source, r.th.ParentID = Some("subagent"), r.th.SessionID
 	}
-	f := b.finish()
-	f.Events = events
+	f := r.finish()
+	f.Events = r.events
 	f.Stats = st
-	if sub { // a sub-agent's listing and files are its parent's; only its skill use counts
-		su = &Setup{SkillsAt: NaT, InstrAt: NaT, AgentsAt: NaT, SkillUses: su.SkillUses}
-	}
-	if !su.Empty() {
-		f.Setup = su
-	}
+	f.setSetup(r.setup, sub)
 	return f, nil
 }
 
-func textOrEmpty(v py.Value, has bool) string {
-	if !has {
-		return ""
+func (r *claudeReader) record(o py.Value) {
+	typ, ts := o.Get("type"), tsOf(o.Get("timestamp"))
+	isTurn := inStrs(typ, "user", "assistant")
+	if o.Get("timestamp").Truthy() {
+		r.cacheEvent(o, ts)
 	}
-	return py.PyStr(v)
+	r.sessionID(o.Get("sessionId"), isTurn)
+	switch typ.S {
+	case "system":
+		if o.Get("subtype").S == "compact_boundary" {
+			r.compaction = true
+		}
+	case "attachment":
+		r.setup.claudeAttachment(o.Get("attachment"), ts)
+		if !r.sub {
+			r.claudeQueued(o.Get("attachment"), ts)
+		}
+	}
+	if !isTurn {
+		return
+	}
+	if o.Get("cwd").Truthy() {
+		r.th.Cwd.fill(o.Get("cwd"))
+	}
+	r.th.Version.fill(o.Get("version"))
+	r.th.Entrypoint.fill(o.Get("entrypoint"))
+	r.span(o.Get("timestamp"))
+	if typ.S == "assistant" {
+		r.assistant(o, ts)
+		return
+	}
+	content := o.Get("message").Get("content")
+	if !r.toolResults(o, content, ts) && (content.K == py.Str || content.K == py.Arr) {
+		r.userMessage(o, content, ts)
+	}
+}
+
+// cacheEvent notes what can precede a cache rewrite.
+func (r *claudeReader) cacheEvent(o py.Value, ts int64) {
+	switch o.Get("type").S {
+	case "api-request-shape": // of the system prompt and the tool list
+		h := o.Get("shapeHash")
+		if !r.lastShape.IsNull() && !equal(h, r.lastShape) {
+			r.events = append(r.events, Event{ts, "shape_change"})
+		}
+		r.lastShape = h
+	case "assistant":
+		m := o.Get("message").Get("model")
+		if !m.Truthy() || m.S == "<synthetic>" {
+			return
+		}
+		if !r.lastModel.IsNull() && !equal(m, r.lastModel) {
+			r.events = append(r.events, Event{ts, "model_change"})
+		}
+		r.lastModel = m
+	case "user":
+		if o.Get("origin").Get("kind").S == "human" {
+			r.events = append(r.events, Event{ts, "new_user_turn"})
+		}
+	}
+}
+
+// sessionID takes the session's id from its first turn: a metadata record may name another session (derived-from names
+// its origin). A file whose turns name none takes the first one any record names, so it is not left out.
+func (r *claudeReader) sessionID(id py.Value, isTurn bool) {
+	if !id.Truthy() {
+		return
+	}
+	if !isTurn {
+		r.otherSID = r.otherSID.Or(id)
+	} else if !r.th.SessionID.OK {
+		r.th.SessionID = FromValue(id)
+	}
+}
+
+// assistant reads one record of a response: its usage, its text and the tool calls in it.
+func (r *claudeReader) assistant(o py.Value, ts int64) {
+	m := o.Get("message")
+	r.acted()
+	if why := m.Get("stop_reason"); why.Truthy() && !inStrs(why, "tool_use", "pause_turn") {
+		r.working = false
+	}
+	r.th.Model.fill(m.Get("model"))
+	step := r.response(m, py.Repr(m.Get("id").Or(o.Get("uuid"))), ts)
+	for _, c := range m.Get("content").A {
+		if c.Get("type").S == "tool_use" {
+			r.callByID[py.Repr(c.Get("id"))] = r.addCall(claudeCall(c, ts), step)
+			if c.Get("name").S == "Skill" {
+				r.setup.skillUse(c.Get("input"))
+			}
+		}
+	}
+}
+
+// response is the step of the response with this id, added when its first record is read; -1 for a message Claude
+// Code wrote itself.
+func (r *claudeReader) response(m py.Value, id string, ts int64) int {
+	if step, seen := r.stepOf[id]; seen {
+		return step
+	}
+	if m.Get("model").S == "<synthetic>" {
+		return -1
+	}
+	u := m.Get("usage")
+	written := u.Get("cache_creation")
+	r.addStep(Step{
+		TS: ts, Model: FromValue(m.Get("model")), MsgID: m.Get("id").S, AfterCompaction: r.compaction,
+		Uncached:   tokenCount(u.Get("input_tokens")),
+		Cached:     tokenCount(u.Get("cache_read_input_tokens")),
+		CacheWrite: tokenCount(u.Get("cache_creation_input_tokens")),
+		CW5m:       tokenCount(written.Get("ephemeral_5m_input_tokens")),
+		CW1h:       tokenCount(written.Get("ephemeral_1h_input_tokens")),
+		Output:     tokenCount(u.Get("output_tokens")),
+	})
+	r.compaction = false
+	r.stepOf[id] = r.lastStep()
+	return r.lastStep()
+}
+
+// toolResults gives the results in a user record to their calls and says whether there were any.
+func (r *claudeReader) toolResults(o, content py.Value, ts int64) bool {
+	found := false
+	for _, c := range content.A {
+		if c.Get("type").S != "tool_result" {
+			continue
+		}
+		found = true
+		ci, ok := r.callByID[py.Repr(c.Get("tool_use_id"))]
+		if !ok {
+			r.claudeImages(c.Get("content"), r.lastStep())
+			continue
+		}
+		call := &r.calls[ci]
+		step := call.Step
+		if step < 0 {
+			step = r.lastStep()
+		}
+		r.claudeImages(c.Get("content"), step)
+		text := outText(c.Get("content"))
+		call.OutChars = py.Len(text)
+		call.Failed = TriOf(c.Get("is_error").Truthy())
+	}
+	return found
+}
+
+// userMessage reads a user record without tool results: the user's words, a program's message, or what Claude Code
+// put in itself.
+func (r *claudeReader) userMessage(o, content py.Value, ts int64) {
+	text := claudeText(content)
+	s := py.LStrip(text)
+	summary := o.Get("isCompactSummary").Truthy()
+	if !summary {
+		r.claudeImages(content, r.lastStep()) // pasted into the message
+		r.typedSkills(content)
+	}
+	origin := o.Get("origin").Get("kind")
+	if !r.sub && s != "" && claudeProgram(origin, s) {
+		r.program(ts, text)
+		return
+	}
+	if o.Get("isMeta").Truthy() || r.sub || summary {
+		return
+	}
+	if inStrs(o.Get("promptSource"), "typed", "suggestion_accepted", "queued") {
+		r.th.TypedPrompts++
+	}
+	if origin.Truthy() && origin.S != "human" {
+		return
+	}
+	starts := func(prefixes ...string) bool {
+		return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(s, p) })
+	}
+	if starts("[Request interrupted by user") {
+		r.turn(Turn{TS: ts, Kind: "interrupt"})
+		return
+	}
+	if starts("<local-command-stdout>", "<local-command-stderr>") {
+		r.localCommand()
+	}
+	if s == "" || starts("<local-command", "<system-reminder>", "<task-notification", "Caveat:", "<command-stdout") {
+		return
+	}
+	t := Turn{TS: ts, Kind: "human", Text: text, Line: r.line}
+	if starts("<command-name>") {
+		t.Kind = "slash"
+	}
+	if r.queued[o.Get("uuid").S] { // it counts where it came first
+		t.Noted = true
+		r.turns = append(r.turns, t)
+		r.working = true // it is handed over now
+		return
+	}
+	r.turn(t)
+	if o.Get("permissionMode").S == "plan" {
+		r.note(Note{TS: ts, Kind: NotePlan})
+	}
+}
+
+// typedSkills counts a typed skill wherever it is logged: a meta record (Claude desktop), a sub-agent, a scheduled
+// prompt, in any text block (an opened-file note may come first).
+func (r *claudeReader) typedSkills(content py.Value) {
+	r.setup.typedUse(content.S)
+	for _, c := range content.A {
+		if c.Get("type").S == "text" {
+			r.setup.typedUse(textOf(c.Get("text")))
+		}
+	}
+}
+
+// claudeCall reads one tool_use block.
+func claudeCall(c py.Value, ts int64) Call {
+	name, inp := c.Get("name"), c.Get("input").Or(emptyObj)
+	call := Call{TS: ts, CallID: FromValue(c.Get("id")), Name: FromValue(name), Kind: "tool", Target: FromValue(name)}
+	file := inp.Get("file_path").Or(inp.Get("notebook_path"))
+	switch n := name.S; {
+	case claudeReadTools[n]:
+		call.Kind, call.Path = "read", FromValue(file)
+		call.Target = Some("read:" + py.PyStr(file) + ":" + py.PyStr(inp.Get("offset")) + ":" + py.PyStr(inp.Get("limit")))
+	case claudeEditTools[n]:
+		call.Kind, call.Path, call.Target = "edit", FromValue(file), Some("edit:"+py.PyStr(file))
+	case n == "Bash":
+		cmd := textOf(inp.Get("command"))
+		call.Kind, call.Target = "exec", Some("cmd:"+H(cmd))
+		if strings.Contains(cmd, "git commit") {
+			call.Kind = "commit"
+		}
+		if m := claudeRead.FindStringSubmatch(cmd); m != nil {
+			call.Kind, call.Path, call.Target = "read", Some(m[1]), Some("read:"+H(cmd))
+		}
+	case claudeSearchTools[n]:
+		call.Kind, call.Target = "search", Some("search:"+callKey(inp))
+	case inStrs(name, "Agent", "Task", "SendMessage"):
+		call.Kind = "agent"
+	case strings.HasPrefix(n, "mcp__"):
+		call.Kind, call.Target = "mcp", Some("mcp:"+callKey(inp))
+	}
+	return call
+}
+
+func (b *builder) claudeImages(blocks py.Value, step int) {
+	for _, x := range blocks.A {
+		if im, ok := claudeImage(x, step); ok {
+			b.images = append(b.images, im)
+		}
+	}
 }

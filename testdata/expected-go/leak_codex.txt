@@ -1,0 +1,43 @@
+Leak check · 2025-12-21 09:00 – 2026-01-20 09:00 +0900 (local time) · Codex only
+Amounts are USD at the providers' API list prices (price table read 2026-12-23; `agent-leeway prices` shows it). A subscription is not billed per token: read them as list-price equivalents.
+Only responses inside the window are counted; a session that began earlier contributes only its in-window part.
+Spend in this window $0.71 (Codex $0.71); mechanical leak $0.22 (31.0%)
+
+By habit
+  - Switching model, reasoning effort or tools mid-session: 3 times, $0.14 (per $100 of spend 19.80)
+      Where: Fri 86% · 18-24h 86% · project proyecto 86% (largest share by amount)
+      Change: Pick model, reasoning effort, MCP servers and tools when the session starts; switch in a new session.
+  - Letting the agent repeat or retry the same command: 6 times, $0.06 (per $100 of spend 8.16)
+      Where: Sun 62% · 06-12h 58% · project 코덱스 62% (largest share by amount)
+      Change: The rule to have is "Stop and report the cause after two failures in a row, or before running the same command a third time unchanged." Add it to CLAUDE.md / AGENTS.md if the file does not have it yet; if it does, enforce it with a hook. Prefer completion signals over polling.
+  - Resuming the same session after a long break: 2 times, $0.01 (per $100 of spend 1.31)
+      Where: Sun 100% · 12-18h 92% · project 코덱스 92% (largest share by amount)
+      Change: After a gap longer than the cache lifetime (Claude Code: 5 min or 1 h, Codex: 30 min), leave a summary and start a new session.
+  - Not telling the agent where the key files are (it re-reads them): 1 times, $0.01 (per $100 of spend 1.64)
+      Where: Sun 100% · 06-12h 100% · project 코덱스 100% (largest share by amount)
+      Change: Put the key file locations and layout in the first request or in your instructions file.
+  - Letting long logs and outputs into the context whole: 1 times, $0.00 (per $100 of spend 0.37)
+      Where: Fri 100% · 18-24h 100% · project proyecto 100% (largest share by amount)
+      Change: Ask the agent to read only the tail or a summary of test and build logs.
+
+By cause (detail)
+  $     0.01       2x  Cache expired (resumed after a long break)
+  $     0.14       3x  Cache rewritten mid-session (after a model/settings/tool change)
+  $     0.00       0x  Cache rewritten mid-session (cause unknown)
+  $     0.04       4x  Same command repeated (3rd run onward)
+  $     0.02       2x  Consecutive failures
+  $     0.01       1x  Unchanged file read again
+  $     0.00       1x  Oversized tool output (over 10k tokens)
+  $     0.00       0x  Screenshots left in the conversation
+
+For reference (not counted as leak)
+  - Sub-agents spent $0.10 (14% of spend). That is the cost of delegating, not a leak.
+  - Small cache shortfalls $0.00 (4 responses, under 20% of the previous context): cache-block granularity, nothing to fix.
+  - Origin unclear for 1 sessions ($0.04 of spend): counted as direct conversations; settings.json "origin" can classify their launcher.
+  - Assumed price: 10 responses (40.6% of tokens) of model gpt-5-codex have no row in the price table and were priced like gpt-6.2-astra.
+
+Sessions with the largest leak (in-window activity dates and amounts)
+  - 2026-01-16 Codex proyecto: leak $0.15 / spend $0.40 - rewrite after a change $0.12, repeated command $0.01
+  - 2026-01-11 [direct+automation 14%] Codex 코덱스: leak $0.08 / spend $0.23 - repeated command $0.02, rewrite after a change $0.02, re-read $0.01
+
+Session keys are in the --json output. Tags: [automation] = most of the session's leak came from automation runs; [direct+automation N%] = N% of it did.

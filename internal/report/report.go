@@ -15,10 +15,9 @@ import (
 // Build renders the story as Markdown and HTML (the language is the model's).
 func Build(s *Story) (md, html string) { return s.Markdown(), s.HTML() }
 
-// Write saves both files as report-<local time>.md/.html (UTF-8, no BOM), readable only by the user (they
-// quote the user's own prompts). An existing name gets a numeric suffix; nothing is overwritten and a link
-// planted at the name is not followed. Each file is written whole to a temporary file first and then renamed onto
-// its name, so a write that fails (a full disk) leaves neither a half-written report nor its temporary file.
+// Write saves both files as report-<local time>.md/.html, readable only by the user (they quote the user's own prompts).
+// An existing name gets a numeric suffix; nothing is overwritten and a link planted at the name is not followed. A write
+// that fails (a full disk) leaves neither a half-written report nor a temporary file.
 func Write(mdText, htmlText, dir string, now time.Time) (string, string, error) {
 	if dir == "" {
 		dir = config.ReportDir()
@@ -43,8 +42,8 @@ func Write(mdText, htmlText, dir string, now time.Time) (string, string, error) 
 			name = fmt.Sprintf("%s-%d", stem, i)
 		}
 		pm, ph := filepath.Join(dir, name+".md"), filepath.Join(dir, name+".html")
-		// the names are claimed with empty files of our own (O_EXCL: nothing existing, no planted link), then the
-		// written files are renamed over them (a rename replaces a name, it does not follow a link put there since)
+		// the names are claimed with empty files of our own (O_EXCL), then the written files are renamed over them (a rename
+		// replaces a name, it does not follow a link put there since)
 		if err := claim(pm); os.IsExist(err) {
 			continue
 		} else if err != nil {

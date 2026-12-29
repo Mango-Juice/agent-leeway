@@ -26,27 +26,8 @@ func setupItems(o *driftOpts, tb *pipeline.Tables, chosen []drift.Selected, sinc
 		sel[s.Key] = s.Project
 	}
 	agy := agySetup(tb, chosen, now)
-	// skill uses count from every log file of the tool active in the window (automations, sub-agent threads, other
-	// projects): calling a used skill unused is the costly mistake, so uses are counted wide; the sessions that count
-	// toward the list stay the report's
-	from, to := since.UnixNano(), windowEnd(now).UnixNano()
-	useBy := map[string]report.SkillUse{}
-	add := func(m *map[string]int, from map[string]int) {
-		for k, n := range from {
-			if *m == nil {
-				*m = map[string]int{}
-			}
-			(*m)[k] += n
-		}
-	}
 	var obs []report.SetupObs
 	for _, r := range tb.Setups {
-		if (o.tool == "" || o.tool == r.Tool) && r.End >= from && r.Start <= to {
-			u := useBy[r.Tool]
-			add(&u.Named, r.Setup.SkillUses)
-			add(&u.Mentions, r.Setup.SkillMentions)
-			useBy[r.Tool] = u
-		}
 		proj, ok := sel[r.Key.S]
 		if !r.Key.OK || !ok {
 			continue
@@ -68,18 +49,42 @@ func setupItems(o *driftOpts, tb *pipeline.Tables, chosen []drift.Selected, sinc
 		},
 		AgentsLimit: config.CodexDocMaxBytes(),
 		Home:        config.Home(),
-		Uses:        useBy["claude"].Named,
-		UseBy:       useBy,
+		Uses:        skillUses(tb, o.tool, since, now),
 		Days:        int(math.Round(now.Sub(since).Hours() / 24)),
 		Now:         now,
 	}), agy...)
 }
 
+// skillUses are the skill uses of each tool (tool: "" = all) from every log file active in the window: automations,
+// sub-agent threads and other projects too. Calling a used skill unused is the costly mistake, so uses are counted wide.
+func skillUses(tb *pipeline.Tables, tool string, since, now time.Time) map[string]report.SkillUse {
+	add := func(to, from map[string]int) {
+		for k, n := range from {
+			to[k] += n
+		}
+	}
+	uses := map[string]report.SkillUse{}
+	for _, r := range tb.Setups {
+		if tool != "" && r.Tool != tool || r.End < since.UnixNano() || r.Start > now.UnixNano() {
+			continue
+		}
+		u, ok := uses[r.Tool]
+		if !ok {
+			u = report.SkillUse{Named: map[string]int{}, Mentions: map[string]int{}}
+			uses[r.Tool] = u
+		}
+		add(u.Named, r.Setup.SkillUses)
+		add(u.Mentions, r.Setup.SkillMentions)
+	}
+	return uses
+}
+
 // agySetup are the Antigravity CLI rows: the rule files of each project's workspace folder, read now. The folder is
 // the workspace agy stored for the project's newest chosen session (in its conversation database); a working folder
 // guessed from the commands a conversation ran is not used, as agy reads no rules below the folder it started in. A
-// project whose stored workspace is unknown or gone is passed over for its sessions before, newest first, until one is known; with none known it is left out. With no agy
-// session in the report (none logged, "agy": false, --tool) nothing is read, the personal files included.
+// project whose stored workspace is unknown or gone is passed over for its sessions before, newest first, until one is
+// known; with none known it is left out. With no agy session in the report (none logged, "agy": false, --tool) nothing
+// is read, the personal files included.
 func agySetup(tb *pipeline.Tables, chosen []drift.Selected, now time.Time) []report.SetupItem {
 	file := map[string]string{} // session key -> its own transcript (not a sub-agent's)
 	for _, x := range tb.Threads {

@@ -1,276 +1,111 @@
 package py
 
 import (
-	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 )
 
-// Format is Python's str.format(**args) for the message templates: "{name}" and "{name:spec}" with the
-// format-spec mini language ([[fill]align][sign][0][width][,|_][.precision][type]; types d, f, %, s or none),
-// and "{{" / "}}" escapes. Values may be int, int64, float64, string, bool or Value.
+var fieldRE = regexp.MustCompile(`\{\{|\}\}|\{[^}]*\}`)
+
+// Format is Python's str.format(**args) for the message templates: "{name}", "{name:spec}" (see FormatValue), and
+// the escapes "{{" and "}}".
 func Format(tmpl string, args map[string]any) string {
-	var b strings.Builder
-	for i := 0; i < len(tmpl); {
-		c := tmpl[i]
-		if c == '{' {
-			if i+1 < len(tmpl) && tmpl[i+1] == '{' {
-				b.WriteByte('{')
-				i += 2
-				continue
-			}
-			j := strings.IndexByte(tmpl[i:], '}')
-			if j < 0 {
-				panic("format: unclosed field in " + tmpl)
-			}
-			field := tmpl[i+1 : i+j]
-			name, spec, _ := strings.Cut(field, ":")
-			v, ok := args[name]
-			if !ok {
-				panic("format: missing argument " + name + " for " + tmpl)
-			}
-			b.WriteString(FormatValue(v, spec))
-			i += j + 1
-			continue
+	return fieldRE.ReplaceAllStringFunc(tmpl, func(field string) string {
+		if field == "{{" || field == "}}" {
+			return field[:1]
 		}
-		if c == '}' && i+1 < len(tmpl) && tmpl[i+1] == '}' {
-			b.WriteByte('}')
-			i += 2
-			continue
+		name, spec, _ := strings.Cut(field[1:len(field)-1], ":")
+		v, ok := args[name]
+		if !ok {
+			panic("format: missing argument " + name + " for " + tmpl)
 		}
-		b.WriteByte(c)
-		i++
-	}
-	return b.String()
+		return FormatValue(v, spec)
+	})
 }
 
-type spec struct {
-	fill     rune
-	align    byte
-	sign     byte
-	zero     bool
-	width    int
-	group    byte
-	prec     int
-	typ      byte
-	hasAlign bool
-}
+// specRE is the part of the format-spec language the templates use: [>][+][width][,][.precision][d|f|%].
+var specRE = regexp.MustCompile(`^(>?)(\+?)(\d*)(,?)(?:\.(\d+))?([df%]?)$`)
 
-func parseSpec(s string) spec {
-	sp := spec{fill: ' ', prec: -1}
-	r := []rune(s)
-	i := 0
-	isAlign := func(c rune) bool { return c == '<' || c == '>' || c == '=' || c == '^' }
-	if len(r) >= 2 && isAlign(r[1]) {
-		sp.fill, sp.align, sp.hasAlign = r[0], byte(r[1]), true
-		i = 2
-	} else if len(r) >= 1 && isAlign(r[0]) {
-		sp.align, sp.hasAlign = byte(r[0]), true
-		i = 1
+// FormatValue is format(v, spec) for an int, int64, float64, string or Value.
+func FormatValue(v any, spec string) string {
+	m := specRE.FindStringSubmatch(spec)
+	if m == nil {
+		panic("format: unsupported spec " + spec)
 	}
-	if i < len(r) && (r[i] == '+' || r[i] == '-' || r[i] == ' ') {
-		sp.sign = byte(r[i])
-		i++
-	}
-	if i < len(r) && r[i] == '#' {
-		i++
-	}
-	if i < len(r) && r[i] == '0' {
-		sp.zero = true
-		i++
-	}
-	st := i
-	for i < len(r) && r[i] >= '0' && r[i] <= '9' {
-		i++
-	}
-	if i > st {
-		sp.width, _ = strconv.Atoi(string(r[st:i]))
-	}
-	if i < len(r) && (r[i] == ',' || r[i] == '_') {
-		sp.group = byte(r[i])
-		i++
-	}
-	if i < len(r) && r[i] == '.' {
-		i++
-		st = i
-		for i < len(r) && r[i] >= '0' && r[i] <= '9' {
-			i++
-		}
-		sp.prec, _ = strconv.Atoi(string(r[st:i]))
-	}
-	if i < len(r) {
-		sp.typ = byte(r[i])
-	}
-	return sp
-}
-
-// FormatValue is format(v, spec).
-func FormatValue(v any, specText string) string {
-	sp := parseSpec(specText)
+	var s string
+	right := m[1] != ""
 	switch x := v.(type) {
 	case Value:
-		switch x.K {
-		case Int:
-			if x.Big == "" {
-				return FormatValue(x.I, specText)
-			}
-		case Float:
-			return FormatValue(x.F, specText)
-		case Str:
-			return FormatValue(x.S, specText)
-		case Bool:
-			return FormatValue(x.B, specText)
+		switch {
+		case x.K == Int && x.Big == "":
+			return FormatValue(x.I, spec)
+		case x.K == Float:
+			return FormatValue(x.F, spec)
+		case x.K == Str:
+			return FormatValue(x.S, spec)
 		}
-		return pad(PyStr(x), sp, '<')
+		s = PyStr(x)
 	case string:
-		s := x
-		if sp.prec >= 0 {
-			s = Head(s, sp.prec)
+		s = x
+		if m[5] != "" {
+			n, _ := strconv.Atoi(m[5])
+			s = Head(s, n)
 		}
-		return pad(s, sp, '<')
-	case bool:
-		if specText == "" {
-			if x {
-				return "True"
-			}
-			return "False"
-		}
-		if x {
-			return FormatValue(int64(1), specText)
-		}
-		return FormatValue(int64(0), specText)
 	case int:
-		return FormatValue(int64(x), specText)
+		return FormatValue(int64(x), spec)
 	case int64:
-		if sp.typ == 'f' || sp.typ == '%' || sp.typ == 'e' || sp.typ == 'g' {
-			return FormatValue(float64(x), specText)
+		if m[6] == "f" || m[6] == "%" {
+			return FormatValue(float64(x), spec)
 		}
-		neg := x < 0
-		u := x
-		if neg {
-			u = -x
-		}
-		digits := group(strconv.FormatInt(u, 10), sp.group)
-		return number(digits, neg, sp)
+		s, right = signGroup(strconv.FormatInt(x, 10), m[2], m[4]), true
 	case float64:
-		var body string
-		neg := math.Signbit(x) && !math.IsNaN(x)
-		a := math.Abs(x)
-		switch sp.typ {
-		case 'f', 'F':
-			p := sp.prec
-			if p < 0 {
-				p = 6
-			}
-			body = fixed(a, p, sp.group)
-		case '%':
-			p := sp.prec
-			if p < 0 {
-				p = 6
-			}
-			body = fixed(a*100, p, sp.group) + "%"
-		case 0:
-			if sp.prec >= 0 {
-				panic("format: general float format with precision is not used")
-			}
-			body = FloatRepr(a, false)
-			if sp.group != 0 {
-				ip, fp, _ := strings.Cut(body, ".")
-				body = group(ip, sp.group) + "." + fp
-			}
-		default:
-			panic(fmt.Sprintf("format: float type %q not supported", sp.typ))
-		}
-		return number(body, neg, sp)
-	}
-	panic(fmt.Sprintf("format: unsupported value %T", v))
-}
-
-func fixed(a float64, prec int, g byte) string {
-	if math.IsInf(a, 0) {
-		return "inf"
-	}
-	if math.IsNaN(a) {
-		return "nan"
-	}
-	s := strconv.FormatFloat(a, 'f', prec, 64)
-	if g == 0 {
-		return s
-	}
-	ip, fp, has := strings.Cut(s, ".")
-	if has {
-		return group(ip, g) + "." + fp
-	}
-	return group(ip, g)
-}
-
-func group(digits string, g byte) string {
-	if g == 0 || len(digits) <= 3 {
-		return digits
-	}
-	var b strings.Builder
-	first := len(digits) % 3
-	if first > 0 {
-		b.WriteString(digits[:first])
-	}
-	for i := first; i < len(digits); i += 3 {
-		if b.Len() > 0 {
-			b.WriteByte(g)
-		}
-		b.WriteString(digits[i : i+3])
-	}
-	return b.String()
-}
-
-func number(body string, neg bool, sp spec) string {
-	sign := ""
-	if neg {
-		sign = "-"
-	} else if sp.sign == '+' {
-		sign = "+"
-	} else if sp.sign == ' ' {
-		sign = " "
-	}
-	if sp.zero && !sp.hasAlign {
-		sp.fill, sp.align, sp.hasAlign = '0', '=', true
-	}
-	if sp.align == '=' {
-		n := sp.width - Len(sign) - Len(body)
-		if n > 0 {
-			return sign + strings.Repeat(string(sp.fill), n) + body
-		}
-		return sign + body
-	}
-	return pad(sign+body, sp, '>')
-}
-
-func pad(s string, sp spec, def byte) string {
-	n := sp.width - Len(s)
-	if n <= 0 {
-		return s
-	}
-	align := sp.align
-	if !sp.hasAlign {
-		align = def
-	}
-	f := string(sp.fill)
-	switch align {
-	case '<':
-		return s + strings.Repeat(f, n)
-	case '^':
-		l := n / 2
-		return strings.Repeat(f, l) + s + strings.Repeat(f, n-l)
+		s, right = signGroup(fixed(x, m[5], m[6]), m[2], m[4]), true
 	default:
-		return strings.Repeat(f, n) + s
+		panic("format: unsupported value for " + spec)
 	}
+	width, _ := strconv.Atoi(m[3])
+	fill := strings.Repeat(" ", max(width-Len(s), 0))
+	if right {
+		return fill + s
+	}
+	return s + fill
+}
+
+func fixed(x float64, prec, typ string) string {
+	percent := ""
+	if typ == "%" {
+		x, percent = x*100, "%"
+	}
+	if typ == "" || math.IsNaN(x) || math.IsInf(x, 0) {
+		return FloatRepr(x, false) + percent
+	}
+	n, err := strconv.Atoi(prec)
+	if err != nil {
+		n = 6
+	}
+	return strconv.FormatFloat(x, 'f', n, 64) + percent
+}
+
+// signGroup adds a "+" (when plus is set) and thousands separators (when sep is set) to a number's text.
+func signGroup(num, plus, sep string) string {
+	sign, digits := plus, num
+	if num[0] == '-' {
+		sign, digits = "-", num[1:]
+	}
+	whole := strings.IndexFunc(digits, func(r rune) bool { return r < '0' || r > '9' })
+	if whole < 0 {
+		whole = len(digits)
+	}
+	for i := whole - 3; i > 0 && sep != ""; i -= 3 {
+		digits = digits[:i] + sep + digits[i:]
+	}
+	return sign + digits
 }
 
 // Round is Python's round(x, n) for floats (correctly rounded, ties to even on the exact binary value).
 func Round(x float64, n int) float64 {
-	if math.IsNaN(x) || math.IsInf(x, 0) {
-		return x
-	}
 	f, _ := strconv.ParseFloat(strconv.FormatFloat(x, 'f', n, 64), 64)
 	return f
 }

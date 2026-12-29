@@ -30,46 +30,34 @@ func TestInstallAndUninstallSkills(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
 	// a user's own skill of the same name is backed up, never lost
 	own := filepath.Join(home, ".agents", "skills", "agent-leeway", "SKILL.md")
-	_ = os.MkdirAll(filepath.Dir(own), 0o755)
-	_ = os.WriteFile(own, []byte("my own skill"), 0o644)
-	out, errs, rc := run(t, "install-skills", "--dry-run")
-	if rc != 0 || !strings.Contains(out, "backed up") {
-		t.Fatalf("dry run: %d %s %s", rc, out, errs)
+	writeFile(t, own, "my own skill")
+	if out, _ := mustRun(t, "install-skills", "--dry-run"); !strings.Contains(out, "backed up") {
+		t.Errorf("dry run: %s", out)
 	}
-	if b, _ := os.ReadFile(own); string(b) != "my own skill" {
+	if readFile(t, own) != "my own skill" {
 		t.Fatal("dry run changed a file")
 	}
-	if _, errs, rc = run(t, "install-skills"); rc != 0 {
-		t.Fatal(errs)
-	}
-	for _, p := range []string{filepath.Join(home, ".claude", "skills", "agent-leeway", "SKILL.md"), own} {
-		b, err := os.ReadFile(p)
-		if err != nil || !strings.Contains(string(b), "agent-leeway leak") || strings.Contains(string(b), "{{") {
-			t.Errorf("%s: %v", p, err)
+	mustRun(t, "install-skills")
+	folder := filepath.Join(home, ".claude", "skills", "agent-leeway")
+	for p, tool := range map[string]string{filepath.Join(folder, "SKILL.md"): "claude", own: "codex"} { // each copy judges its own tool's sessions
+		other := map[string]string{"claude": "codex", "codex": "claude"}[tool]
+		b := readFile(t, p)
+		if !strings.Contains(b, "agent-leeway leak") || strings.Contains(b, "{{") || !strings.Contains(b, "drift --yes --tool "+tool) || strings.Contains(b, "--tool "+other) || !strings.Contains(b, "--tool all") {
+			t.Errorf("%s:\n%s", p, b)
 		}
-	}
-	// each copy judges its own tool's sessions by default
-	cb, _ := os.ReadFile(filepath.Join(home, ".claude", "skills", "agent-leeway", "SKILL.md"))
-	xb, _ := os.ReadFile(own)
-	if !strings.Contains(string(cb), "drift --yes --tool claude") || strings.Contains(string(cb), "--tool codex") ||
-		!strings.Contains(string(xb), "drift --yes --tool codex") || strings.Contains(string(xb), "--tool claude") ||
-		!strings.Contains(string(cb), "--tool all") {
-		t.Error("the installed copies do not pass their own tool")
 	}
 	baks, _ := filepath.Glob(own + ".bak-*")
 	if len(baks) != 1 {
 		t.Errorf("backup: %v", baks)
 	}
-	if out, _, _ = run(t, "install-skills"); !strings.Contains(out, "already up to date") {
+	if out, _ := mustRun(t, "install-skills"); !strings.Contains(out, "already up to date") {
 		t.Errorf("reinstall: %s", out)
 	}
-	if _, errs, rc = run(t, "uninstall-skills"); rc != 0 {
-		t.Fatal(errs)
-	}
-	if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "agent-leeway")); !os.IsNotExist(err) {
+	mustRun(t, "uninstall-skills")
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
 		t.Error("skill folder left behind")
 	}
-	if b, _ := os.ReadFile(own); string(b) != "my own skill" {
+	if readFile(t, own) != "my own skill" {
 		t.Error("uninstall must put the user's own skill back")
 	}
 }
@@ -88,23 +76,8 @@ func TestSkillHasNoShellSpecificSyntax(t *testing.T) {
 
 // The published skill folder (for `npx skills add`) is the rendered template.
 func TestRepoSkillIsRendered(t *testing.T) {
-	b, err := os.ReadFile(repo("skills", "agent-leeway", "SKILL.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(b) != string(install.SkillFor(install.RepoCopy, "")) {
+	if readFile(t, repo("skills", "agent-leeway", "SKILL.md")) != string(install.SkillFor(install.RepoCopy, "")) {
 		t.Error("skills/agent-leeway/SKILL.md is stale: run `go run ./cmd/agent-leeway debug-write-skill`")
-	}
-}
-
-func TestSelfUpdateVersionOrder(t *testing.T) {
-	if printable("v1\x1b[31m.0\x07") != "v1[31m.0" {
-		t.Error("escape sequences from the server must not reach the terminal")
-	}
-	// a release build reports the tag without its "v"; a build without ldflags reports 0.1.0-dev
-	if !newer("v0.1.0", "0.1.0-dev") || newer("v0.1.0", "0.1.0") || newer("v0.0.9", "0.1.0-dev") ||
-		!newer("v0.2.0", "0.2.0-dev") || newer("v0.1.9", "0.2.0-dev") || newer("v0.2.0", "v0.2.0") || !newer("1.2.3.4", "1.2.3") {
-		t.Error("version order")
 	}
 }
 

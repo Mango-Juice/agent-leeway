@@ -6,14 +6,14 @@
 package main
 
 import (
-	"bufio"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/Mango-Juice/agent-leeway/internal/meta"
@@ -32,9 +32,8 @@ var archives = []string{"darwin_amd64.tar.gz", "darwin_arm64.tar.gz", "linux_amd
 // ParseChecksums reads "sha256  filename" lines and requires every archive.
 func ParseChecksums(text string) (map[string]string, error) {
 	sums := map[string]string{}
-	sc := bufio.NewScanner(strings.NewReader(text))
-	for sc.Scan() {
-		f := strings.Fields(sc.Text())
+	for l := range strings.Lines(text) {
+		f := strings.Fields(l)
 		if len(f) != 2 {
 			continue
 		}
@@ -44,27 +43,29 @@ func ParseChecksums(text string) (map[string]string, error) {
 		sums[f[1]] = f[0]
 	}
 	for _, a := range archives {
-		if _, ok := sums[meta.Repo+"_"+a]; !ok {
-			return nil, fmt.Errorf("checksums.txt has no %s_%s", meta.Repo, a)
+		if _, ok := sums[archive(a)]; !ok {
+			return nil, fmt.Errorf("checksums.txt has no %s", archive(a))
 		}
 	}
 	return sums, nil
 }
 
-func dl(tag, file string) string {
-	return meta.RepoURL() + "/releases/download/" + tag + "/" + file
+// archive is a release archive's file name.
+func archive(platform string) string { return meta.Repo + "_" + platform }
+
+// download is an archive's address in the release of this version.
+func download(version, platform string) string {
+	return meta.RepoURL() + "/releases/download/v" + version + "/" + archive(platform)
 }
 
 // Formula is the Homebrew formula text.
 func Formula(version string, sums map[string]string) string {
-	tag := "v" + version
-	file := func(a string) string { return meta.Repo + "_" + a }
 	block := func(osName string) string {
 		var b strings.Builder
 		fmt.Fprintf(&b, "  on_%s do\n", map[string]string{"darwin": "macos", "linux": "linux"}[osName])
 		for _, cpu := range []struct{ on, arch string }{{"arm", "arm64"}, {"intel", "amd64"}} {
 			a := osName + "_" + cpu.arch + ".tar.gz"
-			fmt.Fprintf(&b, "    on_%s do\n      url \"%s\"\n      sha256 \"%s\"\n    end\n", cpu.on, dl(tag, file(a)), sums[file(a)])
+			fmt.Fprintf(&b, "    on_%s do\n      url \"%s\"\n      sha256 \"%s\"\n    end\n", cpu.on, download(version, a), sums[archive(a)])
 		}
 		b.WriteString("  end\n")
 		return b.String()
@@ -100,11 +101,6 @@ const skillNote = "To add the skill to Claude Code, Codex and the Antigravity CL
 
 // Manifest is the Scoop manifest text (checkver and autoupdate against the GitHub releases).
 func Manifest(version string, sums map[string]string) string {
-	tag := "v" + version
-	file := func(a string) string { return meta.Repo + "_" + a }
-	auto := func(a string) string {
-		return meta.RepoURL() + "/releases/download/v$version/" + file(a)
-	}
 	return `{
     "version": "` + version + `",
     "description": "` + desc + `",
@@ -112,12 +108,12 @@ func Manifest(version string, sums map[string]string) string {
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "` + dl(tag, file("windows_amd64.zip")) + `",
-            "hash": "` + sums[file("windows_amd64.zip")] + `"
+            "url": "` + download(version, "windows_amd64.zip") + `",
+            "hash": "` + sums[archive("windows_amd64.zip")] + `"
         },
         "arm64": {
-            "url": "` + dl(tag, file("windows_arm64.zip")) + `",
-            "hash": "` + sums[file("windows_arm64.zip")] + `"
+            "url": "` + download(version, "windows_arm64.zip") + `",
+            "hash": "` + sums[archive("windows_arm64.zip")] + `"
         }
     },
     "bin": "agent-leeway.exe",
@@ -128,10 +124,10 @@ func Manifest(version string, sums map[string]string) string {
     "autoupdate": {
         "architecture": {
             "64bit": {
-                "url": "` + auto("windows_amd64.zip") + `"
+                "url": "` + download("$version", "windows_amd64.zip") + `"
             },
             "arm64": {
-                "url": "` + auto("windows_arm64.zip") + `"
+                "url": "` + download("$version", "windows_arm64.zip") + `"
             }
         },
         "hash": {
@@ -171,19 +167,12 @@ func main() {
 // writePackages writes each file below root and says "wrote <path>" for it; the first error stops it (nothing is
 // said for a file that was not written).
 func writePackages(root string, files map[string]string, w io.Writer) error {
-	paths := make([]string, 0, len(files))
-	for path := range files {
-		paths = append(paths, path)
-	}
-	sort.Strings(paths) // the same "wrote" lines in the same order on every run
-	for _, path := range paths {
-		text := files[path]
+	for _, path := range slices.Sorted(maps.Keys(files)) { // the same "wrote" lines in the same order on every run
 		p := filepath.Join(root, path)
-		err := os.MkdirAll(filepath.Dir(p), 0o755)
-		if err == nil {
-			err = os.WriteFile(p, []byte(text), 0o644)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
 		}
-		if err != nil {
+		if err := os.WriteFile(p, []byte(files[path]), 0o644); err != nil {
 			return err
 		}
 		fmt.Fprintln(w, "wrote", p)

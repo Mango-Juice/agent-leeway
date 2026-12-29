@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,7 +24,6 @@ type imgModel struct {
 	Auto       string             `json:"auto"`
 	Detail     map[string]imgSize `json:"detail"`
 	TileBased  bool               `json:"tile_based"`
-	Assumed    string             `json:"assumed"`
 }
 
 type imgRules struct {
@@ -52,7 +51,7 @@ var rules = func() imgRules {
 	if err := json.Unmarshal(assets.ImageTokens, &r); err != nil {
 		panic("image_tokens.json: " + err.Error())
 	}
-	sort.SliceStable(r.OpenAI.Models, func(i, j int) bool { return longest(r.OpenAI.Models[i]) > longest(r.OpenAI.Models[j]) })
+	slices.SortStableFunc(r.OpenAI.Models, func(a, b imgModel) int { return longest(b) - longest(a) })
 	return r
 }()
 
@@ -64,31 +63,30 @@ func longest(m imgModel) int {
 	return n
 }
 
-// fitScale is the largest scale (at most 1) at which the image fits maxEdge (0: no limit) and the count limit.
-func fitScale(w, h int, maxEdge float64, count func(w, h int) int, limit int) (int, int) {
-	s := 1.0
+// fitted is the size an image is scaled to (never up) to fit maxEdge (0: no limit) and limit patches (0: no limit).
+func fitted(w, h int, maxEdge float64, patch, limit int) (int, int) {
+	at := func(s float64) (int, int) { return int(float64(w) * s), int(float64(h) * s) }
+	hi := 1.0
 	if long := float64(max(w, h)); maxEdge > 0 && long > maxEdge {
-		s = maxEdge / long
+		hi = maxEdge / long
 	}
-	sw, sh := int(math.Floor(float64(w)*s)), int(math.Floor(float64(h)*s))
-	if limit <= 0 || count(sw, sh) <= limit {
-		return max(sw, 1), max(sh, 1)
-	}
-	lo, hi := 0.0, s
-	for i := 0; i < 40; i++ {
-		m := (lo + hi) / 2
-		if count(int(math.Floor(float64(w)*m)), int(math.Floor(float64(h)*m))) <= limit {
-			lo = m
-		} else {
-			hi = m
+	sw, sh := at(hi)
+	if limit > 0 && patches(patch, sw, sh) > limit {
+		lo := 0.0
+		for range 40 {
+			m := (lo + hi) / 2
+			if mw, mh := at(m); patches(patch, mw, mh) <= limit {
+				lo = m
+			} else {
+				hi = m
+			}
 		}
+		sw, sh = at(lo)
 	}
-	return max(int(math.Floor(float64(w)*lo)), 1), max(int(math.Floor(float64(h)*lo)), 1)
+	return max(sw, 1), max(sh, 1)
 }
 
-func patches(size int) func(w, h int) int {
-	return func(w, h int) int { return ((w + size - 1) / size) * ((h + size - 1) / size) }
-}
+func patches(size, w, h int) int { return ((w + size - 1) / size) * ((h + size - 1) / size) }
 
 var claudeVer = regexp.MustCompile(`claude-(?:[a-z]+-)?(\d+)(?:[-.](\d+))?`)
 
@@ -99,18 +97,11 @@ func claudeVersion(model string) int {
 		return math.MaxInt32
 	}
 	major, _ := strconv.Atoi(m[1])
-	minor := 0
-	if m[2] != "" && len(m[2]) <= 2 { // "claude-opus-4-20250514": the date is not a minor version
-		minor, _ = strconv.Atoi(m[2])
+	minor, _ := strconv.Atoi(m[2])
+	if len(m[2]) > 2 { // "claude-opus-4-20250514": the date is not a minor version
+		minor = 0
 	}
 	return major*100 + minor
-}
-
-func versionOf(s string) int {
-	a, b, _ := strings.Cut(s, ".")
-	x, _ := strconv.Atoi(a)
-	y, _ := strconv.Atoi(b)
-	return x*100 + y
 }
 
 // openaiModel is the rule row for a model (longest prefix), nil when the model is not covered.
@@ -137,11 +128,11 @@ func ImageTokens(tool, model, detail string, w, h int) int {
 			return 0
 		}
 		t := a.Standard
-		if claudeVersion(model) >= versionOf(a.HighResFrom) {
+		if claudeVersion(model) >= claudeVersion("claude-"+a.HighResFrom) {
 			t = a.HighResolution
 		}
-		sw, sh := fitScale(w, h, t.MaxDim, patches(a.Patch), t.MaxTokens)
-		return patches(a.Patch)(sw, sh)
+		w, h = fitted(w, h, t.MaxDim, a.Patch, t.MaxTokens)
+		return patches(a.Patch, w, h)
 	}
 	m := openaiModel(model)
 	if m == nil || m.TileBased {
@@ -155,8 +146,8 @@ func ImageTokens(tool, model, detail string, w, h int) int {
 		sz = m.Detail[m.Auto]
 	}
 	o := rules.OpenAI
-	sw, sh := fitScale(w, h, sz.MaxDim, patches(o.Patch), sz.Patches)
-	n := patches(o.Patch)(sw, sh)
+	w, h = fitted(w, h, sz.MaxDim, o.Patch, sz.Patches)
+	n := patches(o.Patch, w, h)
 	if n > o.RejectAbovePatches {
 		return 0
 	}

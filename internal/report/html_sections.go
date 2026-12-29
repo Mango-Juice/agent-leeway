@@ -1,15 +1,16 @@
 package report
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/Mango-Juice/agent-leeway/internal/advice"
 )
 
-// The HTML report's last two sections, "the whole picture" (6) and "look things up" (7): one message per block,
-// the numbers on the bars with their denominators, two blocks side by side, and the reference section shown
-// outright. Only the session list is cut, to the five worst, with "show all" for the rest.
+// The HTML report's last two sections. Only the session list is cut, to the five worst, with "show all" for the rest.
 
 const sectionCSS = `.sec.tall8{padding-bottom:120px}
 .sec.fix6{padding-bottom:124px}
@@ -60,69 +61,62 @@ const sectionCSS = `.sec.tall8{padding-bottom:120px}
 .copyhead button,.dlg-close{min-height:44px;padding:0 14px}.card8 .btn8{padding:11px 0;margin:-2px 0 -8px}.which>summary{display:inline-block;padding:13px 0}.idle9>summary{padding:12px 0}.more8>summary{padding:12px 0}.why a{padding:10px 0}.why8 a,.su9 .ln a,.cap8 a,.toplink a{display:inline-block;padding:4px 0}}
 @media print{.sec.fix6,.sec.tall8,.sec.good6{padding:8px 0 0}.blk8,.meth8 .m,.t6{break-inside:avoid}.look8 h3{break-after:avoid}.card8 .btn8{display:none}.sl8 details>summary .chev{display:none}}`
 
-func pctW(x float64) string { return fmt.Sprintf("%.1f%%", math.Max(0, math.Min(100, x*100))) }
-
-// picDriftLead is the sentence over the problems, on the first of them: nothing of it is rated only when nothing is.
-func (s *Story) picDriftLead(top barRow) string {
-	if top.F.InBase == 0 {
-		return s.T("pic8_drift_unrated", "a", top.Label, "n", top.F.Unrated())
-	}
-	return s.T("pic8_drift_lead", "a", top.Label, "x", s.share(top.F, "unit_s"))
+func (s *Story) pictureSection() string {
+	drift, cost := s.PictureRows()
+	return `<h2 class="sh" id="s-pic-h">` + E(s.T("pic_h")) + `</h2><div class="pic8">` + s.driftBars(drift) + s.costBars(cost) + `</div>` + s.judgesBlock()
 }
 
-// pictureSection is section 6: why sessions went off, where the money went, and each judge on its own.
-func (s *Story) pictureSection() string {
-	m := s.M
-	drows, crows := s.PictureRows()
-	var b strings.Builder
-	fmt.Fprintf(&b, `<h2 class="sh" id="s-pic-h">%s</h2>`, E(s.T("pic_h")))
-	b.WriteString(`<div class="pic8">`)
-	if len(drows) > 0 {
-		fmt.Fprintf(&b, `<div class="blk8"><h3>%s</h3><p class="lead8">%s</p><ul class="bars8">`, E(s.T("pic8_drift_h")),
-			E(s.picDriftLead(drows[0])))
-		for _, r := range drows {
-			bar := ""
-			if r.F.InBase > 0 { // the bars are shares of the rated sessions
-				bar = fmt.Sprintf(`<span class="bt" role="img" aria-label="%s"><i style="width:%s"></i></span>`, E(r.Label+": "+s.share(r.F, "pic8_drift_val")), pctW(r.Value/math.Max(float64(m.Base), 1)))
-			}
-			fmt.Fprintf(&b, `<li class="d"><span class="bl">%s</span><span class="bv">%s</span>%s</li>`, E(r.Label), E(s.share(r.F, "pic8_drift_val")), bar)
-		}
-		b.WriteString(`</ul>` + s.cmpDetail(true))
-		if drows[0].F.InBase > 0 { // else there is no bar
-			fmt.Fprintf(&b, `<p class="cap8">%s</p>`, E(s.T("pic8_drift_cap")))
-		}
-		b.WriteString(`</div>`)
+// driftBars are the problems, as shares of the rated sessions.
+func (s *Story) driftBars(rows []barRow) string {
+	if len(rows) == 0 {
+		return ""
 	}
-	if m.HasLeak && len(crows) > 0 {
-		lt := math.Max(m.LeakUSD, 1e-9)
-		fmt.Fprintf(&b, `<div class="blk8"><h3>%s</h3><p class="lead8">%s</p><ul class="bars8">`, E(s.T("pic8_cost_h")),
-			E(s.T("pic8_cost_lead", "a", crows[0].Label, "usd", s.money(crows[0].Value, crows[0].Approx))))
-		for _, r := range crows {
-			cls := "c"
-			if r.Other {
-				cls = "o"
-			}
-			fmt.Fprintf(&b, `<li class="%s"><span class="bl">%s</span><span class="bv">%s<small>%s</small></span><span class="bt" role="img" aria-label="%s"><i style="width:%s"></i></span></li>`,
-				cls, E(r.Label), E(s.money(r.Value, r.Approx)), E(Pct(r.Value/lt)), E(r.Label+": "+s.money(r.Value, r.Approx)), pctW(r.Value/lt))
+	var bars strings.Builder
+	for _, r := range rows {
+		bar, share := "", s.share(r.F, "pic8_drift_val")
+		if r.F.InBase > 0 {
+			bar = fmt.Sprintf(`<span class="bt" role="img" aria-label="%s"><i style="width:%s"></i></span>`, E(r.Label+": "+share), pctW(r.Value/math.Max(float64(s.M.Base), 1)))
 		}
-		fmt.Fprintf(&b, `</ul>%s<p class="cap8">%s</p></div>`, s.cmpDetail(false), E(s.costCap(crows)))
+		fmt.Fprintf(&bars, `<li class="d"><span class="bl">%s</span><span class="bv">%s</span>%s</li>`, E(r.Label), E(share), bar)
 	}
-	b.WriteString(`</div>`)
-	// each judge on its own line, never on a shared axis
-	head := s.T("pic_judge")
-	if len(m.Verdicts) < 2 {
-		head = s.T("pic_judge1")
+	caption := ""
+	if rows[0].F.InBase > 0 { // else there is no bar
+		caption = `<p class="cap8">` + E(s.T("pic8_drift_cap")) + `</p>`
 	}
+	return fmt.Sprintf(`<div class="blk8"><h3>%s</h3><p class="lead8">%s</p><ul class="bars8">%s</ul>%s%s</div>`,
+		E(s.T("pic8_drift_h")), E(s.picDriftLead(rows[0])), bars.String(), s.cmpDetail(true), caption)
+}
+
+// costBars are the habits, as shares of the money lost.
+func (s *Story) costBars(rows []barRow) string {
+	if s.M.LeakR == nil || len(rows) == 0 {
+		return ""
+	}
+	var bars strings.Builder
+	for _, r := range rows {
+		cls, usd, share := "c", s.money(r.Value, r.Approx), r.Value/math.Max(s.M.LeakUSD, 1e-9)
+		if r.Other {
+			cls = "o"
+		}
+		fmt.Fprintf(&bars, `<li class="%s"><span class="bl">%s</span><span class="bv">%s<small>%s</small></span><span class="bt" role="img" aria-label="%s"><i style="width:%s"></i></span></li>`,
+			cls, E(r.Label), E(usd), E(Pct(share)), E(r.Label+": "+usd), pctW(share))
+	}
+	return fmt.Sprintf(`<div class="blk8"><h3>%s</h3><p class="lead8">%s</p><ul class="bars8">%s</ul>%s<p class="cap8">%s</p></div>`, E(s.T("pic8_cost_h")),
+		E(s.T("pic8_cost_lead", "a", rows[0].Label, "usd", s.money(rows[0].Value, rows[0].Approx))), bars.String(), s.cmpDetail(false), E(s.costCap(rows)))
+}
+
+// judgesBlock is each judge on its own line, never on a shared axis, or how to run the check when nothing was judged.
+func (s *Story) judgesBlock() string {
 	if !s.DriftRun() {
-		fmt.Fprintf(&b, `<div class="blk8 judges8"><h3>%s</h3><p class="lead8">%s</p><p class="jnote8">%s</div>`, E(s.T("pic8_drift_h")), E(s.NoneFact()+" "+s.T("drift_what")),
-			s.noneCmd(E, func(c string) string { return "<code>" + E(c) + "</code>" })+"</p>"+s.leftOutHTML())
-		return b.String()
+		return fmt.Sprintf(`<div class="blk8 judges8"><h3>%s</h3><p class="lead8">%s</p><p class="jnote8">%s</p>%s</div>`, E(s.T("pic8_drift_h")), E(s.NoneFact()+" "+s.T("drift_what")),
+			s.noneCmd(E, codeHTML), s.leftOutHTML())
 	}
-	fmt.Fprintf(&b, `<div class="blk8 judges8"><h3>%s</h3>`, E(head))
+	var b strings.Builder
+	fmt.Fprintf(&b, `<div class="blk8 judges8"><h3>%s</h3>`, E(s.judgesTitle()))
 	if l := s.driftBasis(); l != "" {
 		fmt.Fprintf(&b, `<p class="jnote8">%s</p>`, E(l))
 	}
-	for _, vs := range byTool(m.Verdicts) {
+	for _, vs := range byTool(s.M.Verdicts) {
 		if len(vs) == 1 {
 			b.WriteString(s.judgeRow(s.X.JudgedBy(vs), vs[0]))
 			continue
@@ -132,8 +126,8 @@ func (s *Story) pictureSection() string {
 			b.WriteString(s.judgeRow(s.X.judge(v), v))
 		}
 	}
-	if nc := s.noCompare(); nc != "" {
-		fmt.Fprintf(&b, `<p class="jnote8">%s</p>`, E(nc))
+	if l := s.noCompare(); l != "" {
+		fmt.Fprintf(&b, `<p class="jnote8">%s</p>`, E(l))
 	}
 	b.WriteString(s.leftOutHTML() + `</div>`)
 	return b.String()
@@ -141,7 +135,7 @@ func (s *Story) pictureSection() string {
 
 // judgeRow is one judge's results as a bar with its key.
 func (s *Story) judgeRow(name string, v JudgeVerdicts) string {
-	if len(v.kinds()) == 1 { // one colour is no picture: a line says it
+	if len(v.Counts) == 1 { // one colour is no picture: a line says it
 		return fmt.Sprintf(`<p class="jrow jname">%s <span>· %s</span></p>`, E(name), E(s.verdictWords(v)))
 	}
 	var b, leg strings.Builder
@@ -171,37 +165,6 @@ func (s *Story) leftOutHTML() string {
 	return out
 }
 
-// kinds are the results this judge gave at least once.
-func (v JudgeVerdicts) kinds() (ks []string) {
-	for _, k := range verdictParts {
-		if v.Counts[k] > 0 {
-			ks = append(ks, k)
-		}
-	}
-	return ks
-}
-
-func (s *Story) verdictWords(v JudgeVerdicts) string {
-	var parts []string
-	for _, k := range verdictParts {
-		if c := v.Counts[k]; c > 0 {
-			parts = append(parts, fmt.Sprintf("%s %d", s.T("leg.v_"+k), c))
-		}
-	}
-	return strings.Join(parts, " · ")
-}
-
-// sessLead says how the checked sessions split (Model.Split); the three numbers add up to them.
-func (s *Story) sessLead() string {
-	m, x := s.M, ""
-	if m.FoundUnrated > 0 {
-		x = s.T("look8_sess_unrated", "n", m.FoundUnrated)
-	}
-	return s.T("look8_sess_lead", "n", m.Split[SplitFound], "j", m.J, "x", x, "f", m.Split[SplitFine], "u", m.Split[SplitUnclear])
-}
-
-// lookSection is section 7: the other findings as cards, the sessions with problems (five worst, then "show all")
-// and the method, all shown outright.
 func (s *Story) lookSection() string {
 	m := s.M
 	var b strings.Builder
@@ -209,20 +172,18 @@ func (s *Story) lookSection() string {
 	if others := s.Others(); len(others) > 0 {
 		fmt.Fprintf(&b, `<div><h3>%s<span class="n">%d</span></h3><div class="cards8">`, E(s.T("look_more")), len(others))
 		for _, f := range others {
-			p, cases := s.Plain(f), s.CasesFor(f, s.Thing(f))
-			evid := "ev-" + f.ID
+			p, th := s.Plain(f), s.Thing(f)
+			cases, evid := s.CasesFor(f, th), "ev-"+f.ID
+			head, hook := s.prob(f)+" · "+s.unit(f), ""
 			if f.Side == "setup" {
-				fmt.Fprintf(&b, `<article class="card8" id="%s"><p class="k">%s</p><h4>%s</h4><p class="hk8">%s</p><p class="why8">%s %s</p><a class="btn8 noprint" href="#%s" data-ev="%s">%s →</a><div class="ev6" id="%s" data-title="%s">%s</div></article>`,
-					f.ID, E(s.setupCardK(f)), E(p.Action), E(p.Hook), s.whyHTML(f, p.Why), s.srcA(p), evid, evid, E(s.T("how_fix")), evid, E(p.Action), s.setupEvidence(f))
-				continue
+				head = s.setupCardK(f)
 			}
-			hook := ""
-			if s.automated(f) { // what the title leaves out: whose runs they were
+			if f.Side == "setup" || s.automated(f) { // what the title leaves out: whose runs they were
 				hook = `<p class="hk8">` + E(p.Hook) + `</p>`
 			}
-			fmt.Fprintf(&b, `<article class="card8" id="%s"><p class="k">%s · %s</p><h4>%s</h4>%s<p class="why8">%s %s</p><a class="btn8 noprint" href="#%s" data-ev="%s">%s →</a><div class="ev6" id="%s" data-title="%s">%s</div></article>`,
-				f.ID, E(s.prob(f)), E(s.unit(f)), E(p.Action), hook+s.draftBox(s.Draft(f, s.Thing(f))), E(p.Why), s.srcA(p),
-				evid, evid, E(s.evLabel(cases)), evid, E(p.Action), s.evidenceBody(f, cases, true))
+			fmt.Fprintf(&b, `<article class="card8" id="%s"><p class="k">%s</p><h4>%s</h4>%s<p class="why8">%s %s</p><a class="btn8 noprint" href="#%s" data-ev="%s">%s →</a><div class="ev6" id="%s" data-title="%s">%s</div></article>`,
+				f.ID, E(head), E(p.Action), hook+s.draftBox(s.Draft(f, th)), s.whyHTML(f, p.Why), s.srcA(p),
+				evid, evid, E(s.evLabel(cases)), evid, E(p.Action), s.evidence(f, cases))
 		}
 		b.WriteString(`</div></div>`)
 	}
@@ -252,35 +213,14 @@ func (s *Story) lookSection() string {
 	return b.String()
 }
 
-// eventName is a problem's name, the one its bar has; the rule's for one that is counted in no bar.
-func (s *Story) eventName(e *Event) string {
-	if v, ok := s.S["prob."+storyKind(e)]; ok {
-		return v
-	}
-	return s.X.Rule(e.Rule)
-}
-
 // sessionRow is one session: verdict, what went wrong in plain words, project and tool; its problems unfold.
 func (s *Story) sessionRow(r *Record) string {
 	x := s.X
-	first := ""
-	if len(r.Events) > 0 { // the first serious problem names the session, else the first
-		k := storyKind(r.Events[max(0, slices.IndexFunc(r.Events, func(e *Event) bool { return e.Size == "major" }))])
-		key := "cap." + k
-		if _, ok := s.S[key]; !ok {
-			key = "cap.MISTAKE"
-		}
-		first = s.T(key, "file", fileOf[r.Tool])
-	}
+	// the first serious problem names the session, else the first
+	first := r.Events[max(0, slices.IndexFunc(r.Events, func(e *Event) bool { return e.Size == "major" }))]
 	tags := ""
-	if r.Partial {
-		tags += ` <span class="badge">` + E(x.T["partial"]) + `</span>`
-	}
-	if r.Origin == "uncertain" {
-		tags += ` <span class="badge">` + E(x.T["origin_uncertain"]) + `</span>`
-	}
-	if !r.InBase() && r.verdictKey() != foundUnrated { // the verdict says it
-		tags += ` <span class="badge">` + E(x.T["not_rated"]) + `</span>`
+	for _, t := range s.tags(r) {
+		tags += ` <span class="badge">` + E(t) + `</span>`
 	}
 	var ev strings.Builder
 	for _, e := range r.Events {
@@ -291,52 +231,120 @@ func (s *Story) sessionRow(r *Record) string {
 		fmt.Fprintf(&ev, `<li><span class="evmeta">%s · %s</span>%s<p class="xs t3">%s: %s</p></li>`,
 			E(s.eventName(e)), E(x.SizeWord(e.Size)), said, E(x.T["judge_note"]), E(e.Summary))
 	}
-	for _, l := range []string{map[bool]string{true: x.Tr("defects", "n", r.Defects)}[r.Defects > 0], map[bool]string{true: x.Tr("weak", "n", r.Weak)}[r.Weak > 0]} {
-		if l != "" {
-			fmt.Fprintf(&ev, `<li class="xs t3">%s</li>`, E(l))
-		}
+	if r.Defects > 0 {
+		fmt.Fprintf(&ev, `<li class="xs t3">%s</li>`, E(x.Tr("defects", "n", r.Defects)))
+	}
+	if r.Weak > 0 {
+		fmt.Fprintf(&ev, `<li class="xs t3">%s</li>`, E(x.Tr("weak", "n", r.Weak)))
 	}
 	return fmt.Sprintf(`<li id="s-%s"><details data-fold open><summary><span class="sv"><span class="dot f-%s"></span>%s</span><span class="sw8">%s%s</span><span class="sm8">%s · %s · %s</span></summary><ul class="ev sbody">%s</ul></details></li>`,
-		E(r.Short()), E(r.verdictKey()), E(s.T("leg.v_"+r.verdictKey())), E(first), tags, E(orQ(s.folder(r.Project))), E(x.Tool(r.Tool)), E(s.T("look8_problems", "n", len(r.Events))), ev.String())
+		E(r.Short()), E(r.verdictKey()), E(s.T("leg.v_"+r.verdictKey())), E(s.caseTitle(first.Kind, r.Tool)), tags, E(cmp.Or(s.folder(r.Project), "?")), E(x.Tool(r.Tool)), E(s.T("look8_problems", "n", len(r.Events))), ev.String())
 }
 
-// methodBlock is "How we checked", shown outright: what was read, how sessions were judged, the rating rules,
-// where the dollars come from, privacy, the notes that apply, and one link out.
-func (s *Story) methodBlock() string {
-	rows := s.MethodRows()
+func (s *Story) sourcesHTML(f *Finding) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, `<div><h3>%s</h3><div class="meth8">`, E(s.T("look_method")))
-	for _, r := range rows {
-		fmt.Fprintf(&b, `<div class="m"><b>%s</b><p>%s</p></div>`, E(r[0]), E(r[1]))
-	}
-	var lv strings.Builder
-	lv.WriteString(`<table class="mtab8"><thead><tr>`)
-	for c := 0; c < 3; c++ {
-		fmt.Fprintf(&lv, `<th>%s</th>`, E(s.S[fmt.Sprintf("m_axis.%d", c)]))
-	}
-	lv.WriteString(`</tr></thead><tbody>`)
-	for r := 0; r < 3; r++ {
-		lv.WriteString(`<tr>`)
-		for c := 0; c < 3; c++ {
-			// the cut-off each row names: Good and Fair end at the lower and upper cut, Poor starts past the upper
-			cuts := [3][2]float64{{}, DriftCuts, CostCuts}[c]
-			fmt.Fprintf(&lv, `<td>%s</td>`, E(s.T(fmt.Sprintf("m_level_rows.%d.%d", r, c), "cut", cutPct(cuts[min(r, 1)]))))
+	for _, a := range f.Advice {
+		pre := ""
+		if len(f.Advice) > 1 {
+			pre = `<span class="tool">` + E(s.X.Tool(a.Tool)) + `</span>`
 		}
-		lv.WriteString(`</tr>`)
-	}
-	lv.WriteString(`</tbody></table>`)
-	var rules strings.Builder
-	for _, l := range s.idleRules() {
-		fmt.Fprintf(&rules, `<p class="xs t3" style="margin-top:6px">%s</p>`, E(l))
-	}
-	fmt.Fprintf(&b, `<div class="m wide"><b>%s</b>%s<p class="xs t3" style="margin-top:6px">%s</p>%s</div>`, E(s.T("m_levels")), lv.String(), E(s.T("m_note", "k", MinJudged)), rules.String())
-	if notes := s.Notes(); len(notes) > 0 {
-		var nb strings.Builder
-		for _, n := range notes {
-			nb.WriteString(`<li>` + E(n) + `</li>`)
+		b.WriteString(`<ul class="src">`)
+		for _, src := range a.A.Sources {
+			fmt.Fprintf(&b, `<li>%s%s: %s <span class="t3">· %s</span><br><span class="claim">“%s”</span></li>`, pre, E(s.basis(a.A.Basis, src.Title)), aLink(src.URL, src.Title), E(src.Read), E(src.Claim))
 		}
-		fmt.Fprintf(&b, `<div class="m wide"><b>%s</b><ul>%s</ul></div>`, E(s.T("m_notes")), nb.String())
+		b.WriteString(`</ul>`)
 	}
-	fmt.Fprintf(&b, `</div><p class="cap8">%s</p><p class="cap8">%s</p></div>`, aLink(docsURL(), s.T("m_more")+" →"), aLink(wrongURL(), s.T("m_wrong")+" →"))
+	for _, x := range s.against(f) {
+		fmt.Fprintf(&b, `<p class="against">%s: %s — %s</p>`, E(s.againstLabel(x)), ticks(E(advice.Pick(x.Note, s.Lang))), aLink(x.URL, x.Title))
+	}
 	return b.String()
+}
+
+func (s *Story) caseHTML(f *Finding, e *Event) string {
+	var turns strings.Builder
+	for _, l := range s.talk(e, 240) {
+		cls, who, say := "me", "", E(l.text) // a quote is a bubble of the person's only when it is theirs
+		switch {
+		case l.by == ByJudge:
+			cls, who = "ag", `<span class="av" aria-hidden="true"></span>`
+		case l.text == e.Quote:
+			say = emph(l.text, e.InstrQuote)
+		}
+		if l.by == ByFile {
+			cls = "rule"
+		} else if l.by.notYours() {
+			cls = "ag"
+		}
+		fmt.Fprintf(&turns, `<div class="t6 %s"><p class="who">%s%s</p><p class="say">%s</p></div>`, cls, who, E(l.label), marked(say, l.by))
+	}
+	res := e.Resolution
+	ico := map[string]string{"resolved": "✓", "user_took_over": "↺", "unresolved": "✕", "unknown": "?"}
+	if _, ok := ico[res]; !ok {
+		res = "unknown"
+	}
+	return fmt.Sprintf(`<li class="case"><p class="cap6">%s</p><div class="chat">%s</div><p class="led led-%s"><span aria-hidden="true">%s</span> %s</p><details class="which"><summary>%s</summary><p>%s · %s · <span class="mono">%s</span></p></details></li>`,
+		E(s.caseTitle(Key(f), e.Rec.Tool)), turns.String(), res, ico[res], E(s.fixedLine(e)), E(s.T("which")),
+		E(cmp.Or(s.folder(e.Rec.Project), "?")), E(s.X.Tool(e.Rec.Tool)), E(e.Rec.Short()))
+}
+
+// evidence is what the button of a card opens.
+func (s *Story) evidence(f *Finding, cases []*Event) string {
+	if f.Side == "setup" {
+		return s.setupEvidence(f)
+	}
+	return s.evidenceBody(f, cases)
+}
+
+// evidenceBody is "what happened" (one case at a time), "how to fix it" and the details.
+func (s *Story) evidenceBody(f *Finding, evs []*Event) string {
+	var b strings.Builder
+	if len(evs) > 0 {
+		hidden := ""
+		if len(evs) < 2 {
+			hidden = " hidden"
+		}
+		fmt.Fprintf(&b, `<h3>%s</h3><div class="cases" data-cases data-fmt="%s"><div class="cnav noprint"%s><button type="button" class="cprev" aria-label="%s">←</button><p class="cpos" aria-live="polite">%s</p><button type="button" class="cnext" aria-label="%s">→</button></div><ol class="clist">`,
+			E(s.T("what_hap")), E(s.S["case_of"]), hidden, E(s.T("prev")), E(s.T("case_of", "i", 1, "n", len(evs))), E(s.T("nextc")))
+		for _, e := range evs {
+			b.WriteString(s.caseHTML(f, e))
+		}
+		b.WriteString(`</ol>`)
+		if f.Sessions > len(evs) { // these are a choice
+			fmt.Fprintf(&b, `<p class="sel">%s</p>`, E(s.T("sel6")))
+		}
+		b.WriteString(`</div>`)
+	}
+	th := s.Thing(f)
+	steps := s.steps(f, th)
+	fmt.Fprintf(&b, `<h3>%s</h3>`, E(s.T("how_fix")))
+	if s.saidOnce(f, th) {
+		p := s.Plain(f)
+		fmt.Fprintf(&b, `<p class="tooldo"><b>%s.</b> %s</p>`, E(strings.TrimRight(p.Action, ".")), E(p.Why))
+	}
+	for _, a := range steps {
+		tool := ""
+		if len(steps) > 1 {
+			tool = `<span class="tool">` + E(s.X.Tool(a.Tool)) + `</span>`
+		}
+		b.WriteString(`<p class="tooldo">` + tool + s.doHTML(a) + `</p>`)
+	}
+	if eg := s.Plain(f).Eg; eg != "" {
+		b.WriteString(`<p class="tooldo">` + E(eg) + `</p>`)
+	}
+	b.WriteString(s.draftBox(s.Draft(f, th)))
+	srcs := s.sourcesHTML(f)
+	if srcs != "" { // a card whose tool has no text in the catalogue lists no sources, and no heading for them
+		srcs = "<h3>" + E(s.T("all_sources")) + "</h3>" + srcs
+	}
+	fmt.Fprintf(&b, `<details class="more5" data-fold><summary>%s %s</summary><dl class="facts5"><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd></dl>%s</details>`,
+		iconChev, E(s.T("more")), E(s.T("how_often")), E(s.sizeLine(f)), E(s.T("how_sure")), s.badge(sure(f))+notesHTML(s.X.Notes(f)), srcs)
+	return `<div class="evb">` + b.String() + `</div>`
+}
+
+// evLabel is the text of the link to a finding's evidence: "Show what happened" only when it has cases to show.
+func (s *Story) evLabel(cases []*Event) string {
+	if len(cases) > 0 {
+		return s.T("show_ev")
+	}
+	return s.T("how_fix")
 }

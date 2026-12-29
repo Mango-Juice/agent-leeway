@@ -64,11 +64,12 @@ jobs:
         run: |
           set -euo pipefail
           go run ./cmd/genpackages -version "$TAG" -checksums "$RUNNER_TEMP/rel/checksums.txt" -out .
+          rm -f testdata/packaging/checksums-*.txt   # only the published version's is checked
           cp "$RUNNER_TEMP/rel/checksums.txt" "testdata/packaging/checksums-$TAG.txt"
       - name: commit if changed
         run: |
           set -euo pipefail
-          git add Formula/agent-leeway.rb bucket/agent-leeway.json "testdata/packaging/checksums-$TAG.txt"
+          git add -A Formula/agent-leeway.rb bucket/agent-leeway.json testdata/packaging
           if git diff --cached --quiet; then echo "Formula and manifest already match $TAG"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

@@ -1,26 +1,24 @@
 package report
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"regexp"
 	"strings"
 
-	"golang.org/x/text/width"
-
 	"github.com/Mango-Juice/agent-leeway/internal/advice"
 	"github.com/Mango-Juice/agent-leeway/internal/drift"
 	"github.com/Mango-Juice/agent-leeway/internal/messages"
 	"github.com/Mango-Juice/agent-leeway/internal/py"
+	"golang.org/x/text/width"
 )
 
-// Text is the fixed text of one language with the helpers every surface shares.
 type Text struct {
 	Lang string
 	T    map[string]string
 }
 
-// NewText is the message table for lang (English when unknown).
 func NewText(lang string) Text {
 	t, ok := messages.ReportText[lang]
 	if !ok {
@@ -29,13 +27,30 @@ func NewText(lang string) Text {
 	return Text{lang, t}
 }
 
-// Tr formats a message: Tr("leak_size", "n", 3, ...).
-func (x Text) Tr(key string, kv ...any) string {
-	m := map[string]any{}
-	for i := 0; i+1 < len(kv); i += 2 {
-		m[kv[i].(string)] = kv[i+1]
+// filter are the items that pass, in a new slice (nil when none does).
+func filter[T any](xs []T, pass func(T) bool) []T {
+	var out []T
+	for _, x := range xs {
+		if pass(x) {
+			out = append(out, x)
+		}
 	}
-	return Number(x.Lang, py.Format(x.T[key], m))
+	return out
+}
+
+func said(lines ...string) []string {
+	return filter(lines, func(l string) bool { return l != "" })
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (x Text) Tr(key string, kv ...any) string {
+	return Number(x.Lang, py.Fill(x.T[key], kv...))
 }
 
 var (
@@ -44,8 +59,8 @@ var (
 	oneWere   = regexp.MustCompile(`\b1 (?:different )?(thing|rule)s?( you had said)? were\b`)
 )
 
-// Number fixes English nouns after a count: "1 sessions" and "1 session(s)" become "1 session", "3 session(s)"
-// becomes "3 sessions". Other languages are returned as they are.
+// Number fixes English nouns after a count: "1 sessions" and "1 session(s)" become "1 session", "3 session(s)" becomes
+// "3 sessions".
 func Number(lang, s string) string {
 	if lang != "en" {
 		return s
@@ -61,7 +76,6 @@ func Number(lang, s string) string {
 	return oneWere.ReplaceAllString(s, "1 $1$2 was")
 }
 
-// Money is "$1,234.56".
 func Money(v float64) string {
 	neg := v < 0
 	c := int64(math.Round(math.Abs(v) * 100))
@@ -88,18 +102,11 @@ func Pct(x float64) string {
 	return fmt.Sprintf("%.1f%%", x*100)
 }
 
-// Thousands is "1,234".
+func fmt1(x float64) string { return fmt.Sprintf("%.1f", x) }
+
 func Thousands(n int) string {
 	s := Money(float64(n))
 	return strings.TrimSuffix(strings.TrimPrefix(s, "$"), ".00")
-}
-
-// Title is the kind title or the habit name.
-func (x Text) Title(f *Finding) string {
-	if f.Side == "leak" {
-		return x.T["H_"+f.Habit]
-	}
-	return x.T["K_"+f.Kind]
 }
 
 // Size is the plain size line of a leak card.
@@ -110,10 +117,8 @@ func (x Text) Size(m *Model, f *Finding) string {
 	return x.Tr("leak_size_auto", "usd", Money(f.USD), "total", Money(m.TotalUSD), "pct", Pct(f.Share))
 }
 
-// Level is the confidence badge word.
 func (x Text) Level(l string) string { return x.T["sure_"+l] }
 
-// Notes are the finding's notes in this language.
 func (x Text) Notes(f *Finding) []string {
 	var out []string
 	for _, n := range f.Notes {
@@ -122,10 +127,8 @@ func (x Text) Notes(f *Finding) []string {
 	return out
 }
 
-// Tool is "Claude Code" or "Codex".
 func (x Text) Tool(t string) string { return x.T["tool_"+t] }
 
-// Action is the Do sentence of one tool's advice.
 func (x Text) Action(a ToolAdvice) string { return advice.Pick(a.A.Action, x.Lang) }
 
 // How is the exact commands or settings shown after the sentence, joined.
@@ -137,6 +140,8 @@ func (x Text) How(a ToolAdvice, quote func(string) string) string {
 	return strings.Join(parts, ", ")
 }
 
+func plain(s string) string { return s }
+
 // Do is the plain Do line: the sentence, then "→ <command>" when there is one.
 func (x Text) Do(a ToolAdvice, quote func(string) string) string {
 	s := x.Action(a)
@@ -146,7 +151,6 @@ func (x Text) Do(a ToolAdvice, quote func(string) string) string {
 	return s
 }
 
-// Basis is "Official docs" and the like.
 func (x Text) Basis(b string) string { return x.T["basis_"+b] }
 
 // judge is the name of a judging model, with a note when it is not tested, or not with the rules it judged by.
@@ -186,8 +190,8 @@ func byTool(vs []JudgeVerdicts) (out [][]JudgeVerdicts) {
 	return out
 }
 
-// Stale is the old-data warnings (price table, advice catalogue).
-func (x Text) Stale(m *Model) []string {
+// stale is the old-data warnings (price table, advice catalogue).
+func (x Text) stale(m *Model) []string {
 	var w []string
 	if m.PricesStale {
 		w = append(w, x.Tr("stale", "what", x.T["w_prices"], "d", m.PricesRead, "n", m.PricesDays))
@@ -200,7 +204,7 @@ func (x Text) Stale(m *Model) []string {
 
 // Warnings go under the header facts and in the terminal summary: old data and a rubric that is not the bundled one.
 func (x Text) Warnings(m *Model) []string {
-	w := x.Stale(m)
+	w := x.stale(m)
 	if len(m.Custom) > 0 {
 		w = append(w, x.Tr("w_custom", "v", strings.Join(m.Custom, ", "), "b", m.Validated))
 	}
@@ -214,22 +218,9 @@ func (x Text) Warnings(m *Model) []string {
 }
 
 // Rule is the plain label of a rule code (the code itself when it has none).
-func (x Text) Rule(r string) string {
-	if s, ok := x.T["rule_"+r]; ok {
-		return s
-	}
-	return r
-}
+func (x Text) Rule(r string) string { return cmp.Or(x.T["rule_"+r], r) }
 
-// SizeWord is "serious" or "small".
-func (x Text) SizeWord(s string) string {
-	if v, ok := x.T["size_"+s]; ok {
-		return v
-	}
-	return s
-}
-
-// ---------------------------------------------------------------- display width
+func (x Text) SizeWord(s string) string { return cmp.Or(x.T["size_"+s], s) }
 
 // Width counts East Asian wide and full-width characters as 2 columns.
 func Width(s string) int {
