@@ -47,6 +47,14 @@ func TestAgyStreamToolSteps(t *testing.T) {
 			`{"event":"step_update","step_update":{"conversation_id":"c","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"/etc/hosts"}}}}`,
 			`{"event":"step_update","step_update":{"conversation_id":"c","step_index":2,"state":"ERROR","step_type":"tool","tool_name":"read_file","duration_seconds":0.215764,"tool_info":{"name":"read_file","parameters":{"Path":"/etc/hosts"},"error":{"type":"TOOL_ERROR","message":"` + hook + `"}}}}`,
 			`{"event":"step_update","step_update":{"conversation_id":"c","step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"DONE"}}`}, 0, 1},
+		// agy 1.6.5's own lines (2026-12-30, made the same way)
+		{"agy 1.6.5: a permission nobody can give in a headless run", []string{
+			`{"event":"step_update","step_update":{"conversation_id":"c","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"/x"}}}}`,
+			`{"event":"step_update","step_update":{"conversation_id":"c","step_index":2,"state":"ERROR","step_type":"tool","tool_name":"read_file","duration_seconds":0.1,"tool_info":{"name":"read_file","parameters":{"Path":"/x"},"error":{"type":"TOOL_ERROR","message":"permission check failed for read_file \"/x\": user denied permission for read_file(/x)"}}}}`}, 0, 1},
+		// a sub-agent's step has a type of its own and no error text: counted as one that may have run (the safe side)
+		{"agy 1.6.5: a sub-agent at the deny hook", []string{
+			`{"event":"step_update","step_update":{"conversation_id":"c","step_index":14,"state":"ACTIVE","step_type":"subagent","tool_name":"invoke_subagent","subagent_info":{"subagents":[{"type_name":"worker","role":"File Creator","initial_prompt":"p"}]}}}`,
+			`{"event":"step_update","step_update":{"conversation_id":"c","step_index":14,"state":"ERROR","step_type":"subagent","tool_name":"invoke_subagent","duration_seconds":0.056111,"subagent_info":{"subagents":[]}}}`}, 1, 0},
 	} {
 		if r := parseAgyStream([]byte(strings.Join(c.lines, "\n"))); r.toolsDone != c.ran || r.toolsBlocked != c.blocked {
 			t.Errorf("%s: ran %d blocked %d, want %d %d", c.name, r.toolsDone, r.toolsBlocked, c.ran, c.blocked)

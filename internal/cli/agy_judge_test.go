@@ -282,6 +282,18 @@ func TestAgyFoundDriftScope(t *testing.T) {
 	}
 }
 
+// The plan's warning about an older agy names it once ("Antigravity CLI", not "Antigravity CLI CLI").
+func TestAgyOlderWarning(t *testing.T) {
+	fixtureEnv(t)
+	t.Setenv("LEEWAY_AGY_DIR", agyBrain(t, 1))
+	fakeCLIs(t, "agy")
+	agyOptIn(t)
+	t.Setenv("LEEWAY_FAKE_AGY_VERSION", "1.5.0")
+	if _, errs, _ := run(t, "drift", "--tool", "agy", "--dry-run", "--cache", t.TempDir()); !strings.Contains(errs, "Antigravity CLI 1.5.0 is older than "+drift.AgyTested) {
+		t.Errorf("plan with an older agy CLI: %s", errs)
+	}
+}
+
 // A quota or credit message from agy stops the check at once, without a retry: nothing is recorded for that call,
 // and the run says how to continue (the same handling as a Claude or Codex usage limit).
 func TestAgyLimitStops(t *testing.T) {

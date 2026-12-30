@@ -177,7 +177,7 @@ func (j *judging) sayNotes(tool string, notes []string) {
 	for _, n := range notes {
 		if n != "" && !j.said["note "+n] {
 			j.said["note "+n] = true
-			j.Log(py.Fill(messages.Drift["cli_note"], "tool", messages.Tool[tool], "msg", n))
+			j.Log(py.Fill(messages.Drift["cli_note"], "tool", strings.TrimSuffix(messages.Tool[tool], " CLI"), "msg", n))
 		}
 	}
 }

@@ -2,6 +2,17 @@
 
 All notable changes to Leeway (`agent-leeway`) are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2026-12-30
+
+### Changed
+- Judging with agy (`--model agy=agy`): your own agy setup no longer reaches the judge. `GEMINI.md`, `AGENTS.md`, rule files, skill descriptions and MCP tool names used to be part of every judge run, and your agy hooks, those of plugins included, ran in it: they were given the text being judged and could add their own. All of this could change verdicts. Verdicts already stored stay as they are, and nothing marks which of them were affected.
+- Judging with agy: if a hook still adds text to a judge run, Leeway does not use that answer. The check stops and says how to keep the hook out.
+- Judging with agy: agy itself now also refuses the judge's requests to your MCP servers, even if Leeway's hook that denies every tool cannot run. That hook already stopped them. agy still starts the servers.
+- Judging with agy: an agent named `leeway-judge` in a folder above Leeway's cache, when that folder is in the same repository, could take the judge's place and leave out the hook. The judge agent now has a random name.
+- Judging with agy works with a relative `--cache` folder. The check used to stop after the first judge run.
+- The warning about an older Antigravity CLI no longer says "Antigravity CLI CLI".
+- Judging with agy: the locks that keep a judge run from using tools were checked on agy 1.6.5, so the plan no longer warns about that version. One of them, agy's permission mode, had no effect on file edits and commands because agy starts in auto mode; Leeway now turns auto mode off. No tool ran in a judge run with all locks on.
+
 ## [0.4.1] - 2026-12-30
 
 ### Fixed

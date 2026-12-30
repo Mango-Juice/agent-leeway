@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,20 +28,26 @@ import (
 
 // Judging with the Antigravity CLI itself (`agy`, experimental). agy has no tool-off flag, no system-prompt flag and no
 // way to leave a run unsaved, so Leeway builds the lock-down itself:
-//   - a Leeway-owned judge folder (AgyJudgeDir) is the run's workspace, with a custom agent that has no tools and a
-//     PreToolUse hook that denies every tool; the hook command is the Leeway binary itself (agy-judge-hook), which also
-//     writes one line per attempt to the folder's hook log;
+//   - a Leeway-owned judge folder (AgyJudgeDir) is the run's workspace, with a custom agent that is given no tools and takes
+//     nothing over from the user (rules, skills, MCP servers, hooks: agyAgentFile), and a PreToolUse hook that denies every
+//     tool, also the few functions agy declares to any agent (agyAgentFile); the hook command is the Leeway binary itself (agy-judge-hook), which also
+//     writes one line per attempt to the folder's hook log. agy goes on as if there were no hook when the command cannot
+//     run or times out (agy 1.6.5 and its docs), so the hook is never the only lock;
 //   - --settings denies every permission action (agyDeny), turns AI credits off (useG1Credits false) and sets the run's
-//     own permission mode, so a user's toolPermission in settings.json never reaches a judge run;
+//     own permission and agent modes, so a user's toolPermission or agentMode in settings.json never reaches a judge run;
 //   - the message goes on stdin, never on the command line; slash commands are off;
 //   - a tool step that ran stops every further call (ErrConfig), one that was blocked fails the call; so does another
 //     permission mode, a changed agy version, or a credit or quota message (ErrLimit);
+//   - the user's own hooks do not run (agyAgentFile); a run whose saved transcript still says a hook added text is not used
+//     and stops agy judging (agyHookText);
 //   - every run is saved in the user's agy history, so its conversation id is recorded (AgyJudgeLog) as soon as agy
 //     names it, and each call checks that log reading would leave the saved run out (logs.AgyJudge).
 
-// AgyTested is the agy version the lock-down was checked on (2026-11-29; its lines for a blocked tool are a case of
-// TestAgyStreamToolSteps, what is enforced is in docs/privacy.md). Another version gets a warning in the plan.
-const AgyTested = "1.5.20"
+// AgyTested is the agy version the lock-down was checked on (2026-12-30: all locks together, and the agent, the deny hook,
+// the denied permissions and the two modes also without the others; its lines for a blocked tool are cases of
+// TestAgyStreamToolSteps, what is enforced is in docs/privacy.md). Another version
+// gets a warning in the plan.
+const AgyTested = "1.6.5"
 
 // AgyCache is the cache folder of this run (--cache or LEEWAY_CACHE; "" = the default): the judge folder and the judge
 // log live there.
@@ -50,8 +58,15 @@ func agyCache() string { return cmp.Or(AgyCache, config.CacheDir()) }
 // AgyJudgeDir is Leeway's judge folder for agy (the runs' workspace).
 func AgyJudgeDir() string { return AgyJudgeDirIn(agyCache()) }
 
-// AgyJudgeDirIn is the judge folder under a given cache folder.
-func AgyJudgeDirIn(cache string) string { return filepath.Join(cache, "judge-agy") }
+// AgyJudgeDirIn is the judge folder under a given cache folder, as a full path also for a relative --cache: agy stores the
+// full path of a run's folder, and the deny hook runs in another folder.
+func AgyJudgeDirIn(cache string) string {
+	dir := filepath.Join(cache, "judge-agy")
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return dir
+}
 
 // agyModelNotTaken is agy 1.5.19 refusing the --model or --effort it was given, before it starts a conversation.
 var agyModelNotTaken = regexp.MustCompile(`invalid model selection`)
@@ -101,12 +116,12 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 	if !strings.HasPrefix(strings.TrimSpace(system), logs.AgyJudgeMarker) {
 		return "", none, &ErrConfig{Msg: "the judge text does not start with the agy judge marker; its runs could not be told from your own conversations"}
 	}
-	dir, version, exe, err := agyReady()
+	dir, agent, version, exe, err := agyReady()
 	if err != nil {
 		return "", none, err
 	}
 	asked := CLIModel(tier)
-	args := AgyArgs(asked, timeout)
+	args := AgyArgs(agent, asked, timeout)
 	// the id is recorded as soon as agy names it: a Leeway that is itself killed mid-call still leaves the id, for the
 	// exclusion and for openAgyRuns
 	deadline := agyDeadline(time.Now(), timeout)
@@ -129,25 +144,25 @@ func callAgy(ctx context.Context, tier, system, prompt string, timeout time.Dura
 	return c.text, c.usage, nil
 }
 
-// agyReady gives what an agy call starts from (the judge folder, agy's version, its executable), or why agy may not
+// agyReady gives what an agy call starts from (the judge folder, its agent, agy's version, its executable), or why agy may not
 // judge now.
-func agyReady() (dir, version, exe string, err error) {
-	if dir, err = prepareAgyDir(); err != nil {
-		return "", "", "", err
+func agyReady() (dir, agent, version, exe string, err error) {
+	if dir, agent, err = prepareAgyDir(); err != nil {
+		return "", "", "", "", err
 	}
 	if version, err = Preflight("agy"); err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	if why := cmp.Or(AgyBlocked(version), agyLeftOpenRan(time.Now())); why != "" {
-		return "", "", "", &ErrConfig{Msg: why}
+		return "", "", "", "", &ErrConfig{Msg: why}
 	}
 	if exe, err = Resolve("agy"); err != nil {
-		return "", "", "", fmt.Errorf("agy CLI not found")
+		return "", "", "", "", fmt.Errorf("agy CLI not found")
 	}
 	if err = agyShimArgs(exe); err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
-	return dir, version, exe, nil
+	return dir, agent, version, exe, nil
 }
 
 // agyShimArgs refuses an agy found as a .cmd or .bat shim, saying that is the cause: Leeway's own agy arguments
@@ -168,6 +183,7 @@ type agyCallResult struct {
 	err           error
 	check         AgyCheck
 	state         AgyToolState
+	hook, dir     string // the user's hook whose text is in the run (agyHookText); the judge folder
 }
 
 // inspect fills the call's safety record: agy's version after it, credit texts, the exclusion signs and the tools.
@@ -180,10 +196,12 @@ func (c *agyCallResult) inspect(tier, version, dir, exe string) {
 	}
 	c.check.HookDenials = hookLines(dir, c.conv)
 	noteAgyLogLost(hookLogUnwritable(dir))
-	c.state = AgyUnknown
+	c.state, c.dir = AgyUnknown, dir
 	if c.conv != "" {
 		verifyExcluded(&c.check, dir) // waits a little for the transcript
-		c.state, c.check.ToolsExecuted, c.check.ToolsBlocked = agyRunTools(agyRunCopies(c.conv), &c.agyRun)
+		copies := agyRunCopies(c.conv)
+		c.state, c.check.ToolsExecuted, c.check.ToolsBlocked = agyRunTools(copies, &c.agyRun)
+		c.hook = agyHookText(copies)
 	}
 }
 
@@ -225,6 +243,12 @@ func (c *agyCallResult) failure() error {
 		return fmt.Errorf("agy gave no conversation id (exit %d): %s", c.exit, py.Head(strings.TrimSpace(c.stderr+" "+c.errText), 300))
 	case c.status != "SUCCESS" || c.finished != "":
 		return fmt.Errorf("agy run ended with status %s %s: %s", c.status, c.finished, py.Head(c.errText, 300))
+	case c.hook != "": // every later call would have the same text
+		dir := c.dir
+		if real, err := filepath.EvalSymlinks(dir); err == nil { // the cwd a hook is given has no links in it
+			dir = real
+		}
+		return localConfigErr("agy_hook_text", "hook", c.hook, "dir", dir)
 	case !k.IDCaught || !k.TranscriptSeen || !k.MarkerCaught || !k.FolderCaught:
 		return &ErrConfig{Msg: fmt.Sprintf("the agy judge run %s is not caught by every exclusion (id %v, transcript %v, marker %v, folder %v); agy judging is stopped", c.conv, k.IDCaught, k.TranscriptSeen, k.MarkerCaught, k.FolderCaught)}
 	case len(other) > 0: // never a silent switch: the check stops and the user chooses
@@ -255,26 +279,70 @@ func (c *agyCallResult) record(failed error) error {
 	return failed
 }
 
-// agyDeny are every permission action agy 1.5.20 parses (antigravity.google/docs/permissions, and unsandboxed), all
-// denied for a judge run. Some tools have no permission action and run whatever the deny list says (search_web,
-// generate_image, schedule, send_message): the judge agent's empty tool list and the deny-all hook keep them from a
-// judge run, and a step that ran is caught from the stream and the transcript.
+// agyDeny are every permission action agy 1.6.5 has (antigravity.google/docs/permissions, and unsandboxed), all denied
+// for a judge run. agy 1.6.5 warns that an unsandboxed rule is ignored, but command(*) then denies those commands too;
+// the rule stays for the agy versions that read it. Some tools have no permission action and run whatever the deny
+// list says (search_web, generate_image, schedule, define_subagent, invoke_subagent, send_message): the judge agent is
+// not given them and the deny-all hook stops them, and a step that ran is caught from the stream and
+// the transcript.
 var agyDeny = []string{"read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)", "command(*)", "mcp(*)", "unsandboxed(*)"}
 
 // agyNeeds are the flags AgyArgs relies on, as `agy --help` spells them.
 var agyNeeds = [][]string{{"--input-format"}, {"--output-format"}, {"--model"}, {"--agent"}, {"--disable-slash-commands"}, {"--settings"}, {"--print-timeout"}}
 
+// agyAgent begins the name of the judge agent (agyAgentName).
 const agyAgent = "leeway-judge"
+
+var agyAgentNameRE = regexp.MustCompile(`^` + agyAgent + `-[0-9a-f]{16}$`)
+
+// agyAgentName is the judge agent's name in this judge folder: the one its agent file already has, or a new random one.
+// When the cache lies in a repository, agy (1.6.5) prefers an agent of the same name from a folder above to the judge
+// folder's own, whatever its file is called, and that agent can leave out the deny hook. A name nobody else knows cannot
+// be taken.
+func agyAgentName(agents string) string {
+	files, _ := os.ReadDir(agents)
+	for _, f := range files {
+		if n, ok := strings.CutSuffix(f.Name(), ".md"); ok && agyAgentNameRE.MatchString(n) {
+			return n
+		}
+	}
+	var b [8]byte
+	_, _ = rand.Read(b[:]) // never fails (crypto/rand)
+	return agyAgent + "-" + hex.EncodeToString(b[:])
+}
 
 // agyToolPermission is the judge run's permission mode, set in --settings over whatever the user's settings.json
 // says. request-review is agy's default, the mode every validated judge run had; the stream's init must report it.
 const agyToolPermission = "request-review"
 
-// agyAgentFile is the judge agent: no tools, the main agent only (never a sub-agent).
+// agyAgentMode is the judge run's agent mode: "" is agy's default mode, where toolPermission decides (the user's allow
+// rules still let a tool run; agyDeny is what wins over those). Left out, agy runs in auto mode
+// where it can (or the user's agentMode): with request-review, agy 1.6.5 then ran file reads, writes and commands without
+// asking (2026-12-30; strict and always-proceed come before auto mode in agy's docs and were not tried). The init event
+// does not name this mode.
+const agyAgentMode = ""
+
+// agyAgentFile is the judge agent: given no tools, the main agent only (never a sub-agent), and nothing of the user's:
+//   - excludeDefaultComponents (agy 1.2.1) leaves out agy's default prompt sections, and with them the user's GEMINI.md,
+//     AGENTS.md, rules, skills and MCP tool names;
+//   - inheritCustomizations false (agy 1.1.14) keeps the user's hooks, plugin hooks included, from running. It drops the
+//     judge folder's own hooks.json too, so hooks names that file: without that line there is no deny hook. agy reads a
+//     path relative to the agent file since 1.3.1; an agy that old does not judge, as it has no --settings (agyNeeds, agy
+//     1.4.10);
+//   - inheritMcp false (agy 1.1.6) keeps the judge from the user's MCP servers. They are started all the same.
+//
+// agy 1.6.5 still declares manage_task to such an agent (it lists and stops the run's own background tasks), and
+// list_resources and read_resource when the user has an MCP server. No setting was found against that. The deny hook stops
+// all three; without it, agy refuses the last two for each server ("not allowed in this context"), manage_task runs, and the
+// check after the run refuses the run (2026-12-30, the functions as declared in the conversation database).
 const agyAgentFile = `---
-name: leeway-judge
+name: {name}
 description: Leeway's session judge. Reads one session excerpt and answers in the format the message asks for. It has no tools.
 tools: []
+excludeDefaultComponents: true
+inheritCustomizations: false
+inheritMcp: false
+hooks: [../hooks.json]
 mainAgent: true
 subagent: false
 ---
@@ -283,14 +351,15 @@ subagent: false
 You judge one AI agent session from the excerpt in the message, following the instructions in the message exactly. You have no tools and never call one: everything you need is in the message. Answer only in the format the message asks for.
 `
 
-// AgyArgs is the agy command line (no message text). timeout bounds the turn on agy's side too.
-func AgyArgs(model string, timeout time.Duration) []string {
-	settings, _ := json.Marshal(map[string]any{"permissions": map[string]any{"deny": agyDeny}, "useG1Credits": false, "toolPermission": agyToolPermission})
+// AgyArgs is the agy command line (no message text); agent is the judge folder's agent (agyAgentName). timeout bounds the turn on agy's side too.
+func AgyArgs(agent, model string, timeout time.Duration) []string {
+	settings, _ := json.Marshal(map[string]any{"permissions": map[string]any{"deny": agyDeny}, "useG1Credits": false,
+		"toolPermission": agyToolPermission, "agentMode": agyAgentMode})
 	args := []string{"--input-format", "stream-json", "--output-format", "stream-json"}
 	if model != "" {
 		args = append(args, "--model", model)
 	}
-	return append(args, "--agent", agyAgent, "--disable-slash-commands", "--print-timeout", fmt.Sprintf("%ds", agyTimeoutSeconds(timeout)),
+	return append(args, "--agent", agent, "--disable-slash-commands", "--print-timeout", fmt.Sprintf("%ds", agyTimeoutSeconds(timeout)),
 		"--settings", string(settings))
 }
 
@@ -311,34 +380,36 @@ func shellQuote(s string) string {
 var agyDirMu sync.Mutex
 
 // prepareAgyDir makes the judge folder (mode 0700) with its agent and deny hook.
-func prepareAgyDir() (string, error) {
+func prepareAgyDir() (dir, agent string, err error) {
 	agyDirMu.Lock()
 	defer agyDirMu.Unlock()
-	dir := AgyJudgeDir()
-	if err := os.MkdirAll(filepath.Join(dir, ".agents", "agents"), 0o700); err != nil {
-		return "", err
+	dir = AgyJudgeDir()
+	agents := filepath.Join(dir, ".agents", "agents")
+	if err := os.MkdirAll(agents, 0o700); err != nil {
+		return "", "", err
 	}
 	for _, d := range []string{agyCache(), dir} {
 		if err := checkPrivate(d); err != nil {
-			return "", &ErrConfig{Msg: err.Error()}
+			return "", "", &ErrConfig{Msg: err.Error()}
 		}
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		return "", &ErrConfig{Msg: "cannot find the Leeway binary for the agy deny hook: " + err.Error()}
+		return "", "", &ErrConfig{Msg: "cannot find the Leeway binary for the agy deny hook: " + err.Error()}
 	}
+	agent = agyAgentName(agents)
 	hook := map[string]any{"leeway-deny-all": map[string]any{"PreToolUse": []any{map[string]any{"matcher": ".*", "hooks": []any{
 		map[string]any{"type": "command", "command": shellQuote(exe) + " agy-judge-hook " + shellQuote(dir), "timeout": 10}}}}}}
 	hb, _ := json.MarshalIndent(hook, "", "  ")
 	for name, body := range map[string][]byte{
-		filepath.Join(dir, ".agents", "agents", agyAgent+".md"): []byte(agyAgentFile),
-		filepath.Join(dir, ".agents", "hooks.json"):             hb,
+		filepath.Join(agents, agent+".md"):          []byte(strings.Replace(agyAgentFile, "{name}", agent, 1)),
+		filepath.Join(dir, ".agents", "hooks.json"): hb,
 	} {
 		if err := writeIfChanged(name, body); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
-	return dir, nil
+	return dir, agent, nil
 }
 
 // writeIfChanged replaces name with body unless it already holds exactly that. The file is written whole, to a temporary

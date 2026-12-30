@@ -36,15 +36,24 @@ func TestAgyJudgeCall(t *testing.T) {
 	if strings.Contains(args, "session text") || strings.Contains(args, "rubric") {
 		t.Error("the message reached the command line")
 	}
-	for _, want := range []string{"--input-format\x00stream-json", "--agent\x00leeway-judge", "--disable-slash-commands", `"useG1Credits":false`, `"toolPermission":"request-review"`, "--model\x00gemini-4-neon-high",
-		// every permission action agy 1.5.20 parses is denied (the eight of command|read_file|write_file|read_url|mcp|execute_url|download_url|unsandboxed)
+	for _, want := range []string{"--input-format\x00stream-json", "--disable-slash-commands", `"useG1Credits":false`, `"toolPermission":"request-review"`, `"agentMode":""`, "--model\x00gemini-4-neon-high",
+		// every permission action agy 1.6.5 has is denied (the eight of command|read_file|write_file|read_url|mcp|execute_url|download_url|unsandboxed)
 		`"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","command(*)","mcp(*)","unsandboxed(*)"]`} {
 		if !strings.Contains(args, want) {
 			t.Errorf("command line lacks %q", want)
 		}
 	}
 	agents := filepath.Join(AgyJudgeDir(), ".agents")
-	if agent := readText(filepath.Join(agents, "agents", "leeway-judge.md")); !strings.Contains(agent, "tools: []") || !strings.Contains(agent, "subagent: false") {
+	_, rest, _ := strings.Cut(args, "--agent\x00")
+	name, _, _ := strings.Cut(rest, "\x00")
+	if !agyAgentNameRE.MatchString(name) {
+		t.Errorf("agent asked for: %q", name)
+	}
+	if agent := readText(filepath.Join(agents, "agents", name+".md")); !strings.Contains(agent, "\nname: "+name+"\n") || !strings.Contains(agent, "\ntools: []\n") || !strings.Contains(agent, "\nsubagent: false\n") ||
+		// without these the user's rules, skills, MCP tool names, hooks and MCP servers reach the judge
+		!strings.Contains(agent, "\nexcludeDefaultComponents: true\ninheritCustomizations: false\ninheritMcp: false\n") ||
+		// and without this one inheritCustomizations drops the deny hook (the path is relative to the agent file)
+		!strings.Contains(agent, "\nhooks: [../hooks.json]\n") {
 		t.Errorf("agent file: %s", agent)
 	}
 	var h map[string]map[string][]struct {
@@ -93,6 +102,10 @@ func TestAgyCallSafety(t *testing.T) {
 		{"another permission mode", "strict", nil, "config", `permission mode "strict"`, ""},
 		{"no permission mode said", "no-perm", nil, "config", "did not say which permission mode", `""`},
 		{"agy updated during the run", "", []string{"VFILE", filepath.Join(t.TempDir(), "v")}, "config", "changed version", ""},
+		{"a user's hook added a system message", "hook-text", nil, "config", "an agy hook of yours (PreInvocation)", "exclusion"},
+		{"a user's Stop hook made agy go on", "hook-stop", nil, "config", "an agy hook of yours (Stop)", "exclusion"},
+		{"a user's hook added a user message", "hook-user", nil, "config", "an agy hook of yours (SessionStart/PreInvocation/PostInvocation)", "exclusion"},
+		{"a system message agy does not say a hook added", "other-note", nil, "ok", "", ""},
 		{"no transcript", "no-save", nil, "config", "not caught by every exclusion", ""},
 		{"no transcript and another model", "no-save", []string{"MODEL", "gemini-3-flash"}, "config", "not caught by every exclusion", ""},
 		{"another model answered", "", []string{"MODEL", "gemini-3-flash"}, "model", "gemini-3-flash", ""},
@@ -129,6 +142,26 @@ func TestAgyCallSafety(t *testing.T) {
 	}
 }
 
+// The folder a hook's stop names is the one agy gives hooks as cwd: with no link left in it.
+func TestAgyHookStopNamesTheRealFolder(t *testing.T) {
+	fakeAgy(t, "hook-text")
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("no symbolic links here: ", err)
+	}
+	old := AgyCache
+	t.Cleanup(func() { AgyCache = old })
+	AgyCache = filepath.Join(link, "cache")
+	err = askAgy(t.Context())
+	if want := "cwd is " + filepath.Join(real, "cache", "judge-agy"); err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("says %v, want %q", err, want)
+	}
+}
+
 // The judge run's permission mode is the one Leeway sets in --settings, whatever the user's settings.json says
 // (none, always-proceed, strict): the call passes the gate with request-review, and the user's file is left as it was.
 func TestAgyJudgePermissionOverride(t *testing.T) {
@@ -144,6 +177,36 @@ func TestAgyJudgePermissionOverride(t *testing.T) {
 		}
 		if !strings.Contains(readText(argv), `"toolPermission":"request-review"`) || readText(settings) != user {
 			t.Errorf("user settings %q: not overridden, or changed to %q", user, readText(settings))
+		}
+	}
+}
+
+// An agent of the judge agent's name in a folder above would be run in its place, so the name is random: another in each
+// judge folder, the same one in every call that uses the folder. With a relative --cache a judge run is still caught by its
+// folder, and the deny hook, which runs in another folder, is given the full path of its log's.
+func TestAgyAgentName(t *testing.T) {
+	fakeAgy(t, "")
+	old := AgyCache
+	t.Cleanup(func() { AgyCache = old })
+	t.Chdir(t.TempDir())
+	seen := map[string]bool{}
+	for _, cache := range []string{"one", "two"} {
+		AgyCache = cache
+		dir, name, err := prepareAgyDir()
+		if err != nil || !agyAgentNameRE.MatchString(name) || seen[name] {
+			t.Fatalf("name %q, seen %v, %v", name, seen, err)
+		}
+		seen[name] = true
+		if _, again, err := prepareAgyDir(); err != nil || again != name {
+			t.Errorf("the next call has %q, want %q: %v", again, name, err)
+		}
+		if err := askAgy(t.Context()); err != nil {
+			t.Errorf("a relative cache: %v", err)
+		}
+		var h map[string]map[string][]struct{ Hooks []struct{ Command string } }
+		if err := json.Unmarshal([]byte(readText(filepath.Join(dir, ".agents", "hooks.json"))), &h); err != nil ||
+			!strings.HasSuffix(h["leeway-deny-all"]["PreToolUse"][0].Hooks[0].Command, " agy-judge-hook "+shellQuote(dir)) || !filepath.IsAbs(dir) {
+			t.Errorf("hook command: %+v %v", h, err)
 		}
 	}
 }
@@ -164,7 +227,7 @@ func TestAgyHook(t *testing.T) {
 // An agy found as a .cmd shim can never judge (Leeway's own --settings JSON has quotes): the line says so, and does
 // not send the user to the temporary folder. A native agy passes as before.
 func TestAgyShimSaysTheCause(t *testing.T) {
-	if checkShimArgs(`C:/x/agy.cmd`, AgyArgs("gemini-4-neon-high", time.Minute)) == nil {
+	if checkShimArgs(`C:/x/agy.cmd`, AgyArgs("a", "gemini-4-neon-high", time.Minute)) == nil {
 		t.Fatal("the agy arguments pass a batch shim; the shim refusal says the wrong cause")
 	}
 	err := agyShimArgs(`C:/Users/x/AppData/Roaming/npm/agy.cmd`)
@@ -182,7 +245,7 @@ func TestAgyShimSaysTheCause(t *testing.T) {
 func TestAgyJudgeFolderWrites(t *testing.T) {
 	fakeAgy(t, "")
 	prepare := func() string {
-		dir, err := prepareAgyDir()
+		dir, _, err := prepareAgyDir()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -199,7 +262,7 @@ func TestAgyJudgeFolderWrites(t *testing.T) {
 				return
 			default:
 				_ = writeIfChanged(hooks, []byte(`{"stale": true}`)) // another Leeway binary preparing the folder: rewritten each time
-				_, _ = prepareAgyDir()
+				_, _, _ = prepareAgyDir()
 			}
 		}
 	})

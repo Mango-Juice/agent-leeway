@@ -74,7 +74,7 @@ var Cli = map[string]string{
 		"  - Prices come from a local table ({prices}); nothing is fetched.",
 	"privacy_agy_off":       "{dir} and {orca}, the agy homes of the Orca app (not read: no such folder exists, or settings.json says \"agy\": false; --tool agy reads them)",
 	"privacy_agy_places":    "{dir} and {orca}, the agy homes of the Orca app ({n} found now; * is 32 hexadecimal characters, one home per chat). In those homes only the conversations' transcripts and databases are read, no other file",
-	"privacy_paths":         "Cache: {cache}\nReports: {reports}\nSettings: {settings}\nClaude Code logs: {claude}\nCodex logs: {codex}\nAntigravity CLI logs (experimental): {agy}\nagy judging (only when agy is chosen as the judge, --model agy=agy or settings.json \"judge\"): its run folder {agyjudge} (an agent with no tools and a deny-all hook; blocked tool attempts in {agyhook}), each run's checks in {agylog} (ids and counts, no text); every judge run is also saved in agy's own conversation list",
+	"privacy_paths":         "Cache: {cache}\nReports: {reports}\nSettings: {settings}\nClaude Code logs: {claude}\nCodex logs: {codex}\nAntigravity CLI logs (experimental): {agy}\nagy judging (only when agy is chosen as the judge, --model agy=agy or settings.json \"judge\"): its run folder {agyjudge} (an agent that is given no tools, and a hook that denies every tool; blocked tool attempts in {agyhook}), each run's checks in {agylog} (ids and counts, no text); every judge run is also saved in agy's own conversation list",
 	"folder_read":           "Read {tool} logs: {dir} ({n:,} session files, {w:,} touched in this window)",
 	"folder_absent":         "No {tool} logs at {dir} (folder not found; {tool} is skipped).",
 	"folder_missing":        "The {tool} log folder {dir} does not exist. Check --claude-dir / --codex-dir / --agy-dir, settings.json and CLAUDE_CONFIG_DIR / CODEX_HOME / LEEWAY_AGY_DIR.",
@@ -277,6 +277,7 @@ var Drift = map[string]string{
 	"grouping_agy":              "Grouping is not available for Antigravity CLI sessions; the agy grouping setting is ignored.",
 	"agy_shim":                  "the agy found is a batch shim ({name}), so agy judging cannot run: Leeway's own agy arguments (the --settings JSON) have characters cmd.exe would interpret. Put agy's native executable first on PATH, or judge agy sessions with --model agy=claude or agy=codex",
 	"agy_perm_other":            "agy ran with permission mode {perm}, not the {want} that Leeway set; agy judging is stopped",
+	"agy_hook_text":             "an agy hook of yours ({hook}) put text into the judge run, so its answer is not used and agy judging is stopped. Turn the hook off (/hooks in agy; /plugin for a plugin's), or have it add nothing when its input's cwd is {dir}",
 	"agy_perm_none":             "agy did not say which permission mode the run used, so it cannot be told it was the {want} that Leeway set; agy judging is stopped",
 	"agy_log_unwritten":         "An agy judge record could not be written ({msg}); a later check may not know this judge run or what it tried. Check the cache folder before judging with agy again.",
 }

@@ -189,7 +189,7 @@ func (r *driftRun) sayUntested(cli, v string) {
 			// default settings ("Model metadata ... not found", seen with 0.169.0); the validated model is kept
 			key = "cli_older_codex"
 		}
-		r.say(key, "tool", messages.Tool[cli], "v", drift.BareVersion(v), "tested", drift.BareVersion(drift.TestedCLIs[cli]))
+		r.say(key, "tool", strings.TrimSuffix(messages.Tool[cli], " CLI"), "v", drift.BareVersion(v), "tested", drift.BareVersion(drift.TestedCLIs[cli]))
 	}
 	if cli == "agy" && drift.JudgeCmd() == "" && drift.BareVersion(v) != drift.AgyTested {
 		r.say("agy_untested", "v", drift.BareVersion(v), "tested", drift.AgyTested)

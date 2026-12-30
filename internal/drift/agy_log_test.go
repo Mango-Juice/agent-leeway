@@ -279,7 +279,7 @@ func TestAgyDeadline(t *testing.T) {
 			t.Errorf("%v: deadline %v is not after %v", timeout, d, after)
 		}
 	}
-	if a := AgyArgs("m", 400*time.Millisecond); !strings.Contains(strings.Join(a, " "), "--print-timeout 1s") {
+	if a := AgyArgs("a", "m", 400*time.Millisecond); !strings.Contains(strings.Join(a, " "), "--print-timeout 1s") {
 		t.Errorf("a time limit under a second is not rounded up: %v", a)
 	}
 }
@@ -295,7 +295,7 @@ func TestAgyLogLostIsKept(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			readOnly(t, filepath.Join(t.TempDir(), "probe")) // skips where a read-only file is writable
 			fakeAgy(t, "")
-			if _, err := prepareAgyDir(); err != nil {
+			if _, _, err := prepareAgyDir(); err != nil {
 				t.Fatal(err)
 			}
 			shut(t)
@@ -320,7 +320,7 @@ func TestAgyLogLostIsKept(t *testing.T) {
 // log: each call still judges).
 func TestJudgeAllSaysAgyLogLostOnce(t *testing.T) {
 	fakeAgy(t, "")
-	if _, err := prepareAgyDir(); err != nil {
+	if _, _, err := prepareAgyDir(); err != nil {
 		t.Fatal(err)
 	}
 	readOnly(t, AgyHookLog(AgyJudgeDir()))

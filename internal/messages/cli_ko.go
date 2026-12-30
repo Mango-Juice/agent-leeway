@@ -166,6 +166,7 @@ var driftKO = map[string]string{
 	"grouping_agy":              "Antigravity CLI 세션은 뜻으로 묶기를 하지 않습니다. agy 묶기 설정은 무시합니다.",
 	"agy_shim":                  "찾은 agy 실행 파일이 .cmd나 .bat 형태({name})라 agy 판정을 실행할 수 없습니다: Leeway가 agy에 넘기는 인수(--settings JSON)에 cmd.exe가 해석하는 문자가 있습니다. agy의 실행 파일(.exe)을 PATH 앞에 두거나, --model agy=claude 또는 agy=codex로 agy 세션을 판정하세요",
 	"agy_perm_other":            "agy가 Leeway가 정한 {want}가 아닌 {perm} 권한 모드로 돌았습니다. agy 판정을 멈춥니다",
+	"agy_hook_text":             "agy에 설정해 둔 훅({hook})이 판정 실행에 글을 끼워 넣어 그 답을 쓰지 않습니다. agy 판정을 멈춥니다. 그 훅을 끄거나(agy에서 /hooks, 플러그인의 훅은 /plugin), 훅이 받는 입력의 cwd가 {dir}이면 아무것도 넣지 않게 하세요",
 	"agy_perm_none":             "agy가 이번 실행의 권한 모드를 알리지 않아 Leeway가 정한 {want}였는지 알 수 없습니다. agy 판정을 멈춥니다",
 	"agy_log_unwritten":         "agy 판정 기록을 쓰지 못했습니다({msg}). 다음 점검이 이 판정 실행이나 그 실행이 시도한 것을 모를 수 있습니다. agy로 다시 판정하기 전에 캐시 폴더를 확인하세요.",
 }
@@ -213,7 +214,7 @@ var cliKO = map[string]string{
 		"  - 가격은 로컬 가격표({prices})에서 가져오며 아무것도 내려받지 않습니다.",
 	"privacy_agy_off":       "{dir}, {orca}(Orca 앱의 agy 홈) (읽지 않음: 이런 폴더가 없거나 settings.json에 \"agy\": false. --tool agy면 읽음)",
 	"privacy_agy_places":    "{dir}, {orca}(Orca 앱의 agy 홈, 지금 {n}개. *는 16진수 32자이고 대화마다 하나). 이 홈들에서는 대화의 기록과 데이터베이스만 읽고 다른 파일은 읽지 않습니다",
-	"privacy_paths":         "캐시: {cache}\n리포트: {reports}\n설정: {settings}\nClaude Code 로그: {claude}\nCodex 로그: {codex}\nAntigravity CLI 로그(실험): {agy}\nagy 판정(--model agy=agy나 settings.json의 \"judge\"로 agy를 판정 모델로 고른 경우에만): 실행 폴더 {agyjudge}(도구 없는 에이전트와 모든 도구를 거부하는 훅, 막힌 도구 시도는 {agyhook}), 실행마다의 검사 기록 {agylog}(id와 개수만, 글 없음). 판정 실행은 agy 자체의 대화 목록에도 저장됩니다",
+	"privacy_paths":         "캐시: {cache}\n리포트: {reports}\n설정: {settings}\nClaude Code 로그: {claude}\nCodex 로그: {codex}\nAntigravity CLI 로그(실험): {agy}\nagy 판정(--model agy=agy나 settings.json의 \"judge\"로 agy를 판정 모델로 고른 경우에만): 실행 폴더 {agyjudge}(도구를 주지 않은 에이전트와 모든 도구를 거부하는 훅, 막힌 도구 시도는 {agyhook}), 실행마다의 검사 기록 {agylog}(id와 개수만, 글 없음). 판정 실행은 agy 자체의 대화 목록에도 저장됩니다",
 	"folder_read":           "{tool} 로그를 읽음: {dir} (세션 파일 {n:,}개, 이 기간에 바뀐 것 {w:,}개)",
 	"folder_absent":         "{dir}에 {tool} 로그가 없습니다(폴더 없음, {tool}은(는) 건너뜀).",
 	"folder_missing":        "{tool} 로그 폴더 {dir}이(가) 없습니다. --claude-dir / --codex-dir / --agy-dir, settings.json, CLAUDE_CONFIG_DIR / CODEX_HOME / LEEWAY_AGY_DIR을 확인하세요.",

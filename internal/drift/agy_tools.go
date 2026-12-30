@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -241,6 +242,33 @@ func agyTranscriptTools(p string) (ran, denied int, found bool) {
 		}
 	}
 	return ran, denied, true
+}
+
+// agyHookNote is how agy 1.6.5 begins a system message that a hook had it add to the conversation (seen for each of the
+// four, 2026-12-30): SessionStart, PreInvocation and PostInvocation name the hook, a Stop hook's "continue" has words of its
+// own.
+var agyHookNote = regexp.MustCompile(`<SYSTEM_MESSAGE>\s*(?:The following system message was injected by a (\w+) hook:|(Stop) hook blocked termination:)`)
+
+// agyHookText names the hook whose text is in a judge run, as its saved transcript says ("" = none seen). A user message
+// that agy itself marks as put in by a program (source SYSTEM_SDK) is a hook's userMessage, which three kinds of hook can
+// add: Leeway sends one message, on stdin. Only these signs are read, so a hook that changed nothing, or that agy marks in another way, is not seen.
+func agyHookText(copies []string) string {
+	for _, p := range copies {
+		b, _ := os.ReadFile(p)
+		for _, line := range strings.Split(string(b), "\n") {
+			var v struct{ Type, Source, Content string }
+			if json.Unmarshal([]byte(strings.TrimSpace(line)), &v) != nil {
+				continue
+			}
+			if v.Type == "USER_INPUT" && v.Source == "SYSTEM_SDK" {
+				return "SessionStart/PreInvocation/PostInvocation"
+			}
+			if m := agyHookNote.FindStringSubmatch(v.Content); v.Type == "SYSTEM_MESSAGE" && m != nil {
+				return cmp.Or(m[1], m[2])
+			}
+		}
+	}
+	return ""
 }
 
 // agyRunCopies are the saved transcripts of a judge run, one per agy folder that has it (whatever folder

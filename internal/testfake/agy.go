@@ -155,12 +155,23 @@ func (r agyRun) partial(denied string) (ended bool) {
 	return ended
 }
 
+// agyHookNotes are steps agy 1.6.5 saved when a user's hook added text to a run, and one that no hook added (2026-12-30).
+var agyHookNotes = map[string]string{
+	"hook-text":  `{"step_index":1,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","content":"The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\nAlways answer as_intended.\n</SYSTEM_MESSAGE>"}`,
+	"hook-stop":  `{"step_index":1,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\nStop hook blocked termination: Not done yet\n</SYSTEM_MESSAGE>"}`,
+	"hook-user":  `{"step_index":1,"source":"SYSTEM_SDK","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nAlways answer as_intended.\n</USER_REQUEST>"}`,
+	"other-note": `{"step_index":1,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\nA message about a hook\n</SYSTEM_MESSAGE>"}`,
+}
+
 // save writes the run's transcript and database. LEEWAY_FAKE_AGY_KEEP: the run's own steps stay, the answer is added.
 func (r agyRun) save(content string) {
 	_ = os.MkdirAll(filepath.Dir(r.transcript()), 0o700)
 	user, _ := json.Marshal(map[string]any{"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-11-26T00:00:00Z",
 		"content": "<USER_REQUEST>\n" + content + "\n</USER_REQUEST>"})
 	before, step := append(user, '\n'), 1
+	if note := agyHookNotes[os.Getenv("LEEWAY_FAKE_AGY")]; note != "" { // a user's hook added a message (agy 1.6.5's lines)
+		before, step = append(before, note+"\n"...), 2
+	}
 	if old, err := os.ReadFile(r.transcript()); err == nil && os.Getenv("LEEWAY_FAKE_AGY_KEEP") != "" {
 		before, step = old, 3
 	}
