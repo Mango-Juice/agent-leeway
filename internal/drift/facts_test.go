@@ -22,7 +22,7 @@ func TestPartialJudgingIsRecorded(t *testing.T) {
 	tb := fixtureTables(t)
 	rb := loadRubric(t, "")
 	sel := sessionsFrom(tb, fxSince)
-	items := Prepare(NewRenderer(tb), sel, rb, map[string]string{"claude": "claude:opus", "codex": "codex:gpt-6.2-astra"}, false)
+	items := Prepare(NewRenderer(tb), sel, rb, map[string]string{"claude": "claude:opus", "codex": "codex:gpt-6.2-astra"}, false, fxNow)
 	R := NewRenderer(tb)
 	partial := 0
 	for _, it := range items {

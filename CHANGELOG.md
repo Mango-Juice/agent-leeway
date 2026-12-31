@@ -2,6 +2,13 @@
 
 All notable changes to Leeway (`agent-leeway`) are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.3] - 2026-12-31
+
+### Fixed
+- The in-depth check is priced at the list prices in force at the time of each judge call. It ignored a price change with a date: from 2027-01-01 judging with Gemini 3.8 Flash would have been shown, and counted against `--budget`, at half its price. The estimate before a check uses the prices of that moment. Amounts already stored stay as they are.
+- `idle` prices resuming a session at today's prices, too. No Claude or Codex price in the built-in table changes on a coming date, so this only matters with a price table of your own that has such a change.
+- `agent-leeway prices` shows the prices in force today, and a change still to come with its date. It ignored such changes, so from 2027-01-01 it would have shown the old price of Gemini 3.8 Flash.
+
 ## [0.4.2] - 2026-12-30
 
 ### Changed

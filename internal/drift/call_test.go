@@ -301,9 +301,9 @@ func TestClaudeErrorIsNoAnswer(t *testing.T) {
 // What a helper model of the CLI used is priced at its own list price.
 func TestHelperModelIsPriced(t *testing.T) {
 	judge := config.Usage{Model: "claude-opus-5-5", Input: 1000, Output: 200}
-	alone, _ := config.JudgeUSD("claude:opus", judge)
+	alone, _ := config.JudgeUSD("claude:opus", judge, fxNow)
 	judge.Extra = []config.ModelTokens{{Model: "claude-haiku-5-5", Input: 3000, Output: 100}}
-	both, ok := config.JudgeUSD("claude:opus", judge)
+	both, ok := config.JudgeUSD("claude:opus", judge, fxNow)
 	h, _ := config.Prices().Lookup("claude", "claude-haiku-5-5")
 	want := (3000*h.Rates.Input + 100*h.Rates.Output) / 1e6
 	if !ok || want <= 0 || math.Abs(both-alone-want) > 1e-12 {

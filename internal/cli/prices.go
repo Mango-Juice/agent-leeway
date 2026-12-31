@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Mango-Juice/agent-leeway/internal/assets"
 	"github.com/Mango-Juice/agent-leeway/internal/config"
@@ -35,8 +36,9 @@ func cmdPrices(args []string, out, errw io.Writer) int {
 		}
 	}
 	fmt.Fprintf(out, "Unknown models are priced like: %s (and reported).\n\n", strings.Join(like, ", "))
+	now := config.Now()
 	for _, m := range t.Models {
-		fmt.Fprintln(out, priceLine(m))
+		fmt.Fprintln(out, priceLine(m, now))
 	}
 	fmt.Fprintln(out, "\nSources:")
 	var sources []string
@@ -75,23 +77,35 @@ func copyPrices(out, errw io.Writer) int {
 	return 0
 }
 
-// priceLine is a model's row: input / cache read / cache write / output, and what else changes its price.
-func priceLine(m config.ModelPrice) string {
-	w := fmt.Sprintf("%g", m.CacheWrite)
-	if m.Provider == "anthropic" {
-		w = fmt.Sprintf("%g (5m) %g (1h)", m.CacheWrite5m, m.CacheWrite1h)
-	} else if m.CacheWrite == 0 {
-		w = "none"
-	}
-	line := fmt.Sprintf("  %-18s %g / %g / %s / %g", m.ID, m.Input, m.CacheRead, w, m.Output)
-	if m.Long != nil {
-		line += fmt.Sprintf("; above %dk tokens %g / %g / %g", m.Long.Above/1000, m.Long.Input, m.Long.CacheRead, m.Long.Output)
-	}
+// priceLine is a model's row: the rates in force now, what else changes its price, and its price changes still to come.
+func priceLine(m config.ModelPrice, now time.Time) string {
+	line := fmt.Sprintf("  %-18s %s", m.ID, ratesText(m, now))
 	if m.TTLMinutes > 0 {
 		line += fmt.Sprintf("; cache %g min", m.TTLMinutes)
 	}
 	if m.PromoUntil != "" {
 		line += "; promotional until " + m.PromoUntil
 	}
+	for _, c := range m.Changes {
+		if from, err := time.Parse(time.DateOnly, c.From); err == nil && from.After(now) {
+			line += "; from " + c.From + ": " + ratesText(m, from)
+		}
+	}
 	return line
+}
+
+// ratesText is a row's rates at a time, input / cache read / cache write / output, and those of long prompts.
+func ratesText(m config.ModelPrice, at time.Time) string {
+	r, long := m.RatesAt(at)
+	w := fmt.Sprintf("%g", r.CacheWrite)
+	if m.Provider == "anthropic" {
+		w = fmt.Sprintf("%g (5m) %g (1h)", r.CacheWrite5m, r.CacheWrite1h)
+	} else if r.CacheWrite == 0 {
+		w = "none"
+	}
+	text := fmt.Sprintf("%g / %g / %s / %g", r.Input, r.CacheRead, w, r.Output)
+	if long != nil {
+		text += fmt.Sprintf("; above %dk tokens %g / %g / %g", long.Above/1000, long.Input, long.CacheRead, long.Output)
+	}
+	return text
 }

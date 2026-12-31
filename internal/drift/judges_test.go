@@ -38,7 +38,7 @@ func TestEstimateNamesItsBasis(t *testing.T) {
 	rb := loadRubric(t, "")
 	sel := Select(tb, fxSince, fxNow, []string{"claude"}, "", true, 1)
 	for tier, want := range map[string]bool{"claude:claude-opus-5-5-20261101": true, "claude:claude-opus-5-6": false} {
-		it := Prepare(NewRenderer(tb), sel, rb, map[string]string{"claude": tier}, false)
+		it := Prepare(NewRenderer(tb), sel, rb, map[string]string{"claude": tier}, false, fxNow)
 		if avg := config.MeasuredUSDPerSession("claude:opus"); len(it) != 1 || (it[0].EstUSD >= avg) != want {
 			t.Errorf("%s: %+v, the average is %v", tier, it, avg)
 		}

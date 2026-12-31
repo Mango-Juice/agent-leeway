@@ -51,7 +51,7 @@ func useFake(t *testing.T, mode string) {
 func fixtureItems(t *testing.T) ([]Item, *Rubric) {
 	tb := fixtureTables(t)
 	rb := loadRubric(t, validatedRubricPath())
-	return Prepare(NewRenderer(tb), sessionsFrom(tb, fxSince), rb, map[string]string{"claude": "claude:opus", "codex": "codex:gpt-6.2-astra"}, false), rb
+	return Prepare(NewRenderer(tb), sessionsFrom(tb, fxSince), rb, map[string]string{"claude": "claude:opus", "codex": "codex:gpt-6.2-astra"}, false, fxNow), rb
 }
 
 var (

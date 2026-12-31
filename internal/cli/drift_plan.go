@@ -238,7 +238,7 @@ func (r *driftRun) groupingPlan() (int, bool) {
 		if n == 0 {
 			continue
 		}
-		usd, ok := drift.GroupEstimateUSD(tier, n)
+		usd, ok := drift.GroupEstimateUSD(tier, n, r.now)
 		if est += usd; !ok {
 			key = "grouping_plan_unpriced"
 		}

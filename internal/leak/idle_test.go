@@ -57,7 +57,7 @@ func TestResumeLifetime(t *testing.T) {
 		fiveMinute  bool
 		want        float64
 	}{{"codex", "gpt-6.2-astra", false, 30}, {"claude", "claude-opus-5-5", false, 60}, {"claude", "claude-opus-5-5", true, 5}} {
-		if _, ttl, _ := resumePrice(&Last{Tool: c.tool, Model: logs.Some(c.model), ContextTokens: 1000, FiveMinute: c.fiveMinute}); ttl != c.want {
+		if _, ttl, _ := resumePrice(&Last{Tool: c.tool, Model: logs.Some(c.model), ContextTokens: 1000, FiveMinute: c.fiveMinute}, fxNow); ttl != c.want {
 			t.Errorf("%s, 5-minute write %t: %v minutes, want %v", c.model, c.fiveMinute, ttl, c.want)
 		}
 	}
@@ -151,6 +151,25 @@ func TestIdleMarksAnAssumedPrice(t *testing.T) {
 		out := IdleReport(claudeDir, codexDir, 3650, fxNow.Add(24*time.Hour))
 		if !strings.Contains(out, " · app · ") || strings.Contains(out, "assumed price, that of "+config.Prices().FallbackRow(c.tool).ID) != c.marked {
 			t.Errorf("%s:\n%s", c.model, out)
+		}
+	}
+}
+
+// Resuming is priced at the time it would happen, not at that of the last response.
+func TestResumeHasThePriceOfToday(t *testing.T) {
+	rows := config.Prices().Models
+	defer func() { config.Prices().Models = rows }()
+	config.Prices().Models = []config.ModelPrice{{ID: "gpt-5.4-mini", Provider: "openai", Rates: config.Rates{Input: 2, CacheRead: 1, Output: 1},
+		Changes: []config.PriceChange{{From: "2027-01-01", Rates: config.Rates{Input: 5, CacheRead: 1, Output: 1}}}}}
+	p := filepath.Join(t.TempDir(), "rollout.jsonl")
+	const usage = `{"timestamp":"2026-12-31T12:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":1000000}}}}` + "\n"
+	if err := os.WriteFile(p, []byte(codexStart+usage), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for day, want := range map[string]float64{"2026-12-31T23:59:59Z": 1, "2027-01-01T00:00:00Z": 4} {
+		now, _ := time.Parse(time.RFC3339, day)
+		if e := Estimate(p, now); e == nil || e.ResumeCost != want || e.Assumed {
+			t.Errorf("%s: %+v, want $%v", day, e, want)
 		}
 	}
 }

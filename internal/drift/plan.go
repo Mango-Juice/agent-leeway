@@ -44,7 +44,7 @@ func EstimateLines(items []Item, done map[string]bool, rubricVer string, st Sett
 		lines = append(lines, py.Fill(messages.Drift["resumed"], "n", len(items)-len(todo)))
 	}
 	for _, t := range tiers {
-		if _, priced := config.JudgeUSD(t, config.Usage{}); !priced && config.MeasuredUSDPerSession(t) == 0 {
+		if !config.JudgePriced(t) && config.MeasuredUSDPerSession(t) == 0 {
 			lines = append(lines, py.Fill(messages.Drift["est_unpriced"], "tier", t, "n", by[t].n))
 			continue
 		}

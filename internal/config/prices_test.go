@@ -94,44 +94,44 @@ func TestLookupMatchesIdsNotPrefixes(t *testing.T) {
 func TestResponsePricing(t *testing.T) {
 	p := Prices()
 	// Haiku 5.5 above 100K prompt tokens pays the long rates for the whole request
-	short := p.Response("claude", "claude-haiku-5-5", 1000, 90000, 0, 0, 0, true)
-	long := p.Response("claude", "claude-haiku-5-5", 1000, 100000, 0, 0, 0, true)
+	short := p.ResponseAt("claude", "claude-haiku-5-5", time.Time{}, 1000, 90000, 0, 0, 0, true)
+	long := p.ResponseAt("claude", "claude-haiku-5-5", time.Time{}, 1000, 100000, 0, 0, 0, true)
 	if short.In != 0.10 || long.In != 0.50 || long.Read != 0.05 || long.Out != 2.50 {
 		t.Errorf("haiku: short %+v long %+v", short, long)
 	}
 	// Claude writes: the recorded 5m/1h split decides the rate
-	w := p.Response("claude", "claude-opus-5-5", 0, 0, 1000, 500, 500, true)
+	w := p.ResponseAt("claude", "claude-opus-5-5", time.Time{}, 0, 0, 1000, 500, 500, true)
 	if w.Write != (500*5.0+500*8.0)/1000 {
 		t.Errorf("mixed write rate %v", w.Write)
 	}
-	if p.Response("claude", "claude-opus-5-5", 0, 0, 1000, 0, 0, false).Write != 5 || p.Response("claude", "claude-opus-5-5", 0, 0, 1000, 0, 0, true).Write != 8 {
+	if p.ResponseAt("claude", "claude-opus-5-5", time.Time{}, 0, 0, 1000, 0, 0, false).Write != 5 || p.ResponseAt("claude", "claude-opus-5-5", time.Time{}, 0, 0, 1000, 0, 0, true).Write != 8 {
 		t.Error("unsplit writes: 5-minute for sub-agents, 1-hour for the main conversation")
 	}
 	// Codex: long context above 272K, 30-minute lifetime, write rate
-	c := p.Response("codex", "gpt-6-astra", 300000, 0, 0, 0, 0, true)
+	c := p.ResponseAt("codex", "gpt-6-astra", time.Time{}, 300000, 0, 0, 0, 0, true)
 	if c.In != 20 || c.Out != 75 || c.TTL != 30*time.Minute {
 		t.Errorf("gpt-6-astra long %+v", c)
 	}
-	if c := p.Response("codex", "gpt-6.2-astra", 1000, 0, 0, 0, 0, true); c.In != 8 || c.Read != 0.40 || c.Write != 10 || c.Out != 40 {
+	if c := p.ResponseAt("codex", "gpt-6.2-astra", time.Time{}, 1000, 0, 0, 0, 0, true); c.In != 8 || c.Read != 0.40 || c.Write != 10 || c.Out != 40 {
 		t.Errorf("gpt-6.2-astra %+v", c)
 	}
-	if c := p.Response("codex", "gpt-5", 1000, 0, 0, 0, 0, true); c.TTL != 10*time.Minute || c.Write != 1.25 {
+	if c := p.ResponseAt("codex", "gpt-5", time.Time{}, 1000, 0, 0, 0, 0, true); c.TTL != 10*time.Minute || c.Write != 1.25 {
 		t.Errorf("gpt-5 (no write charge, short lifetime) %+v", c)
 	}
 }
 
 func TestJudgePrices(t *testing.T) {
-	usd, ok := JudgeUSD("codex:gpt-6.2-astra", Usage{Input: 1e5, CacheRead: 1e5, Output: 1e5})
+	usd, ok := JudgeUSD("codex:gpt-6.2-astra", Usage{Input: 1e5, CacheRead: 1e5, Output: 1e5}, time.Time{})
 	if !ok || usd < (0.8+0.04+4)-1e-12 || usd > (0.8+0.04+4)+1e-12 {
 		t.Errorf("astra judge %v %v", usd, ok)
 	}
-	if usd, ok := JudgeUSD("claude:opus", Usage{Input: 1e6}); !ok || usd != 4 {
+	if usd, ok := JudgeUSD("claude:opus", Usage{Input: 1e6}, time.Time{}); !ok || usd != 4 {
 		t.Errorf("opus judge %v", usd)
 	}
-	if _, ok := JudgeUSD("claude:claude-opus-5-5", Usage{Input: 1}); !ok {
+	if _, ok := JudgeUSD("claude:claude-opus-5-5", Usage{Input: 1}, time.Time{}); !ok {
 		t.Error("a full model id is a priced tier")
 	}
-	if _, ok := JudgeUSD("codex:gpt-9-unknown", Usage{Input: 1}); ok {
+	if _, ok := JudgeUSD("codex:gpt-9-unknown", Usage{Input: 1}, time.Time{}); ok {
 		t.Error("an unknown judge model has no price")
 	}
 	if m := MeasuredUSDPerSession("codex:gpt-6.2-astra"); m < 0.2 || m > 0.22 {
@@ -225,6 +225,31 @@ func TestBaseModel(t *testing.T) {
 		"claude-haiku-4-5-20251001": "claude-haiku-4-5", "claude-opus-5-6-20261201[1m]": "claude-opus-5-6", "claude-opus-5@x": "claude-opus-5", "": ""} {
 		if got := BaseModel(in); got != want {
 			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Both sides of a price change: a judge call costs what its model cost at the time, and so does a helper model's part.
+func TestJudgeCostHasThePriceOfItsDay(t *testing.T) {
+	built := Prices()
+	defer func() { priceTable = built }()
+	change := []PriceChange{{From: "2027-01-01", Rates: Rates{Input: 3, Output: 30}}}
+	priceTable = &PriceTable{Models: []ModelPrice{{ID: "judge", Provider: "google", Rates: Rates{Input: 1, Output: 10}, Changes: change},
+		{ID: "helper", Provider: "google", Rates: Rates{Input: 1, Output: 10}, Changes: change}, {ID: "steady", Provider: "google", Rates: Rates{Input: 1, Output: 10}}}}
+	before, after := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name, tier    string
+		u             Usage
+		before, after float64
+	}{
+		{"the judge", "agy:judge", Usage{Input: 1e6, Output: 1e6}, 11, 33},
+		{"another model that answered", "agy:steady", Usage{Input: 1e6, Model: "judge", Fallback: true}, 1, 3},
+		{"a helper model", "agy:steady", Usage{Input: 1e6, Extra: []ModelTokens{{Model: "helper", Output: 1e6}}}, 11, 31},
+	} {
+		for at, want := range map[time.Time]float64{before: c.before, after: c.after} {
+			if got, ok := JudgeUSD(c.tier, c.u, at); !ok || got != want {
+				t.Errorf("%s at %s: %v (%v), want %v", c.name, at.Format(time.RFC3339), got, ok, want)
+			}
 		}
 	}
 }

@@ -392,7 +392,7 @@ func TestAgyMarkerLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	items := drift.Prepare(drift.NewRenderer(tb), drift.Select(tb, since, config.Now(), nil, "", true, 0), rb, map[string]string{"agy": "claude:opus"}, false)
+	items := drift.Prepare(drift.NewRenderer(tb), drift.Select(tb, since, config.Now(), nil, "", true, 0), rb, map[string]string{"agy": "claude:opus"}, false, config.Now())
 	if len(items) != 1 {
 		t.Fatalf("items %d", len(items))
 	}

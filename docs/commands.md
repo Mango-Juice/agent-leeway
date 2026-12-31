@@ -77,7 +77,7 @@ The `"origin"` lists decide what counts as automation ([how-it-works.md](how-it-
 
 ## Prices
 
-`agent-leeway prices` shows the built-in table. `agent-leeway prices --edit` copies it to the settings folder as `prices.json`, which then replaces the built-in table. When the table is more than 90 days old, or a promotional price in it has ended, `leak` and `drift` print one line saying so.
+`agent-leeway prices` shows the built-in table with the prices in force today (UTC); a price change already announced for a later day is shown with its date. `agent-leeway prices --edit` copies it to the settings folder as `prices.json`, which then replaces the built-in table. A row's `changes` hold prices with a date: from that day on they replace the row's own, so to change the price in force in such a row, edit the last entry that has begun (or the row's own prices if none has). When the table is more than 90 days old, or a promotional price in it has ended, `leak` and `drift` print one line saying so.
 
 ## The rubric
 

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Mango-Juice/agent-leeway/internal/config"
@@ -240,14 +241,14 @@ func eventsByID(evs []GroupEvent) map[string]GroupEvent {
 	return byID
 }
 
-// GroupEstimateUSD is the estimated cost of one grouping call for n judged sessions: about 450 tokens of input
-// per session (a few problems, each with quotes and a summary) plus the instruction, and up to 1,500 tokens out.
-// ok is false for a model without a price.
-func GroupEstimateUSD(tier string, nSessions int) (usd float64, ok bool) {
+// GroupEstimateUSD is the estimated cost, at the prices of now, of one grouping call for n judged sessions: about 450
+// tokens of input per session (a few problems, each with quotes and a summary) plus the instruction, and up to 1,500
+// tokens out. ok is false for a model without a price.
+func GroupEstimateUSD(tier string, nSessions int, now time.Time) (usd float64, ok bool) {
 	tokIn := float64(py.Len(GroupSystem))/CharsPerTokenEst + 450*float64(nSessions)
 	u := EstimateUsage(tier, tokIn)
 	u.Output = 1500
-	return config.JudgeUSD(tier, u)
+	return config.JudgeUSD(tier, u, now)
 }
 
 // GroupOutcome is what the grouping step did per provider.
@@ -297,7 +298,7 @@ func (g *grouping) group(ctx context.Context, tool, tier string, evs []GroupEven
 		g.say(tool, "group_unchanged")
 		return
 	}
-	est, _ := GroupEstimateUSD(tier, sessionsIn(evs))
+	est, _ := GroupEstimateUSD(tier, sessionsIn(evs), stampTime(g.Now()))
 	if g.Budget > 0 && g.before+g.Spent+est > g.Budget {
 		g.say(tool, "group_budget", "b", g.Budget)
 		return
@@ -307,13 +308,14 @@ func (g *grouping) group(ctx context.Context, tool, tier string, evs []GroupEven
 		g.notMade(tool, tier, err)
 		return
 	}
+	ts := g.Now()
 	rec := py.NewObject("tool", tool, "tier", tier, "group_version", GroupVersion, correctedField, inputRules, "input_hash", hash, "n_events", len(evs))
-	if usd, ok := addThemes(rec, a.Text, evs, tier, a.Usage, failureText(err, g.Timeout)).Num(); ok {
+	if usd, ok := addThemes(rec, a.Text, evs, tier, a.Usage, stampTime(ts), failureText(err, g.Timeout)).Num(); ok {
 		g.Spent += usd
 	} else {
 		g.Spent += est // a failed call may still have been billed
 	}
-	py.SetAll(rec, "seconds", py.Round(a.Seconds, 1), "judge_cli", g.cliVersion(tool), "ts", g.Now())
+	py.SetAll(rec, "seconds", py.Round(a.Seconds, 1), "judge_cli", g.cliVersion(tool), "ts", ts)
 	g.save(tool, rec)
 }
 
@@ -354,11 +356,12 @@ func (g *grouping) save(tool string, rec py.Value) {
 }
 
 // addThemes stores what a grouping call answered: the themes that pass CheckThemes, the dropped ones, its error
-// (errText, or an answer that cannot be read), its usage and its list price, which it returns (null when not known).
-func addThemes(rec py.Value, text string, evs []GroupEvent, tier string, u config.Usage, errText string) (usd py.Value) {
+// (errText, or an answer that cannot be read), its usage and its list price at the time of the call (at), which it
+// returns (null when not known).
+func addThemes(rec py.Value, text string, evs []GroupEvent, tier string, u config.Usage, at time.Time, errText string) (usd py.Value) {
 	var themes, dropped []py.Value
 	if errText == "" {
-		if x, ok := config.JudgeUSD(tier, u); ok {
+		if x, ok := config.JudgeUSD(tier, u, at); ok {
 			usd = py.ValueOf(x)
 		}
 		ts, ds, ok := CheckThemes(text, evs)

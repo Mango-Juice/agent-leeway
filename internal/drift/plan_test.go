@@ -66,15 +66,15 @@ func TestPlanLinesMixedAgy(t *testing.T) {
 // write rate (what the CLI pays on a first call), so a cold run is not under-estimated and a warm re-run costs less.
 func TestEstimateIsUpperForInput(t *testing.T) {
 	tok := 50000.0
-	est, _ := config.JudgeUSD("claude:opus", EstimateUsage("claude:opus", tok))
-	cold, _ := config.JudgeUSD("claude:opus", config.Usage{CacheWrite: tok, CacheWrite1h: tok, Output: OutTokensEst})
-	warm, _ := config.JudgeUSD("claude:opus", config.Usage{CacheRead: tok, Output: OutTokensEst})
-	plain, _ := config.JudgeUSD("claude:opus", config.Usage{Input: tok, Output: OutTokensEst})
+	est, _ := config.JudgeUSD("claude:opus", EstimateUsage("claude:opus", tok), fxNow)
+	cold, _ := config.JudgeUSD("claude:opus", config.Usage{CacheWrite: tok, CacheWrite1h: tok, Output: OutTokensEst}, fxNow)
+	warm, _ := config.JudgeUSD("claude:opus", config.Usage{CacheRead: tok, Output: OutTokensEst}, fxNow)
+	plain, _ := config.JudgeUSD("claude:opus", config.Usage{Input: tok, Output: OutTokensEst}, fxNow)
 	if est < cold || est < plain || warm >= est {
 		t.Errorf("claude estimate %.4f; cold %.4f, plain %.4f, warm re-run %.4f", est, cold, plain, warm)
 	}
-	cest, _ := config.JudgeUSD("codex:gpt-6.2-astra", EstimateUsage("codex:gpt-6.2-astra", tok))
-	cwarm, _ := config.JudgeUSD("codex:gpt-6.2-astra", config.Usage{CacheRead: tok, Output: OutTokensEst})
+	cest, _ := config.JudgeUSD("codex:gpt-6.2-astra", EstimateUsage("codex:gpt-6.2-astra", tok), fxNow)
+	cwarm, _ := config.JudgeUSD("codex:gpt-6.2-astra", config.Usage{CacheRead: tok, Output: OutTokensEst}, fxNow)
 	if cwarm >= cest {
 		t.Errorf("codex estimate %.4f not above a cached re-run %.4f", cest, cwarm)
 	}

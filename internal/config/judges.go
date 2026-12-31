@@ -2,6 +2,7 @@ package config
 
 import (
 	"strings"
+	"time"
 )
 
 // JudgeDefault is the judging model per provider ("<provider>:<model alias for that provider's CLI>").
@@ -59,17 +60,23 @@ type ModelTokens struct {
 }
 
 // extraUSD prices the extra models of a judge call (cache writes at the 5-minute rate when no split is known).
-func extraUSD(u Usage) float64 {
+func extraUSD(u Usage, at time.Time) float64 {
 	t, sum := Prices(), 0.0
 	for _, e := range u.Extra {
-		p := t.Response("claude", e.Model, int64(e.Input), int64(e.CacheRead), int64(e.CacheWrite), 0, 0, false)
+		p := t.ResponseAt("claude", e.Model, at, int64(e.Input), int64(e.CacheRead), int64(e.CacheWrite), 0, 0, false)
 		sum += p.USD(e.Input, e.CacheRead, e.CacheWrite, e.Output)
 	}
 	return sum
 }
 
-// JudgeUSD prices a judge call at list price; ok is false when the tier's model has no price row.
-func JudgeUSD(tier string, u Usage) (float64, bool) {
+// JudgePriced says whether the tier's model has a price row.
+func JudgePriced(tier string) bool {
+	_, ok := Prices().JudgeRow(tier)
+	return ok
+}
+
+// JudgeUSD prices a judge call at the list price of its time; ok is false when the tier's model has no price row.
+func JudgeUSD(tier string, u Usage, at time.Time) (float64, bool) {
 	t := Prices()
 	row, ok := t.JudgeRow(tier)
 	if u.Fallback { // priced as the model that answered; no price row, no dollar amount
@@ -79,6 +86,6 @@ func JudgeUSD(tier string, u Usage) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
-	p := t.Response(row.Provider, row.ID, int64(u.Input), int64(u.CacheRead), int64(u.CacheWrite), int64(u.CacheWrite5m), int64(u.CacheWrite1h), true)
-	return p.USD(u.Input, u.CacheRead, u.CacheWrite, u.Output) + extraUSD(u), true
+	p := t.ResponseAt(row.Provider, row.ID, at, int64(u.Input), int64(u.CacheRead), int64(u.CacheWrite), int64(u.CacheWrite5m), int64(u.CacheWrite1h), true)
+	return p.USD(u.Input, u.CacheRead, u.CacheWrite, u.Output) + extraUSD(u, at), true
 }

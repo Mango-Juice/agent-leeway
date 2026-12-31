@@ -351,7 +351,7 @@ func (r *driftRun) showStored() {
 // --max-sessions and the Antigravity CLI cap), so a second run continues with older sessions.
 func (r *driftRun) limitSessions() (int, bool) {
 	o := r.o
-	r.items = drift.Prepare(drift.NewRenderer(r.tb), r.sel, r.rb, r.tiers, !o.noCurrent)
+	r.items = drift.Prepare(drift.NewRenderer(r.tb), r.sel, r.rb, r.tiers, !o.noCurrent, r.now)
 	if tier := r.unpricedTier(); tier != "" && o.budget > 0 {
 		r.say("budget_unpriced", "tier", tier, "b", o.budget)
 		return 2, true
@@ -412,7 +412,7 @@ func (r *driftRun) overLimit() map[string]bool {
 func (r *driftRun) unpricedTier() string {
 	for _, tool := range slices.Sorted(maps.Keys(r.tiers)) {
 		t := r.tiers[tool]
-		if _, ok := config.JudgeUSD(t, config.Usage{}); !ok && config.MeasuredUSDPerSession(t) == 0 {
+		if !config.JudgePriced(t) && config.MeasuredUSDPerSession(t) == 0 {
 			return t
 		}
 	}

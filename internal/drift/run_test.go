@@ -166,7 +166,7 @@ func TestBudgetAppliesToFullModelIDs(t *testing.T) {
 	rb := loadRubric(t, "")
 	sel := sessionsFrom(tb, fxSince)
 	tiers := map[string]string{"claude": "claude:claude-opus-5-5", "codex": "codex:gpt-6.2-astra"}
-	items := Prepare(NewRenderer(tb), sel, rb, tiers, false)
+	items := Prepare(NewRenderer(tb), sel, rb, tiers, false, fxNow)
 	for _, it := range items {
 		if it.EstUSD <= 0 {
 			t.Fatalf("%s estimated at %v", it.Tier, it.EstUSD)
@@ -176,7 +176,7 @@ func TestBudgetAppliesToFullModelIDs(t *testing.T) {
 	if !strings.Contains(res.StoppedReason, "budget") || len(recs) != 0 {
 		t.Fatalf("budget not enforced: stopped %q, %d judged", res.StoppedReason, len(recs))
 	}
-	if _, ok := config.JudgeUSD("codex:gpt-6.2-astra-high", config.Usage{}); ok {
+	if config.JudgePriced("codex:gpt-6.2-astra-high") {
 		t.Error("an unlisted model must not get a price silently")
 	}
 	lines, _, _ := EstimateLines([]Item{{Key: "k", Tier: "codex:gpt-6.2-astra-high"}}, nil, rb.Version, rb.Settings, 0)

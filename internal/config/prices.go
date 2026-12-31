@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -178,24 +179,24 @@ type Priced struct {
 	Known bool          // from the model's own row, not a fallback
 }
 
-// Response prices one response. cw5m/cw1h are Claude's per-lifetime write counts (both 0 when the log has no
-// split); defaultLong tells which lifetime to assume for unsplit writes (true = 1 hour).
-func (t *PriceTable) Response(tool, model string, uncached, cached, cw, cw5m, cw1h int64, defaultLong bool) Priced {
-	return t.ResponseAt(tool, model, time.Time{}, uncached, cached, cw, cw5m, cw1h, defaultLong)
-}
-
-// ResponseAt is Response for a response made at ts: a dated change of the row applies from its day on.
-func (t *PriceTable) ResponseAt(tool, model string, ts time.Time, uncached, cached, cw, cw5m, cw1h int64, defaultLong bool) Priced {
-	row, known := t.Lookup(tool, model)
-	r, long := row.Rates, row.Long
-	for _, c := range row.Changes {
+// RatesAt are the row's rates in force at ts, dated changes included, and those of long prompts (nil when they cost the
+// same). Without a time (zero) they are the row's own.
+func (m *ModelPrice) RatesAt(ts time.Time) (Rates, *LongRates) {
+	r, long := m.Rates, m.Long
+	for _, c := range m.Changes {
 		if from, err := time.Parse("2006-01-02", c.From); err == nil && !ts.IsZero() && !ts.Before(from) {
-			r, long = c.Rates, row.Long
-			if c.Long != nil {
-				long = c.Long
-			}
+			r, long = c.Rates, cmp.Or(c.Long, m.Long)
 		}
 	}
+	return r, long
+}
+
+// ResponseAt prices one response made at ts (zero when not known, see RatesAt). cw5m/cw1h are Claude's per-lifetime
+// write counts (both 0 when the log has no split); defaultLong tells which lifetime to assume for unsplit writes
+// (true = 1 hour).
+func (t *PriceTable) ResponseAt(tool, model string, ts time.Time, uncached, cached, cw, cw5m, cw1h int64, defaultLong bool) Priced {
+	row, known := t.Lookup(tool, model)
+	r, long := row.RatesAt(ts)
 	if long != nil && uncached+cached+cw > long.Above {
 		r = long.Rates
 	}

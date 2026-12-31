@@ -146,7 +146,7 @@ func Estimate(path string, now time.Time) *Idle {
 		return nil
 	}
 	gap := float64(now.UnixNano()-ts) / 1e9 / 60
-	perTok, ttl, known := resumePrice(r)
+	perTok, ttl, known := resumePrice(r, now)
 	for _, k := range []string{"LEAK_CACHE_TTL_MIN_" + strings.ToUpper(r.Tool), "LEAK_CACHE_TTL_MIN"} {
 		if v := os.Getenv(k); v != "" {
 			if f, err := strconv.ParseFloat(v, 64); err == nil {
@@ -158,13 +158,13 @@ func Estimate(path string, now time.Time) *Idle {
 	return &Idle{Last: *r, File: path, GapMin: gap, Expired: gap > ttl, ResumeCost: float64(r.ContextTokens) * perTok / 1e6, Assumed: !known}
 }
 
-// resumePrice is what resuming costs per million tokens of context beyond reading the cache, and the cache's lifetime in
-// minutes: the whole context is written to the cache again, for Claude at the write rate of the lifetime the session used
+// resumePrice is what resuming now costs per million tokens of context beyond reading the cache, and the cache's lifetime
+// in minutes: the whole context is written to the cache again, for Claude at the write rate of the lifetime the session used
 // (1 hour unless its last write was a 5-minute one), for Codex at the input rate. known is false when the price is another
 // model's.
-func resumePrice(r *Last) (perTok, ttl float64, known bool) {
+func resumePrice(r *Last, now time.Time) (perTok, ttl float64, known bool) {
 	ttl = ttlMinutes[r.Tool]
-	p := config.Prices().Response(r.Tool, r.Model.S, r.ContextTokens, 0, 0, 0, 0, !r.FiveMinute)
+	p := config.Prices().ResponseAt(r.Tool, r.Model.S, now, r.ContextTokens, 0, 0, 0, 0, !r.FiveMinute)
 	if r.FiveMinute {
 		ttl = 5
 	} else if r.Tool == "codex" && p.TTL > 0 {

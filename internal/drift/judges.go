@@ -260,7 +260,7 @@ func Candidates(tool string, catalog []string, catalogDefault string, unavailabl
 			}
 			// without a price row (a prices.json of the user's own from before the model) the estimate and --budget would
 			// stop working, so these come after the others
-			if _, priced := config.JudgeUSD(TierOf(tool, c.Model), config.Usage{}); priced {
+			if config.JudgePriced(TierOf(tool, c.Model)) {
 				checked = append(checked, c.Model)
 			} else {
 				unpriced = append(unpriced, c.Model)

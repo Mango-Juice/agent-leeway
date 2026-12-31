@@ -143,7 +143,7 @@ func TestCurrentInstructionFilesAreMarked(t *testing.T) {
 	tb := tablesOf(files...)
 	rb := loadRubric(t, "")
 	for _, current := range []bool{true, false} {
-		items := Prepare(NewRenderer(tb), []Selected{{Key: "claude:" + id, Tool: "claude"}}, rb, map[string]string{"claude": "claude:claude-opus-5-6"}, current)
+		items := Prepare(NewRenderer(tb), []Selected{{Key: "claude:" + id, Tool: "claude"}}, rb, map[string]string{"claude": "claude:claude-opus-5-6"}, current, fxNow)
 		if len(items) != 1 {
 			t.Fatalf("%d sessions", len(items))
 		}

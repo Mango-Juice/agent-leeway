@@ -105,8 +105,8 @@ func EstimateUsage(tier string, tokIn float64) config.Usage {
 	return config.Usage{Input: tokIn, Output: OutTokensEst}
 }
 
-// Prepare renders every selected session once and estimates its judging cost.
-func Prepare(R *Renderer, sel []Selected, rb *Rubric, tiers map[string]string, currentInstr bool) []Item {
+// Prepare renders every selected session once and estimates its judging cost at the prices of now.
+func Prepare(R *Renderer, sel []Selected, rb *Rubric, tiers map[string]string, currentInstr bool, now time.Time) []Item {
 	system := BuildSystem(rb.Body, rb.Settings)
 	var items []Item
 	for _, s := range sel {
@@ -117,7 +117,7 @@ func Prepare(R *Renderer, sel []Selected, rb *Rubric, tiers map[string]string, c
 			it.Body = py.Head(r.Text, MaxBody/2) + messages.Drift["truncated"] + py.Tail(r.Text, MaxBody/2)
 			it.OmittedChars = it.TotalChars - 2*(MaxBody/2)
 		}
-		est, _ := config.JudgeUSD(it.Tier, EstimateUsage(it.Tier, float64(py.Len(system)+py.Len(it.Body))/CharsPerTokenEst))
+		est, _ := config.JudgeUSD(it.Tier, EstimateUsage(it.Tier, float64(py.Len(system)+py.Len(it.Body))/CharsPerTokenEst), now)
 		// length alone misses reasoning and cache writes
 		it.EstUSD = max(est, config.MeasuredUSDPerSession(RecordTier(it.Tier, "")))
 		if r.InstrCurrent {

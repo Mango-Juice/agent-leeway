@@ -51,6 +51,9 @@ func (o *Options) setDefaults() {
 	}
 }
 
+// stampTime is a stamp of Options.Now as a time.
+func stampTime(ts float64) time.Time { return time.Unix(0, int64(ts*1e9)).UTC() }
+
 // cliVersion is the judge CLI's version as recorded, null when it is not known.
 func (o *Options) cliVersion(tool string) py.Value {
 	if v, ok := o.CLIVersions[tool]; ok {
@@ -227,7 +230,7 @@ func judgeOne(ctx context.Context, it Item, system string, rb *Rubric, o Options
 	if endsCheck(err) {
 		return py.Value{}, a.Notes, err
 	}
-	u, sec := a.Usage, a.Seconds
+	u, sec, ts := a.Usage, a.Seconds, o.Now()
 	rec = py.NewObject("run_id", RunID(it.Key, it.Tier, rb.Version, rb.Settings), "key", it.Key, "tool", it.Tool, "project", it.Project, "tier", it.Tier)
 	errText, tool := failureText(err, o.Timeout), strings.SplitN(it.Tier, ":", 2)[0]
 	var out, usd, model py.Value
@@ -249,7 +252,7 @@ func judgeOne(ctx context.Context, it Item, system string, rb *Rubric, o Options
 		if len(others) > 0 {
 			py.SetAll(usage, "other_models", others)
 		}
-		if x, ok := config.JudgeUSD(it.Tier, u); ok {
+		if x, ok := config.JudgeUSD(it.Tier, u, stampTime(ts)); ok {
 			usd = py.ValueOf(x)
 		}
 	}
@@ -267,7 +270,7 @@ func judgeOne(ctx context.Context, it Item, system string, rb *Rubric, o Options
 	if it.OriginUncertain {
 		origin = "uncertain"
 	}
-	py.SetAll(rec, "partial", partial, "origin", origin, "rubric_source", rb.Source(), "judge_cli", o.cliVersion(tool), "ts", o.Now())
+	py.SetAll(rec, "partial", partial, "origin", origin, "rubric_source", rb.Source(), "judge_cli", o.cliVersion(tool), "ts", ts)
 	return rec, a.Notes, err
 }
 
