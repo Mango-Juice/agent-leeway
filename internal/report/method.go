@@ -16,7 +16,9 @@ func (s *Story) MethodRows() [][2]string {
 	var rows [][2]string
 	for i := range 4 {
 		k := fmt.Sprintf("m_rows.%d.1", i)
-		if i == 1 && agyJudged(m) { // Antigravity CLI sessions may be judged by another tool's model
+		if i == 1 && !s.DriftRun() {
+			k += map[bool]string{true: ".costs", false: ".none"}[len(s.setupShown()) == 0]
+		} else if i == 1 && agyJudged(m) { // Antigravity CLI sessions may be judged by another tool's model
 			k += ".agy"
 		}
 		if i == 0 && m.LeakR != nil && m.LeakR.Agy { // the Antigravity CLI logs were read too (or only them)
@@ -88,7 +90,8 @@ func (s *Story) assumedLine() string {
 func notesHTML(notes []string) string {
 	out := ""
 	for _, n := range notes {
-		out += ` <span class="xs t3">· ` + E(n) + `</span>`
+		first, rest, _ := strings.Cut(E(n), " ")
+		out += ` <span class="xs t3">` + noBreak("· "+first) + " " + rest + `</span>`
 	}
 	return out
 }

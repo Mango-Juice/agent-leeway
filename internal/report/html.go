@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -15,7 +16,33 @@ import (
 
 func E(s string) string { return html.EscapeString(s) }
 
-func codeHTML(s string) string { return "<code>" + E(s) + "</code>" }
+// codeHTML is code or a command: a line of it breaks at its spaces, not inside an option ("--" and "since").
+func codeHTML(s string) string {
+	words := strings.Split(E(s), " ")
+	if len(words) == 1 {
+		return "<code>" + words[0] + "</code>"
+	}
+	return "<code><span>" + strings.Join(words, "</span> <span>") + "</span></code>"
+}
+
+// noBreak keeps a few words on one line (no-break in the CSS). It is an element of its own, not a hidden character or a
+// span: the words are copied and found as they were written, and no rule for spans applies to it.
+func noBreak(words string) string { return "<no-break>" + words + "</no-break>" }
+
+// particleRe finds a sign with a Korean word right after it ("81%입니다"), where a browser would break the line. It
+// also matches what is not to change: tags, and code and text to copy.
+var particleRe = regexp.MustCompile(`(?s)<pre\b.*?</pre>|<code\b.*?</code>|<[^>]*>|[)%][가-힣]`)
+
+// keepParticles keeps such a word on the line of its sign. Its first letter is enough: the page's Korean words do not
+// break inside.
+func keepParticles(page string) string {
+	return particleRe.ReplaceAllStringFunc(page, func(m string) string {
+		if m[0] == '<' {
+			return m
+		}
+		return noBreak(m)
+	})
+}
 
 func (s *Story) badge(level string) string {
 	return fmt.Sprintf(`<span class="badge %s" title="%s"><i></i>%s</span>`, level, E(s.X.T["sure_"+level+"_d"]), E(s.X.T["sure_"+level]))
@@ -98,7 +125,7 @@ func (s *Story) doHTML(a ToolAdvice) string {
 
 func CmdHTML(l string) string {
 	if i := strings.Index(l, "agent-leeway "); i >= 0 {
-		return E(l[:i]) + "<code>" + E(l[i:]) + "</code>"
+		return E(l[:i]) + codeHTML(l[i:])
 	}
 	return E(l)
 }
@@ -205,6 +232,7 @@ func countDots(on, all int, cls string) (svg string, unit int) {
 
 // track is the zoned scale with the exact position marked, a tick and the number at each cut-off.
 func track(value float64, cuts [2]float64, vmax float64, words [3]string, lv string) string {
+	// positions are of 300 (the drawing's width), so a third of one is its percent
 	pos := func(v float64) float64 { return 300 * math.Min(v, vmax) / vmax }
 	edges := [4]float64{0, cuts[0], cuts[1], vmax}
 	var zones, names, ticks strings.Builder
@@ -215,15 +243,17 @@ func track(value float64, cuts [2]float64, vmax float64, words [3]string, lv str
 		}
 		a, c := pos(edges[i]), pos(edges[i+1])
 		fmt.Fprintf(&zones, `<rect class="z-%s%s" x="%s" y="10" width="%s" height="8" rx="2"/>`, zone, on, fmt1(a), fmt1(c-a-2))
-		fmt.Fprintf(&names, `<text class="zl%s" x="%s" y="36" text-anchor="middle">%s</text>`, on, fmt1((a+c)/2), E(words[i]))
+		fmt.Fprintf(&names, `<span class="zl%s" style="--x:%s%%">%s</span>`, on, fmt1((a+c)/2/3), E(words[i]))
 	}
 	xv := pos(value)
 	mark := fmt.Sprintf(`<path class="mk" d="M%s 0 L%s 0 L%s 8 Z"/><rect class="mk" x="%s" y="8" width="2" height="12"/>`, fmt1(xv-6), fmt1(xv+6), fmt1(xv), fmt1(xv-1))
 	for _, c := range cuts {
-		x := fmt1(pos(c) - 1)
-		fmt.Fprintf(&ticks, `<line class="ztk" x1="%s" y1="20" x2="%s" y2="25"/><text class="zt" x="%s" y="36" text-anchor="middle">%s</text>`, x, x, x, cutPct(c))
+		at := pos(c) - 1
+		x := fmt1(at)
+		fmt.Fprintf(&ticks, `<line class="ztk" x1="%s" y1="20" x2="%s" y2="25"/>`, x, x)
+		fmt.Fprintf(&names, `<span class="zt" style="--x:%s%%">%s</span>`, fmt1(at/3), cutPct(c))
 	}
-	return `<svg class="track" viewBox="0 -2 300 43" aria-hidden="true">` + zones.String() + mark + names.String() + ticks.String() + `</svg>`
+	return `<div class="track" aria-hidden="true"><svg viewBox="0 -2 300 27">` + zones.String() + mark + ticks.String() + `</svg><span class="zs">` + names.String() + `</span></div>`
 }
 
 // cutPct is a cut-off as a percent without trailing zeros ("5%", "12.5%").
@@ -328,11 +358,11 @@ func (s *Story) fixSection(f *Finding, id, name string) string {
 		eg = `<p class="why">` + E(q.Eg) + `</p>`
 	}
 	cases, evid := s.CasesFor(f, th), "ev-"+f.ID
-	size := fmt.Sprintf(`<div><p class="%s">%s</p><p class="hk">%s</p>%s</div>`, big, E(s.BigNum(f)), E(ctx), viz)
+	size := fmt.Sprintf(`<div><p class="step">%s</p><p class="%s">%s</p><p class="hk">%s</p>%s</div>`, E(name), big, E(s.BigNum(f)), E(ctx), viz)
 	act := fmt.Sprintf(`<div class="act6"><p class="lab">%s</p><h2 id="%s-h">%s</h2>%s%s<p class="why">%s %s</p><a class="btn5" href="#%s" data-ev="%s">%s <span aria-hidden="true">→</span></a></div>`,
 		E(s.T("do")), id, E(q.Action), s.draftBox(dr), eg, s.whyHTML(f, q.Why), s.srcA(q), evid, evid, E(s.evLabel(cases)))
 	ev := fmt.Sprintf(`<div class="ev6" id="%s" data-title="%s" data-kick="%s">%s</div>`, evid, E(q.Action), E(name), s.evidence(f, cases))
-	return `<p class="step">` + E(name) + `</p><div class="fix">` + size + `<div>` + thing + act + `</div></div>` + ev
+	return `<div class="fix">` + size + `<div>` + thing + act + `</div></div>` + ev
 }
 
 func (s *Story) goodSection() string {
@@ -376,5 +406,5 @@ func (s *Story) HTML() string {
 	return `<!doctype html><html lang="` + s.Lang + `"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
 		`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">` +
 		`<meta name="referrer" content="no-referrer"><meta name="color-scheme" content="light dark"><title>` + E(s.T("kicker")+" · "+s.M.To) + `</title><style>` + pageCSS + sectionCSS + cmpCSS +
-		setupCSS + `</style></head><body>` + body + `<script>(function(){` + pageJS + `})();</script></body></html>`
+		setupCSS + `</style></head><body>` + keepParticles(body) + `<script>(function(){` + pageJS + `})();</script></body></html>`
 }

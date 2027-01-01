@@ -441,7 +441,7 @@ func TestReportOfMixedRules(t *testing.T) {
 	w.check(d1, every(4), visitOpts{})
 	h, md, term := w.report(d1)
 	if !strings.Contains(h, line) || !strings.Contains(md, line) || !strings.Contains(flat(term), "judged with earlier rules (v2.1)") ||
-		!strings.Contains(h, "agent-leeway drift --dry-run --lang en --tool claude --recheck") || !strings.Contains(h, "sessions were not all judged with the same rules") {
+		!strings.Contains(noSpans(h), "agent-leeway drift --dry-run --lang en --tool claude --recheck</code>") || !strings.Contains(h, "sessions were not all judged with the same rules") {
 		t.Errorf("mixed, not said (HTML %v, Markdown %v): %s", strings.Contains(h, line), strings.Contains(md, line), notes(h))
 	}
 	if got := readFile(t, checksPath(w.cache)); got != before {

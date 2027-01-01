@@ -245,7 +245,7 @@ Of 9 checked sessions, 7 had at least one problem (1 not rated), 1 had none, and
 ### How we checked
 
 - **What we read**: Claude Code and Codex logs on this computer, 2025-12-21 to 2026-01-20. 13 sessions.
-- **How sessions were checked**: Each tool's own model read each session against a fixed rubric. The judges are calibrated slightly differently.
+- **How sessions were checked**: Each tool's own model read each checked session against a fixed rubric. The judges are calibrated slightly differently.
 - **Where the dollars come from**: API list prices, checked 2026-12-23. A subscription is not billed this way.
 - **Privacy**: Nothing was sent anywhere to build this page. Before that, the in-depth check sent parts of the sessions to each tool's own model.
 - Checked with your edited rubric v2.1-b636272b+t4; the validation figures in this report were measured with rubric v2.1-cf92779d

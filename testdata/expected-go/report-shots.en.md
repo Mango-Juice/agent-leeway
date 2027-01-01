@@ -48,7 +48,7 @@ The rest of the report, in full.
 ### How we checked
 
 - **What we read**: Claude Code and Codex logs on this computer, 2026-01-30 to 2026-03-01. 2 sessions.
-- **How sessions were checked**: Each tool's own model read each session against a fixed rubric. The judges are calibrated slightly differently.
+- **How sessions were checked**: Only costs were checked. This report has no in-depth results yet.
 - **Where the dollars come from**: API list prices, checked 2026-12-23. A subscription is not billed this way.
 - **Privacy**: This page was made on this computer. Nothing was sent anywhere to build it.
 

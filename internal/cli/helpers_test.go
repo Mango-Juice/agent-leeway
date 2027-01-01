@@ -26,6 +26,9 @@ func run(t *testing.T, args ...string) (string, string, int) {
 	return out.String(), errb.String(), rc
 }
 
+// noSpans is a page without the spans around the words of its commands.
+func noSpans(h string) string { return strings.NewReplacer("<span>", "", "</span>", "").Replace(h) }
+
 func repo(p ...string) string {
 	a, _ := filepath.Abs(filepath.Join(append([]string{"..", ".."}, p...)...))
 	return a

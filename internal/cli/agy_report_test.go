@@ -86,7 +86,7 @@ func TestAgyOffReportCard(t *testing.T) {
 	card := func(lang string) map[string]string {
 		t.Helper()
 		md, html, term := reportOf(t, "--tool", "agy", "--lang", lang)
-		return map[string]string{"terminal": flat(term), "markdown": md, "html": html}
+		return map[string]string{"terminal": flat(term), "markdown": md, "html": noSpans(html)}
 	}
 	want := map[string]string{"en": "(or agy=codex, agy=agy)", "ko": "(또는 agy=codex, agy=agy)"}
 	for _, lang := range []string{"en", "ko"} {

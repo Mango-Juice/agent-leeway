@@ -5,15 +5,20 @@ import (
 	"strings"
 )
 
-// agyGapRows are the Antigravity CLI cache re-processing amounts by gap (nil without Antigravity CLI responses).
+// agyGapRows are the Antigravity CLI cache re-processing amounts by gap (nil when no response was re-processed).
 func (s *Story) agyGapRows() [][2]string {
 	R := s.M.LeakR
 	if R == nil || !R.Agy {
 		return nil
 	}
 	var rows [][2]string
+	n := 0
 	for _, g := range R.AgyGaps {
+		n += g.Count
 		rows = append(rows, [2]string{s.T("agy_gap." + g.Gap), s.T("agy_gap.val", "usd", Money(g.USD), "n", g.Count)})
+	}
+	if n == 0 {
+		return nil
 	}
 	return rows
 }

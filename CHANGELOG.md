@@ -2,6 +2,16 @@
 
 All notable changes to Leeway (`agent-leeway`) are recorded here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.4] - 2027-01-02
+
+### Fixed
+- HTML report: in a window about 860 to 1,280 px wide, a click on **Copy** could jump to another section instead of copying. An invisible label lay over the button.
+- HTML and Markdown report: without an in-depth check, "How sessions were checked" no longer says that models read each session. After a check it speaks of the checked sessions only.
+- HTML and Markdown report: the Antigravity CLI table of text re-read is left out when there is nothing in it.
+- HTML report, easier to read: the scale on the first screen keeps its text size in narrow windows, and "Too early" no longer fills the screen. Sessions that unfold have an arrow. The explanation under a session and the title of the window with the examples are larger.
+- HTML report, clearer contrast: the keyboard focus ring in the dark boxes, highlighted words in dark mode, and the first habit to fix when printed.
+- HTML report, layout: a command no longer breaks inside an option, a Korean ending stays on the line of its number or bracket, the text beside a session's verdict wraps less on a phone, and uneven spacing is fixed.
+
 ## [0.4.3] - 2026-12-31
 
 ### Fixed

@@ -3,6 +3,7 @@ package report
 import (
 	"encoding/json"
 	"html"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -216,13 +217,21 @@ func sides(fs []*Finding) []string {
 	return out
 }
 
+// pageText is the HTML as its words read: without the elements that only say where a line may break.
+func pageText(s *Story) string {
+	h := regexp.MustCompile(`<code>.*?</code>`).ReplaceAllStringFunc(html.UnescapeString(s.HTML()), func(c string) string {
+		return strings.NewReplacer("<span>", "", "</span>", "").Replace(c)
+	})
+	return strings.NewReplacer("<no-break>", "", "</no-break>", "").Replace(h)
+}
+
 // surfaces are the three forms of the report as text.
 func surfaces(s *Story) map[string]string {
-	return map[string]string{"html": html.UnescapeString(s.HTML()), "md": s.Markdown(), "terminal": oneLine(s.Terminal(""))}
+	return map[string]string{"html": pageText(s), "md": s.Markdown(), "terminal": oneLine(s.Terminal(""))}
 }
 
 func files(s *Story) map[string]string {
-	return map[string]string{"html": html.UnescapeString(s.HTML()), "md": s.Markdown()}
+	return map[string]string{"html": pageText(s), "md": s.Markdown()}
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

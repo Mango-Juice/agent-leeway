@@ -39,7 +39,7 @@ Not counted: 1 session whose list was hidden or cut short.
 ### How we checked
 
 - **What we read**: Claude Code and Codex logs on this computer, 2026-01-30 to 2026-03-01. 22 sessions.
-- **How sessions were checked**: Each tool's own model read each session against a fixed rubric. The judges are calibrated slightly differently.
+- **How sessions were checked**: Only costs and settings were checked. This report has no in-depth results yet.
 - **Where the dollars come from**: API list prices, checked 2026-12-23. A subscription is not billed this way.
 - **Privacy**: This page was made on this computer. Nothing was sent anywhere to build it.
 - Unused skills: a tool's skills become a card in Other things worth fixing when half or more of the skills in its list went unused. This cut-off is our rule of thumb.

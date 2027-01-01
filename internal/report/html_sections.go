@@ -15,7 +15,7 @@ import (
 const sectionCSS = `.sec.tall8{padding-bottom:120px}
 .sec.fix6{padding-bottom:124px}
 .lead8{font-size:19px;line-height:1.45;margin-top:6px;max-width:34em}.lead8 b{font-weight:650}
-.pic8{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;margin-top:28px}
+.pic8{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;margin-top:28px}.pic8>:only-child{grid-column:1/-1}
 .blk8{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px 24px 20px}
 .blk8 h3{font-size:14px;font-weight:650;color:var(--t2);letter-spacing:.01em}
 .bars8{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:12px}
@@ -45,10 +45,10 @@ const sectionCSS = `.sec.tall8{padding-bottom:120px}
 .card8 .btn8:hover{text-decoration:underline}
 .sl8{list-style:none;margin:16px 0 0;padding:0;border-top:1px solid var(--line2)}
 .sl8>li{border-bottom:1px solid var(--line)}
-.sl8 details>summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 12px;align-items:baseline;padding:14px 4px}
-.which>summary{padding:4px 0}.sl8 .sv{font-size:14px;font-weight:650;white-space:nowrap}.sl8 .sv .dot{margin-right:6px}
-.sl8 .sw8{font-size:15.5px;line-height:1.4}.sl8 .sm8{font-size:13px;color:var(--t3);white-space:nowrap;text-align:right}
-.sl8 .sbody{padding:0 4px 16px 4px}
+.sl8 details>summary{display:grid;grid-template-columns:auto minmax(0,1fr) fit-content(40%);gap:2px 12px;align-items:baseline;padding:14px 4px}
+.which>summary{padding:4px 0}.sl8 .sv{font-size:14px;font-weight:650;white-space:nowrap}.sl8 .sv .chev{margin-right:6px}
+.sl8 .sw8{font-size:15.5px;line-height:1.4}.sl8 .sm8{font-size:13px;color:var(--t3);text-align:right}
+.sl8 .sbody{padding:0 4px 16px 4px}.sl8 .ev p{font-size:14px;color:var(--t2);margin-top:4px}
 .more8>summary{display:inline-flex;align-items:center;gap:6px;margin-top:12px;font-size:15px;font-weight:600;color:var(--ink);padding:8px 0}
 .meth8{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;margin-top:16px}
 .meth8 .m{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
@@ -57,8 +57,8 @@ const sectionCSS = `.sec.tall8{padding-bottom:120px}
 .mtab8 th,.mtab8 td{overflow-wrap:normal;text-align:left;padding:7px 12px 7px 0;border-top:1px solid var(--line)}.mtab8 th{color:var(--t3);font-weight:500;font-size:13px}.mtab8 td:first-child{font-weight:650}.meth8 ul{margin:0;padding-left:18px}
 @media (max-width:860px){.jnote8 code{white-space:normal}.pic8{grid-template-columns:minmax(0,1fr);gap:16px;margin-top:20px}.blk8{padding:18px 16px}.lead8{font-size:17px}
 .bars8 .bl{font-size:15px}.cards8,.meth8{grid-template-columns:minmax(0,1fr)}.look8 h3{font-size:18px}
-.sl8 details>summary{grid-template-columns:auto minmax(0,1fr)}.sl8 .sm8{white-space:normal}.sl8 .sw8{grid-column:1/-1;order:3}.sec.tall8,.sec.good6{padding-bottom:110px}
-.copyhead button,.dlg-close{min-height:44px;padding:0 14px}.card8 .btn8{padding:11px 0;margin:-2px 0 -8px}.which>summary{display:inline-block;padding:13px 0}.idle9>summary{padding:12px 0}.more8>summary{padding:12px 0}.why a{padding:10px 0}.why8 a,.su9 .ln a,.cap8 a,.toplink a{display:inline-block;padding:4px 0}}
+.sl8 details>summary{display:flex;flex-wrap:wrap}.sl8 .sm8{margin-left:auto}.sl8 .sw8{flex:0 0 100%;order:3}.sec.tall8,.sec.good6{padding-bottom:110px}
+.copyhead button,.dlg-close{min-height:44px;padding:0 14px}.card8 .btn8{padding:11px 0;margin:-2px 0 -8px}.which>summary{display:inline-block;padding:13px 0}.idle9>summary{padding:12px 0}.more8>summary{padding:12px 0}.why a{padding:10px 0}.why8 a,.su9 .ln a,.cap8 a,.toplink a{padding:6px 0}}
 @media print{.sec.fix6,.sec.tall8,.sec.good6{padding:8px 0 0}.blk8,.meth8 .m,.t6{break-inside:avoid}.look8 h3{break-after:avoid}.card8 .btn8{display:none}.sl8 details>summary .chev{display:none}}`
 
 func (s *Story) pictureSection() string {
@@ -136,11 +136,11 @@ func (s *Story) judgesBlock() string {
 // judgeRow is one judge's results as a bar with its key.
 func (s *Story) judgeRow(name string, v JudgeVerdicts) string {
 	if len(v.Counts) == 1 { // one colour is no picture: a line says it
-		return fmt.Sprintf(`<p class="jrow jname">%s <span>· %s</span></p>`, E(name), E(s.verdictWords(v)))
+		return fmt.Sprintf(`<p class="jrow jname">%s <span>%s</span></p>`, E(name), noBreak("· "+E(s.verdictWords(v))))
 	}
 	var b, leg strings.Builder
-	fmt.Fprintf(&b, `<div class="jrow"><p class="jname">%s <span>· %s</span></p><div class="stack8" role="img" aria-label="%s">`,
-		E(name), E(s.T("pic8_sessions", "n", v.Total)), E(name+": "+s.verdictWords(v)))
+	fmt.Fprintf(&b, `<div class="jrow"><p class="jname">%s <span>%s</span></p><div class="stack8" role="img" aria-label="%s">`,
+		E(name), noBreak("· "+E(s.T("pic8_sessions", "n", v.Total))), E(name+": "+s.verdictWords(v)))
 	for _, k := range verdictParts {
 		c := v.Counts[k]
 		if c == 0 {
@@ -228,7 +228,7 @@ func (s *Story) sessionRow(r *Record) string {
 		if e.Quote != "" {
 			said = fmt.Sprintf(`<blockquote><span class="who">%s</span>%s</blockquote>`, E(s.saidBy(e.QuoteBy, r.Tool, s.saidWhen(e))), E(e.Quote))
 		}
-		fmt.Fprintf(&ev, `<li><span class="evmeta">%s · %s</span>%s<p class="xs t3">%s: %s</p></li>`,
+		fmt.Fprintf(&ev, `<li><span class="evmeta">%s · %s</span>%s<p>%s: %s</p></li>`,
 			E(s.eventName(e)), E(x.SizeWord(e.Size)), said, E(x.T["judge_note"]), E(e.Summary))
 	}
 	if r.Defects > 0 {
@@ -237,8 +237,8 @@ func (s *Story) sessionRow(r *Record) string {
 	if r.Weak > 0 {
 		fmt.Fprintf(&ev, `<li class="xs t3">%s</li>`, E(x.Tr("weak", "n", r.Weak)))
 	}
-	return fmt.Sprintf(`<li id="s-%s"><details data-fold open><summary><span class="sv"><span class="dot f-%s"></span>%s</span><span class="sw8">%s%s</span><span class="sm8">%s · %s · %s</span></summary><ul class="ev sbody">%s</ul></details></li>`,
-		E(r.Short()), E(r.verdictKey()), E(s.T("leg.v_"+r.verdictKey())), E(s.caseTitle(first.Kind, r.Tool)), tags, E(cmp.Or(s.folder(r.Project), "?")), E(x.Tool(r.Tool)), E(s.T("look8_problems", "n", len(r.Events))), ev.String())
+	return fmt.Sprintf(`<li id="s-%s"><details data-fold open><summary><span class="sv">%s<span class="dot f-%s"></span>%s</span><span class="sw8">%s%s</span><span class="sm8">%s %s %s</span></summary><ul class="ev sbody">%s</ul></details></li>`,
+		E(r.Short()), iconChev, E(r.verdictKey()), E(s.T("leg.v_"+r.verdictKey())), E(s.caseTitle(first.Kind, r.Tool)), tags, E(cmp.Or(s.folder(r.Project), "?")), noBreak("· "+E(x.Tool(r.Tool))), noBreak("· "+E(s.T("look8_problems", "n", len(r.Events)))), ev.String())
 }
 
 func (s *Story) sourcesHTML(f *Finding) string {
@@ -250,7 +250,7 @@ func (s *Story) sourcesHTML(f *Finding) string {
 		}
 		b.WriteString(`<ul class="src">`)
 		for _, src := range a.A.Sources {
-			fmt.Fprintf(&b, `<li>%s%s: %s <span class="t3">· %s</span><br><span class="claim">“%s”</span></li>`, pre, E(s.basis(a.A.Basis, src.Title)), aLink(src.URL, src.Title), E(src.Read), E(src.Claim))
+			fmt.Fprintf(&b, `<li>%s%s: %s <span class="t3">%s</span><br><span class="claim">“%s”</span></li>`, pre, E(s.basis(a.A.Basis, src.Title)), aLink(src.URL, src.Title), noBreak("· "+E(src.Read)), E(src.Claim))
 		}
 		b.WriteString(`</ul>`)
 	}

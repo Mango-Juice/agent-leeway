@@ -138,6 +138,6 @@ const cmpCSS = `.chg{display:flex;align-items:center;gap:5px;font-size:12.5px;co
 .cmp8 ul{list-style:none;margin:0;padding:0;display:grid;gap:7px}.cmp8 li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:2px 8px;font-size:14px;line-height:1.4}
 .cmp8 li.cnt{grid-template-columns:minmax(0,1fr) auto;gap:8px}
 .cmp8 li .ci{grid-row:span 2;display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:11px;font-weight:700;border:1.5px solid currentColor;margin-top:1px}
-.cmp8 li.better .ci{color:var(--good,#4b8a5c)}.cmp8 li.worse .ci{color:var(--poor,#b14a30)}.cmp8 li.neutral>span{grid-column:2}
+.cmp8 li.better .ci{color:var(--good,#4b8a5c)}.cmp8 li.worse .ci{color:var(--poor,#b14a30)}.cmp8 li.neutral>span{grid-column:2}.cmp8 ul:not(:has(.ci)) li.neutral>span{grid-column:1/-1}
 .cmp8 .cv{font-size:12.5px;color:var(--t3)}.cmp8 .cv b{font-weight:600;color:var(--t2)}.cmp8 .nb{font-size:12.5px;color:var(--t3);margin:4px 0 0}
 `

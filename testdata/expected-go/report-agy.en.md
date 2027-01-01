@@ -72,7 +72,7 @@ Gemini publishes no cache lifetime, so these responses are grouped by the time s
 ### How we checked
 
 - **What we read**: Antigravity CLI logs on this computer, 2025-12-21 to 2026-01-20. 1 session.
-- **How sessions were checked**: Each tool's own model read each session against a fixed rubric. The judges are calibrated slightly differently.
+- **How sessions were checked**: Only costs were checked. This report has no in-depth results yet.
 - **Where the dollars come from**: API list prices, checked 2026-12-23. A subscription is not billed this way.
 - **Privacy**: This page was made on this computer. Nothing was sent anywhere to build it.
 - Antigravity CLI is read experimentally: its log format is not documented, and its cache re-processing is shown as a reference by the time since the previous response, outside the money lost to habits and the rating.

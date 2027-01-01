@@ -262,12 +262,12 @@ func TestCutOffsAreShown(t *testing.T) {
 	s := storyOf(leakReport(100, habit("long_break", 8, 1)), nil, judged(10, 1)...)
 	ticks := func() string {
 		out := ""
-		for _, m := range regexp.MustCompile(`<text class="zt" x="([\d.]+)" y="36" text-anchor="middle">([^<]*)</text>`).FindAllStringSubmatch(firstScreen(s), -1) {
+		for _, m := range regexp.MustCompile(`<span class="zt" style="--x:([\d.]+%)">([^<]*)</span>`).FindAllStringSubmatch(firstScreen(s), -1) {
 			out += m[1] + "=" + m[2] + " "
 		}
 		return out
 	}
-	if got, want := ticks(), "74.0=10% 186.5=25% 59.0=5% 179.0=15% "; got != want {
+	if got, want := ticks(), "24.7%=10% 62.2%=25% 19.7%=5% 59.7%=15% "; got != want {
 		t.Errorf("cut-offs %q, want %q", got, want)
 	}
 	has(t, "table", s.HTML(), `<tr><td>Good</td><td>Missed in 10% of sessions or fewer</td><td>5% of spend or less</td></tr><tr><td>Fair</td><td>Up to 25%</td><td>Up to 15%</td></tr><tr><td>Poor</td><td>More than 25%</td><td>More than 15%</td></tr>`)
@@ -276,7 +276,7 @@ func TestCutOffsAreShown(t *testing.T) {
 	oldDrift, oldCost := DriftCuts, CostCuts
 	defer func() { DriftCuts, CostCuts = oldDrift, oldCost }()
 	DriftCuts, CostCuts = [2]float64{0.125, 0.3}, [2]float64{0.07, 0.2}
-	if got := ticks(); !strings.HasPrefix(got, "92.8=12.5% 224.0=30% ") {
+	if got := ticks(); !strings.HasPrefix(got, "30.9%=12.5% 74.7%=30% ") {
 		t.Errorf("the scale does not follow DriftCuts: %q", got)
 	}
 	has(t, "table", s.HTML(), "<td>7% of spend or less</td>", "<td>More than 20%</td></tr>")

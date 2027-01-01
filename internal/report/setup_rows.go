@@ -124,7 +124,7 @@ func (s *Story) setupBlock() string {
 		}
 		fx := ""
 		if r.FixID != "" {
-			fx = fmt.Sprintf(` · <a href="#%s">%s</a>`, r.FixID, E(s.T("su.fixlink")))
+			fx = " " + noBreak(fmt.Sprintf(`· <a href="#%s">%s</a>`, r.FixID, E(s.T("su.fixlink"))))
 		}
 		id := ""
 		if r.Idle != nil {
@@ -133,8 +133,8 @@ func (s *Story) setupBlock() string {
 				cls, ic = "idle", "i"
 			}
 		}
-		fmt.Fprintf(&b, `<li class="%s"%s><span class="ci" role="img" aria-label="%s">%s</span><span class="nm">%s</span><span class="vv">%s</span><span class="ln">%s · %s%s</span>`,
-			cls, id, E(r.State), ic, E(r.Name), E(r.Value), E(r.stateLine(r.State)), aLink(r.URL, r.DocName), fx)
+		fmt.Fprintf(&b, `<li class="%s"%s><span class="ci" role="img" aria-label="%s">%s</span><span class="nm">%s</span><span class="vv">%s</span><span class="ln">%s %s%s</span>`,
+			cls, id, E(r.State), ic, E(r.Name), E(r.Value), E(r.stateLine(r.State)), noBreak("· "+aLink(r.URL, r.DocName)), fx)
 		if r.Idle != nil {
 			b.WriteString(s.idleHTML(r))
 		}
